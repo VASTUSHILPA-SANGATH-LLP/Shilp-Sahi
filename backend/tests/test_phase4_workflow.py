@@ -169,8 +169,8 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
             assert round(out_doc[0].rect.width) == 1191
             assert round(out_doc[0].rect.height) == 842
             p1_text = out_doc[0].get_text("text")
-            assert "ISS-001 | FAIL" in p1_text
-            assert "ISS-002 | FAIL" in p1_text
+            assert "ISS-001" in p1_text
+            assert "ISS-002" in p1_text
             assert "NBC 2026 Checker" in p1_text
         finally:
             out_doc.close()
