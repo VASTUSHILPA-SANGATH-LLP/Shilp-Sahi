@@ -64,6 +64,7 @@ def test_checklist_status_and_oda_test_endpoint(tmp_path: Path, monkeypatch):
     db_file = tmp_path / "ui_features.db"
     init_db(db_file)
     monkeypatch.setattr(db_mod, "DB_PATH", db_file)
+    monkeypatch.setattr("app.api.settings.find_oda_converter", lambda _p="": None)
 
     with TestClient(app) as client:
         upd = client.put("/api/checklist/INT-01/status", json={"assessment_status": "PASS"})

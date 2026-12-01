@@ -57,7 +57,7 @@ def reconstruct_pdf_lines(page: fitz.Page) -> list[dict[str, Any]]:
             continue
         for line in block.get("lines", []):
             for sp in line.get("spans", []):
-                txt = str(sp.get("text") or "").strip()
+                txt = re.sub(r"(?<=\d)[\u2009\u00a0\u202f](?=\d)", "", str(sp.get("text") or "")).strip()
                 bbox = sp.get("bbox")
                 if not txt or not bbox or len(bbox) != 4:
                     continue
@@ -96,30 +96,55 @@ def _union_bbox(b1: list[float] | None, b2: list[float] | None) -> list[float] |
 
 def _extract_title_block(lines: list[dict[str, Any]], pw: float, ph: float) -> dict[str, Any]:
     tb_lines = [
-        ln for ln in lines if ln["bbox"][0] > pw * 0.55 and ln["bbox"][1] > ph * 0.60
+        ln for ln in lines if ln["bbox"][0] > pw * 0.55 and ln["bbox"][1] > ph * 0.55
     ]
     joined = "\n".join(ln["text"] for ln in tb_lines)
     drawing_no = ""
     sheet_title = ""
     project_name = ""
 
-    m_dwg = re.search(r"(?:drawing\s*no\.?|dwg\.?\s*no\.?)\s*[:\-]?\s*([A-Za-z0-9.\-_/]+)", joined, re.I)
-    if m_dwg:
+    # 1. Explicit colon-delimited labels
+    m_dwg = re.search(r"(?:^|\n)\s*(?:drawing\s*no\.?|dwg\.?\s*no\.?)\s*:\s*([A-Za-z0-9.\-_/]+)", joined, re.I)
+    if m_dwg and m_dwg.group(1).lower() not in ("title", "project", "scale", "date"):
         drawing_no = m_dwg.group(1).strip()
-    m_title = re.search(r"(?:sheet\s*title|title)\s*[:\-]?\s*([^\n]{3,80})", joined, re.I)
-    if m_title:
-        sheet_title = m_title.group(1).strip()
-    m_proj = re.search(r"(?:project)\s*[:\-]?\s*([^\n]{3,80})", joined, re.I)
-    if m_proj:
-        project_name = m_proj.group(1).strip()
+    if not drawing_no:
+        # Prefer hyphenated drawing codes like TA-HB-A2.1 before short sheet codes like A3.1
+        for pat in (r"[A-Z]{2,4}(?:-[A-Z0-9]{1,6}){1,3}", r"A\d+(?:\.\d+)?"):
+            for ln in tb_lines:
+                t = ln["text"].strip()
+                if re.fullmatch(pat, t):
+                    drawing_no = t
+                    break
+            if drawing_no:
+                break
 
-    full_low = joined.lower()
+    m_title = re.search(r"(?:^|\n)\s*(?:sheet\s*title|title)\s*:\s*([^\n]{3,80})", joined, re.I)
+    if m_title and not re.match(r"^(drawing|project|scale|date)", m_title.group(1).strip(), re.I):
+        sheet_title = m_title.group(1).strip()
+    if not sheet_title:
+        for ln in tb_lines:
+            t = ln["text"].strip()
+            if any(k in t.lower() for k in ("floor plan", "elevation", "section", "site plan", "master plan")) and len(t) <= 60:
+                sheet_title = t
+                break
+
+    m_proj = re.search(r"(?:^|\n)\s*project\s*:\s*([^\n]{3,80})", joined, re.I)
+    if m_proj and not re.match(r"^(title|drawing|scale|date|s-\d+)", m_proj.group(1).strip(), re.I):
+        project_name = m_proj.group(1).strip()
+    if not project_name:
+        for ln in tb_lines:
+            t = ln["text"].strip()
+            if any(k in t.lower() for k in ("township", "tower", "hostel", "apartment", "hospital", "school", "building", "complex")) and len(t) <= 70:
+                project_name = t
+                break
+
+    all_low = "\n".join(ln["text"] for ln in lines).lower()
     suggested_packs = ["national_nbc_2026"]
-    if "gujarat" in full_low or "ahmedabad" in full_low or "cgdcr" in full_low:
+    if "gujarat" in all_low or "cgdcr" in all_low:
         suggested_packs.append("state_gujarat_cgdcr")
-    if "maharashtra" in full_low or "mumbai" in full_low or "pune" in full_low or "udcpr" in full_low:
+    if "maharashtra" in all_low or "mumbai" in all_low or "pune" in all_low or "udcpr" in all_low:
         suggested_packs.append("state_maharashtra_udcpr")
-    if "madhya pradesh" in full_low or "bhopal" in full_low or "indore" in full_low or "bvr" in full_low:
+    if "madhya pradesh" in all_low or "bhopal" in all_low or "indore" in all_low or "anuppur" in all_low:
         suggested_packs.append("state_mp_bvr")
 
     return {
@@ -143,6 +168,9 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
         ground_candidates: list[tuple[float, int, list[float], str]] = []
         floor_markers: list[tuple[int, float, int, list[float], str]] = []
         window_widths: list[tuple[float, int, list[float], str]] = []
+        corridor_widths: list[tuple[float, int, list[float], str]] = []
+        stair_widths: list[tuple[float, int, list[float], str]] = []
+        room_areas: list[tuple[float, int, list[float], str]] = []
 
         title_meta: dict[str, Any] = {
             "drawing_no": "",
@@ -162,6 +190,7 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
                 title_meta = _extract_title_block(lines, pw, ph)
 
             in_window_sched = False
+            win_sched_y0 = 0.0
             for idx, ln in enumerate(lines):
                 txt = ln["text"]
                 low = txt.lower()
@@ -192,16 +221,71 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
                     if m_fl and m_el:
                         floor_markers.append((int(m_fl.group(1)), float(m_el.group(1)), pno, combined_bbox, combined_txt))
 
+                # Corridor / Passage width ("2100 WIDE PASSAGE" or "2000 WIDE" above "PASSAGE")
+                m_wide_inline = re.search(r"(\d{3,4})\s*(?:mm)?\s*wide\s*(?:passage|corridor)", low)
+                if m_wide_inline:
+                    w_raw = float(m_wide_inline.group(1))
+                    w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
+                    corridor_widths.append((w_m, pno, bbox, f"Passage/Corridor ({txt})"))
+                elif re.search(r"\b(\d{3,4})\s*(?:mm)?\s*wide\b", low):
+                    for other in lines:
+                        if other is ln:
+                            continue
+                        if ("passage" in other["text"].lower() or "corridor" in other["text"].lower()) and 0 <= (other["bbox"][1] - bbox[1]) <= 20.0 and abs(other["bbox"][0] - bbox[0]) <= 80.0:
+                            w_raw = float(re.search(r"\b(\d{3,4})\s*(?:mm)?\s*wide\b", low).group(1))
+                            w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
+                            u_box = _union_bbox(bbox, other["bbox"]) or bbox
+                            corridor_widths.append((w_m, pno, u_box, f"Passage ({txt} {other['text']})"))
+                            break
+
+                # Staircase clear width when explicitly annotated
+                m_stair_w = re.search(r"(\d{3,4})\s*(?:mm)?\s*wide\s*(?:stair|staircase|flight)", low)
+                if m_stair_w:
+                    w_raw = float(m_stair_w.group(1))
+                    w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
+                    stair_widths.append((w_m, pno, bbox, f"Stair ({txt})"))
+
+                # Habitable room dimension pairs near ROOM / BEDROOM / LIVING / HALL / DINING labels
+                for dm in _DIM_PAIR_RE.finditer(txt):
+                    w1 = float(dm.group(1))
+                    w2 = float(dm.group(2))
+                    if w1 >= 1500 and w2 >= 1500:
+                        nearby_texts = [
+                            other["text"].lower()
+                            for other in lines
+                            if abs(other["bbox"][1] - bbox[1]) <= 55.0 and abs(other["bbox"][0] - bbox[0]) <= 120.0
+                        ]
+                        near_blob = " ".join(nearby_texts)
+                        if any(k in near_blob for k in ("room", "bedroom", "living", "hall", "dining", "hostel")) and not any(
+                            ex in near_blob for ex in ("toilet", "wc", "bath", "balcony", "shaft", "lobby", "schedule", "entrance")
+                        ):
+                            area_sqm = round((w1 / 1000.0) * (w2 / 1000.0), 2)
+                            room_areas.append((area_sqm, pno, bbox, f"Habitable Room ({dm.group(0)})"))
+
                 if "window schedule" in low:
                     in_window_sched = True
-                elif "door schedule" in low or "shaft schedule" in low:
+                    win_sched_y0 = bbox[1]
+                elif "door schedule" in low or "shaft schedule" in low or "curtain wall schedule" in low:
+                    in_window_sched = False
+                elif in_window_sched and bbox[1] > win_sched_y0 + 220.0:
                     in_window_sched = False
 
-                if in_window_sched or ("window" in low and _DIM_PAIR_RE.search(txt)):
+                if in_window_sched:
+                    m_win_row = re.match(r"^(W\d+[A-Za-z]?)\s+(\d{3,4})\b", txt, re.I)
+                    if m_win_row:
+                        w_raw = float(m_win_row.group(2))
+                        w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
+                        window_widths.append((w_m, pno, bbox, f"Window Schedule {m_win_row.group(1)} ({m_win_row.group(2)} mm)"))
+                    else:
+                        for dm in _DIM_PAIR_RE.finditer(txt):
+                            w_raw = float(dm.group(1))
+                            w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
+                            window_widths.append((w_m, pno, bbox, f"Window Schedule ({dm.group(0)})"))
+                elif "window" in low and _DIM_PAIR_RE.search(txt):
                     for dm in _DIM_PAIR_RE.finditer(txt):
                         w_raw = float(dm.group(1))
-                        w_m = round(w_raw / 1000.0, 3) if w_raw >= 500 else round(w_raw, 3)
-                        window_widths.append((w_m, pno, bbox, f"Window Schedule ({dm.group(0)})"))
+                        w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
+                        window_widths.append((w_m, pno, bbox, f"Window ({dm.group(0)})"))
 
         params: dict[str, dict[str, Any]] = {}
 
@@ -269,6 +353,39 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
                 "page_number": min_w[1],
                 "bbox": min_w[2],
                 "location_label": min_w[3],
+            }
+
+        if corridor_widths:
+            min_c = min(corridor_widths, key=lambda x: x[0])
+            params["corridor_width_m"] = {
+                "value": min_c[0],
+                "unit": "m",
+                "source": "PDF Plan",
+                "page_number": min_c[1],
+                "bbox": min_c[2],
+                "location_label": min_c[3],
+            }
+
+        if stair_widths:
+            min_s = min(stair_widths, key=lambda x: x[0])
+            params["staircase_width_m"] = {
+                "value": min_s[0],
+                "unit": "m",
+                "source": "PDF Plan",
+                "page_number": min_s[1],
+                "bbox": min_s[2],
+                "location_label": min_s[3],
+            }
+
+        if room_areas:
+            min_r = min(room_areas, key=lambda x: x[0])
+            params["habitable_room_area_sqm"] = {
+                "value": min_r[0],
+                "unit": "sqm",
+                "source": "PDF Plan",
+                "page_number": min_r[1],
+                "bbox": min_r[2],
+                "location_label": min_r[3],
             }
 
         return {
