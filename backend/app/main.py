@@ -60,7 +60,11 @@ async def global_exception_handler(request: Request, exc: Exception):
 def health_check():
     with db_session() as conn:
         ingest_row = conn.execute(
-            "SELECT file_hash, page_count, clause_count, table_count, ingested_at FROM ingest_meta WHERE id = 1"
+            """
+            SELECT file_hash, page_count, clause_count, table_region_count,
+                   figure_region_count, clauses_with_visual_count, ingested_at, duration_sec
+            FROM ingest_meta WHERE id = 1
+            """
         ).fetchone()
         rule_count = conn.execute("SELECT COUNT(*) AS cnt FROM rules").fetchone()["cnt"]
         approved_count = conn.execute(

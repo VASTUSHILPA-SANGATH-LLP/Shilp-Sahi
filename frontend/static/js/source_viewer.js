@@ -9,18 +9,19 @@ function escapeHtml(str) {
 }
 
 const PRIORITY_JUMPS = [
-  { label: "Part F: Fire & Life Safety", part: "PART F", page: 2766 },
-  { label: "Part D-1: Lighting & Nat. Vent", part: "PART D", page: 1569 },
-  { label: "Part E-2: Drainage & Sanitation", part: "PART E", page: 2589 },
-  { label: "Part E-1: Water Supply", part: "PART E", page: 2520 },
-  { label: "Part D-5: Lifts & Parking", part: "PART D", page: 2222 },
-  { label: "Part E-3: Solid Waste", part: "PART E", page: 2685 },
+  { label: "Part F: Fire & Life Safety", page: 2766 },
+  { label: "Part D-1: Lighting & Nat. Vent", page: 1569 },
+  { label: "Part E-2: Drainage & Sanitation", page: 2591 },
+  { label: "Part E-1: Water Supply", page: 2520 },
+  { label: "Part D-5: Lifts & Parking", page: 2222 },
+  { label: "Part E-3: Solid Waste", page: 2685 },
 ];
 
 export function createSourceViewer(onRulesChanged) {
   const svState = {
     query: "",
     partFilter: "",
+    onlyVisual: false,
     results: [],
     elapsedMs: null,
     selectedClause: null,
@@ -80,7 +81,7 @@ export function createSourceViewer(onRulesChanged) {
 
   async function runSearch(renderFn) {
     const q = svState.query.trim();
-    if (!q) {
+    if (!q && !svState.onlyVisual && !svState.partFilter) {
       svState.results = [];
       svState.elapsedMs = null;
       renderFn();
@@ -89,8 +90,10 @@ export function createSourceViewer(onRulesChanged) {
     svState.loadingSearch = true;
     renderFn();
     try {
-      const params = new URLSearchParams({ q, limit: "30" });
+      const params = new URLSearchParams({ limit: "30" });
+      if (q) params.set("q", q);
       if (svState.partFilter) params.set("part", svState.partFilter);
+      if (svState.onlyVisual) params.set("only_visual", "true");
       const data = await apiFetch(`/api/source/search?${params.toString()}`);
       svState.results = data.results || [];
       svState.elapsedMs = data.elapsed_ms;
@@ -112,7 +115,8 @@ export function createSourceViewer(onRulesChanged) {
     svState.loadingPage = true;
     renderFn();
     try {
-      svState.pageDetail = await apiFetch(`/api/source/page/${p}`);
+      const qs = svState.onlyVisual ? "?only_visual=true" : "";
+      svState.pageDetail = await apiFetch(`/api/source/page/${p}${qs}`);
     } catch {
       svState.pageDetail = null;
     } finally {
@@ -135,6 +139,8 @@ export function createSourceViewer(onRulesChanged) {
           volume: clause.volume || "",
           part: clause.part || "",
           section: clause.section || "",
+          has_table: Boolean(clause.has_table),
+          has_figure: Boolean(clause.has_figure),
         }),
       });
       showToast(res.message);
@@ -188,7 +194,8 @@ export function createSourceViewer(onRulesChanged) {
             <span class="badge badge-pass">Indexed</span>
             <span><strong>${meta.page_count.toLocaleString()}</strong> pages</span>
             <span><strong>${meta.clause_count.toLocaleString()}</strong> clauses</span>
-            <span><strong>${meta.table_count.toLocaleString()}</strong> tables</span>
+            <span><strong>${(meta.table_region_count ?? 0).toLocaleString()}</strong> tables</span>
+            <span><strong>${(meta.figure_region_count ?? 0).toLocaleString()}</strong> figures</span>
             <span class="muted">(${meta.duration_sec}s)</span>
           </div>
           <button type="button" class="btn btn-sm" id="btn-ingest-force">Re-index PDF</button>
@@ -197,32 +204,66 @@ export function createSourceViewer(onRulesChanged) {
     `;
   }
 
-  function renderTablesHtml(tables, pageNeedsReview) {
-    if ((!tables || tables.length === 0) && !pageNeedsReview) return "";
-    let html = "";
-    if (pageNeedsReview) {
-      html += `<div class="alert-warn">This page contains embedded figures or raster tables flagged as <strong>needs_visual_review</strong>. Inspect the rendered PDF page below.</div>`;
-    }
-    for (const tbl of tables || []) {
-      if (!tbl.rows || tbl.rows.length === 0) continue;
-      const head = tbl.rows[0];
-      const body = tbl.rows.slice(1, 16);
-      html += `
-        <div class="extracted-table-wrap">
-          <div class="table-caption">Extracted Table ${tbl.table_index + 1} (${tbl.row_count} rows)</div>
-          <div class="table-scroll">
-            <table class="data-table compact-table">
-              <thead><tr>${head.map((c) => `<th>${escapeHtml(c)}</th>`).join("")}</tr></thead>
-              <tbody>
-                ${body.map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join("")}</tr>`).join("")}
-              </tbody>
-            </table>
-          </div>
-          ${tbl.rows.length > 16 ? `<div class="muted small-note">Showing first 15 data rows of ${tbl.rows.length - 1}.</div>` : ""}
-        </div>
-      `;
-    }
-    return html;
+  function renderVisualBadges(clause) {
+    const parts = [];
+    if (clause?.has_table) parts.push(`<span class="badge badge-table">Table</span>`);
+    if (clause?.has_figure) parts.push(`<span class="badge badge-figure">Figure</span>`);
+    return parts.join(" ");
+  }
+
+  function renderClauseProse(text) {
+    const paragraphs = String(text || "")
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (paragraphs.length === 0) return "";
+    return `
+      <div class="clause-prose">
+        ${paragraphs
+          .map((p) => {
+            if (p === "[Table: see page image]" || p === "[Figure: see page image]") {
+              return `<p class="prose-placeholder">${escapeHtml(p)}</p>`;
+            }
+            return `<p>${escapeHtml(p)}</p>`;
+          })
+          .join("")}
+      </div>
+    `;
+  }
+
+  function renderOverlaySvg(pageInfo, regions, selectedClause) {
+    const pw = pageInfo?.page_width || 595.0;
+    const ph = pageInfo?.page_height || 842.0;
+
+    const clauseBoxes = (selectedClause?.bboxes || []).filter(
+      (b) => Number(b.page_num) === Number(svState.pageNum)
+    );
+
+    const clauseRects = clauseBoxes
+      .map((item) => {
+        const [x0, y0, x1, y1] = item.bbox || [0, 0, 0, 0];
+        return `<rect x="${x0}" y="${y0}" width="${Math.max(1, x1 - x0)}" height="${Math.max(1, y1 - y0)}" class="hl-clause" rx="3" />`;
+      })
+      .join("");
+
+    const regionRects = (regions || [])
+      .map((reg) => {
+        const [x0, y0, x1, y1] = reg.bbox || [0, 0, 0, 0];
+        const cls = reg.region_type === "table" ? "hl-table" : "hl-figure";
+        const label = reg.region_type === "table" ? "TABLE" : "FIGURE";
+        return `
+          <rect x="${x0}" y="${y0}" width="${Math.max(1, x1 - x0)}" height="${Math.max(1, y1 - y0)}" class="${cls}" rx="3" />
+          <text x="${x0 + 4}" y="${Math.max(12, y0 + 12)}" class="${cls}-label">${label}</text>
+        `;
+      })
+      .join("");
+
+    return `
+      <svg class="pdf-overlay" viewBox="0 0 ${pw} ${ph}" preserveAspectRatio="none" aria-hidden="true">
+        ${clauseRects}
+        ${regionRects}
+      </svg>
+    `;
   }
 
   function render(root) {
@@ -244,6 +285,10 @@ export function createSourceViewer(onRulesChanged) {
             <option value="">All Parts</option>
             ${svState.parts.map((p) => `<option value="${escapeHtml(p)}" ${svState.partFilter === p ? "selected" : ""}>${escapeHtml(p)}</option>`).join("")}
           </select>
+          <label class="toggle-chip">
+            <input type="checkbox" id="sv-only-visual" ${svState.onlyVisual ? "checked" : ""} />
+            <span>Tables and figures only</span>
+          </label>
           <button type="submit" class="btn btn-primary" ${!isIngested ? "disabled" : ""}>Search</button>
         </form>
         <div class="quick-jumps">
@@ -276,14 +321,14 @@ export function createSourceViewer(onRulesChanged) {
 
   function renderLeftList(isIngested) {
     if (!isIngested) {
-      return `<div class="empty-state">Index the NBC PDF above to browse and search 9,000+ clauses.</div>`;
+      return `<div class="empty-state">Index the NBC PDF above to browse and search clauses.</div>`;
     }
     if (svState.loadingSearch) {
       return `<div class="empty-state">Searching clauses...</div>`;
     }
     const list = svState.results.length > 0 ? svState.results : svState.pageDetail?.clauses || [];
     if (list.length === 0) {
-      return `<div class="empty-state">${svState.query ? "No matching clauses found." : "Enter a search query or click a Quick Jump section."}</div>`;
+      return `<div class="empty-state">${svState.query || svState.onlyVisual ? "No matching clauses found." : "Enter a search query or click a Quick Jump section."}</div>`;
     }
     return list
       .map((c) => {
@@ -292,7 +337,10 @@ export function createSourceViewer(onRulesChanged) {
         return `
           <button type="button" class="clause-item ${active}" data-clause-id="${c.id}">
             <div class="clause-item-top">
-              <span class="badge badge-info">Clause ${escapeHtml(c.clause_no)}</span>
+              <div class="clause-badges">
+                <span class="badge badge-info">Clause ${escapeHtml(c.clause_no)}</span>
+                ${renderVisualBadges(c)}
+              </div>
               <span class="muted">p. ${c.page_num}</span>
             </div>
             <div class="clause-item-title">${escapeHtml(c.heading || "Untitled clause")}</div>
@@ -311,20 +359,24 @@ export function createSourceViewer(onRulesChanged) {
     const sel = svState.selectedClause;
     const totalPages = svState.pageDetail?.total_pages || 2999;
     const pageInfo = svState.pageDetail?.page;
-    const tables = svState.pageDetail?.tables || [];
+    const regions = svState.pageDetail?.regions || [];
+    const showVisualNote = Boolean(sel?.has_table || sel?.has_figure);
 
     return `
       <div class="pane-header">
         <div>
-          <h2 class="card-title">${sel ? `Clause ${escapeHtml(sel.clause_no)} — ${escapeHtml(sel.heading || "")}` : `Page ${svState.pageNum}`}</h2>
+          <div class="clause-badges">
+            <h2 class="card-title">${sel ? `Clause ${escapeHtml(sel.clause_no)} — ${escapeHtml(sel.heading || "")}` : `Page ${svState.pageNum}`}</h2>
+            ${sel ? renderVisualBadges(sel) : ""}
+          </div>
           <p class="card-desc">${sel ? escapeHtml(sel.section_path || sel.part || "") : escapeHtml(pageInfo?.part || "")}</p>
         </div>
         ${sel ? `<button type="button" class="btn btn-primary" id="btn-create-draft">Create Rule from Clause</button>` : ""}
       </div>
 
-      ${sel ? `<pre class="clause-full-text">${escapeHtml(sel.text)}</pre>` : ""}
+      ${showVisualNote ? `<div class="alert-warn">Values are in the table. Read them on the page image.</div>` : ""}
 
-      ${renderTablesHtml(tables, Boolean(pageInfo?.needs_visual_review))}
+      ${sel ? renderClauseProse(sel.text) : ""}
 
       <div class="page-viewer-bar">
         <div class="page-nav">
@@ -336,15 +388,23 @@ export function createSourceViewer(onRulesChanged) {
           </form>
           <button type="button" class="btn btn-sm" id="btn-next-page" ${svState.pageNum >= totalPages ? "disabled" : ""}>Next Page</button>
         </div>
-        <button type="button" class="btn btn-sm" id="btn-zoom-page">${svState.zoomed ? "Fit Width" : "Zoom 150%"}</button>
+        <div class="overlay-legend">
+          <span class="legend-item"><i class="swatch swatch-clause"></i>Clause</span>
+          <span class="legend-item"><i class="swatch swatch-table"></i>Table (${regions.filter((r) => r.region_type === "table").length})</span>
+          <span class="legend-item"><i class="swatch swatch-figure"></i>Figure (${regions.filter((r) => r.region_type === "figure").length})</span>
+          <button type="button" class="btn btn-sm" id="btn-zoom-page">${svState.zoomed ? "Fit Width" : "Zoom 140%"}</button>
+        </div>
       </div>
 
       <div class="pdf-image-wrap ${svState.zoomed ? "is-zoomed" : ""}">
-        <img
-          src="/api/source/page/${svState.pageNum}/image?dpi=150"
-          alt="NBC 2026 Page ${svState.pageNum}"
-          class="pdf-page-img"
-        />
+        <div class="pdf-stage">
+          <img
+            src="/api/source/page/${svState.pageNum}/image?dpi=150"
+            alt="NBC 2026 Page ${svState.pageNum}"
+            class="pdf-page-img"
+          />
+          ${renderOverlaySvg(pageInfo, regions, sel)}
+        </div>
       </div>
     `;
   }
@@ -357,12 +417,23 @@ export function createSourceViewer(onRulesChanged) {
       e.preventDefault();
       svState.query = root.querySelector("#sv-query").value;
       svState.partFilter = root.querySelector("#sv-part").value;
+      svState.onlyVisual = root.querySelector("#sv-only-visual").checked;
       runSearch(() => render(root));
     });
 
     root.querySelector("#sv-part")?.addEventListener("change", (e) => {
       svState.partFilter = e.target.value;
-      if (svState.query.trim()) runSearch(() => render(root));
+      runSearch(() => render(root));
+    });
+
+    root.querySelector("#sv-only-visual")?.addEventListener("change", (e) => {
+      svState.onlyVisual = e.target.checked;
+      if (svState.query.trim() || svState.onlyVisual) {
+        runSearch(() => render(root));
+      } else {
+        svState.results = [];
+        loadPage(svState.pageNum, () => render(root));
+      }
     });
 
     root.querySelectorAll("[data-jump-page]").forEach((btn) => {
