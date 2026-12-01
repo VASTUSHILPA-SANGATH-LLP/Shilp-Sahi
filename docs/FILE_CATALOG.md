@@ -119,5 +119,6 @@
 | `logs/app.log` *(runtime)* | Structured JSON rotating application logs. |
 | `samples/` | Synthetic fixtures (`sample_compliant.xlsx`, `sample_violations.xlsx`, `sample_compliant.dxf`, `sample_violations.dxf`, `sample_vector_beta.pdf`). |
 | [scripts/generate_samples.py](../scripts/generate_samples.py) | Reproducible generator creating synthetic Excel, DXF, and vector PDF compliance test fixtures in `samples/`. |
+| [scripts/audit_master_plan.py](../scripts/audit_master_plan.py) | End-to-end audit script running `A1.1 Master Plan.pdf` + `.dwg` through parsing, evaluation, and Excel/PDF export. |
 | [scripts/export_annotated_pdf.py](../scripts/export_annotated_pdf.py) | Standalone CLI script drawing dashed table/figure overlays onto `data/outputs/annotated_nbc_full.pdf`. |
 | `../sp7_2026_nbc.pdf` *(external, not in git)* | Source BIS NBC 2026 (SP 7, Vol 1 & 2, 2,999 pages, 125.5 MB). |

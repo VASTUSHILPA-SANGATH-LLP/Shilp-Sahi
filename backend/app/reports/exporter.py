@@ -146,6 +146,7 @@ def export_run_excel(
 
     for row in finding_rows:
         st = row["status"]
+        rem_text = "Compliant — no action required." if st == "PASS" else (row["remediation_note"] or "")
         vals = [
             row["issue_code"] or "—",
             status_display.get(st, st),
@@ -158,7 +159,7 @@ def export_run_excel(
             row["measured_value"] if row["measured_value"] is not None else "—",
             row["required_text"],
             row["unit"] or "",
-            row["remediation_note"] or "",
+            rem_text,
             row["reviewer_signoff_note"] or "",
         ]
         ws.append(vals)
@@ -232,42 +233,79 @@ def export_run_annotated_pdf(
             p_idx = max(0, min(len(doc) - 1, int(row["page_number"] or 1) - 1))
             page = doc[p_idx]
             pw, ph = page.rect.width, page.rect.height
+            scale = max(1.0, min(3.0, pw / 1191.0))
 
-            x0 = max(2.0, float(bbox[0]) - 4.0)
-            y0 = max(2.0, float(bbox[1]) - 4.0)
-            x1 = min(pw - 2.0, float(bbox[2]) + 4.0)
-            y1 = min(ph - 2.0, float(bbox[3]) + 4.0)
+            pad = 4.0 * scale
+            x0 = max(2.0, float(bbox[0]) - pad)
+            y0 = max(2.0, float(bbox[1]) - pad)
+            x1 = min(pw - 2.0, float(bbox[2]) + pad)
+            y1 = min(ph - 2.0, float(bbox[3]) + pad)
             rect = fitz.Rect(x0, y0, x1, y1)
-            page.draw_rect(rect, color=red, width=1.75, fill=None)
+            page.draw_rect(rect, color=red, width=1.75 * scale, fill=None)
 
             issue_code = row["issue_code"] or "ISS"
             short_st = "FAIL" if row["status"] == "FAIL" else "REVIEW"
             tag_text = f"{issue_code} | {short_st}"
 
-            badge_w = 58.0
-            badge_h = 14.0
+            badge_w = 58.0 * scale
+            badge_h = 14.0 * scale
             bx0 = max(4.0, min(pw - badge_w - 4.0, x0))
-            by0 = y0 - badge_h - 1.0
+            by0 = y0 - badge_h - (1.5 * scale)
             if by0 < 4.0:
-                by0 = min(ph - badge_h - 4.0, y1 + 1.0)
+                by0 = min(ph - badge_h - 4.0, y1 + (1.5 * scale))
             badge_rect = fitz.Rect(bx0, by0, bx0 + badge_w, by0 + badge_h)
-            page.draw_rect(badge_rect, color=red, fill=red, width=0.5)
+            page.draw_rect(badge_rect, color=red, fill=red, width=0.5 * scale)
             page.insert_text(
-                fitz.Point(bx0 + 3.0, by0 + 10.2),
+                fitz.Point(bx0 + 3.0 * scale, by0 + 10.2 * scale),
                 tag_text,
-                fontsize=7.2,
+                fontsize=7.2 * scale,
                 fontname="helv",
                 color=white,
             )
 
-        # Clean non-intrusive audit stamp box on Page 1 top-left margin
+        # Clean proportional audit stamp box on Page 1 top-left margin
         if len(doc) > 0:
             p1 = doc[0]
-            stamp_rect = fitz.Rect(14, 14, 290, 64)
-            p1.draw_rect(stamp_rect, color=(0.12, 0.23, 0.37), fill=(0.97, 0.98, 1.0), width=1.0)
-            p1.insert_text((20, 27), f"NBC 2026 Checker  |  {run_id}", fontsize=8.5, fontname="helv", color=(0.06, 0.09, 0.16))
-            p1.insert_text((20, 40), f"Packs: {pack_labels[:52]}", fontsize=7.2, fontname="helv", color=(0.28, 0.33, 0.41))
-            p1.insert_text((20, 53), f"Total Issues Flagged: {flagged_count}", fontsize=7.5, fontname="helv", color=red if flagged_count else (0.02, 0.37, 0.27))
+            scale = max(1.0, min(3.0, p1.rect.width / 1191.0))
+            pack_lines = []
+            cur = "Packs: "
+            for token in pack_labels.split(", "):
+                if len(cur) + len(token) > 54:
+                    pack_lines.append(cur.rstrip(", "))
+                    cur = "  " + token + ", "
+                else:
+                    cur += token + ", "
+            if cur.strip():
+                pack_lines.append(cur.rstrip(", "))
+
+            stamp_x0 = 16.0 * scale
+            stamp_y0 = 18.0 * scale
+            stamp_w = 300.0 * scale
+            stamp_h = (38.0 + 11.0 * len(pack_lines)) * scale
+            stamp_rect = fitz.Rect(stamp_x0, stamp_y0, stamp_x0 + stamp_w, stamp_y0 + stamp_h)
+            p1.draw_rect(stamp_rect, color=(0.12, 0.23, 0.37), fill=(0.97, 0.98, 1.0), width=1.0 * scale)
+            p1.insert_text(
+                (stamp_x0 + 6 * scale, stamp_y0 + 13 * scale),
+                f"NBC 2026 Checker  |  {run_id}",
+                fontsize=8.5 * scale,
+                fontname="helv",
+                color=(0.06, 0.09, 0.16),
+            )
+            for idx, pline in enumerate(pack_lines):
+                p1.insert_text(
+                    (stamp_x0 + 6 * scale, stamp_y0 + (25 + idx * 11) * scale),
+                    pline,
+                    fontsize=7.2 * scale,
+                    fontname="helv",
+                    color=(0.28, 0.33, 0.41),
+                )
+            p1.insert_text(
+                (stamp_x0 + 6 * scale, stamp_y0 + (28 + len(pack_lines) * 11) * scale),
+                f"Total Issues Flagged: {flagged_count}",
+                fontsize=7.5 * scale,
+                fontname="helv",
+                color=red if flagged_count else (0.02, 0.37, 0.27),
+            )
 
         target_dir = out_dir or (REPORTS_DIR / run_id)
         target_dir.mkdir(parents=True, exist_ok=True)

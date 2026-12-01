@@ -22,6 +22,9 @@ CANONICAL_PARAMETERS: list[dict[str, str]] = [
     {"key": "exit_count", "label": "Number of Exits", "unit": "count"},
     {"key": "window_min_width_m", "label": "Minimum Window Width", "unit": "m"},
     {"key": "habitable_room_area_sqm", "label": "Min Habitable Room Area", "unit": "sqm"},
+    {"key": "access_road_width_m", "label": "Min Access Road Width", "unit": "m"},
+    {"key": "buffer_setback_m", "label": "Perimeter Buffer / Setback", "unit": "m"},
+    {"key": "parking_ecs_total", "label": "Total Parking Provided", "unit": "count"},
     {"key": "wc_count", "label": "Water Closet (WC) Count", "unit": "count"},
     {"key": "wash_basin_count", "label": "Wash Basin Count", "unit": "count"},
 ]
@@ -71,7 +74,7 @@ def reconstruct_pdf_lines(page: fitz.Page) -> list[dict[str, Any]]:
         placed = False
         for grp in reversed(reconstructed[-25:]):
             gx0, gy0, gx1, gy1 = grp["bbox"]
-            if abs(y0 - gy0) <= 3.5 and -4.0 <= (x0 - gx1) <= 18.0:
+            if abs(y0 - gy0) <= 3.5 and abs(y1 - gy1) <= 4.0 and -4.0 <= (x0 - gx1) <= 12.0:
                 grp["text"] = f"{grp['text']} {sp['text']}".strip()
                 grp["bbox"] = [min(gx0, x0), min(gy0, y0), max(gx1, x1), max(gy1, y1)]
                 placed = True
@@ -108,11 +111,11 @@ def _extract_title_block(lines: list[dict[str, Any]], pw: float, ph: float) -> d
     if m_dwg and m_dwg.group(1).lower() not in ("title", "project", "scale", "date"):
         drawing_no = m_dwg.group(1).strip()
     if not drawing_no:
-        # Prefer hyphenated drawing codes like TA-HB-A2.1 before short sheet codes like A3.1
-        for pat in (r"[A-Z]{2,4}(?:-[A-Z0-9]{1,6}){1,3}", r"A\d+(?:\.\d+)?"):
+        # Prefer hyphenated drawing codes like TA-MP-A1.1 or TA-HB-A2.1 before bare sheet codes like A3.1
+        for pat in (r"[A-Z]{2,4}(?:-[A-Z0-9.]{1,8}){1,3}", r"A\d+\.\d+"):
             for ln in tb_lines:
                 t = ln["text"].strip()
-                if re.fullmatch(pat, t):
+                if re.fullmatch(pat, t) and not re.fullmatch(r"A[0-4]", t):
                     drawing_no = t
                     break
             if drawing_no:
@@ -171,6 +174,9 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
         corridor_widths: list[tuple[float, int, list[float], str]] = []
         stair_widths: list[tuple[float, int, list[float], str]] = []
         room_areas: list[tuple[float, int, list[float], str]] = []
+        road_widths: list[tuple[float, int, list[float], str]] = []
+        buffer_vals: list[tuple[float, int, list[float], str]] = []
+        parking_cars: list[tuple[int, int, list[float], str]] = []
 
         title_meta: dict[str, Any] = {
             "drawing_no": "",
@@ -221,13 +227,13 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
                     if m_fl and m_el:
                         floor_markers.append((int(m_fl.group(1)), float(m_el.group(1)), pno, combined_bbox, combined_txt))
 
-                # Corridor / Passage width ("2100 WIDE PASSAGE" or "2000 WIDE" above "PASSAGE")
-                m_wide_inline = re.search(r"(\d{3,4})\s*(?:mm)?\s*wide\s*(?:passage|corridor)", low)
+                # Corridor / Passage width ("2100 WIDE PASSAGE" or "2000 WIDE" above "PASSAGE"; ignore BALCONY)
+                m_wide_inline = re.search(r"\b(\d{3,4})\s*(?:mm)?\s*wide\s+(?:passage|corridor)\b", low)
                 if m_wide_inline:
                     w_raw = float(m_wide_inline.group(1))
                     w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
-                    corridor_widths.append((w_m, pno, bbox, f"Passage/Corridor ({txt})"))
-                elif re.search(r"\b(\d{3,4})\s*(?:mm)?\s*wide\b", low):
+                    corridor_widths.append((w_m, pno, bbox, f"Passage ({m_wide_inline.group(0).upper()})"))
+                elif "balcony" not in low and re.search(r"\b(\d{3,4})\s*(?:mm)?\s*wide\b", low):
                     for other in lines:
                         if other is ln:
                             continue
@@ -238,29 +244,84 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
                             corridor_widths.append((w_m, pno, u_box, f"Passage ({txt} {other['text']})"))
                             break
 
-                # Staircase clear width when explicitly annotated
-                m_stair_w = re.search(r"(\d{3,4})\s*(?:mm)?\s*wide\s*(?:stair|staircase|flight)", low)
+                # Staircase clear width ("1500 WIDE STAIR" or "WIDTH - 1500" near TREAD/RISER/STAIR)
+                m_stair_w = re.search(r"\b(\d{3,4})\s*(?:mm)?\s*wide\s+(?:stair|staircase|flight)\b", low)
                 if m_stair_w:
                     w_raw = float(m_stair_w.group(1))
                     w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
                     stair_widths.append((w_m, pno, bbox, f"Stair ({txt})"))
+                else:
+                    m_sw_label = re.search(r"\bwidth\s*[-:=]\s*(\d{3,4})\b", low)
+                    if m_sw_label:
+                        has_stair_ctx = any(
+                            any(k in other["text"].lower() for k in ("tread", "riser", "stair"))
+                            and abs(other["bbox"][1] - bbox[1]) <= 55.0
+                            and abs(other["bbox"][0] - bbox[0]) <= 120.0
+                            for other in lines
+                        )
+                        if has_stair_ctx:
+                            w_raw = float(m_sw_label.group(1))
+                            w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
+                            stair_widths.append((w_m, pno, bbox, f"Staircase ({txt})"))
 
-                # Habitable room dimension pairs near ROOM / BEDROOM / LIVING / HALL / DINING labels
+                # Master Plan site metrics: roads, buffers, legend parking
+                m_road = re.search(r"\b(\d+(?:\.\d+)?)\s*m\s*wide\s*road\b", low)
+                if m_road:
+                    road_widths.append((float(m_road.group(1)), pno, bbox, f"Site Road ({txt})"))
+                m_buf = re.search(r"\b(\d+(?:\.\d+)?)\s*m\s*buffer\b", low)
+                if m_buf:
+                    buffer_vals.append((float(m_buf.group(1)), pno, bbox, f"Perimeter Buffer ({txt})"))
+                if "parking" in low:
+                    m_cars = re.search(r"\b(\d+)\s*cars?\b", low)
+                    if m_cars:
+                        parking_cars.append((int(m_cars.group(1)), pno, bbox, txt))
+
+                # Habitable room dimension pairs matched to closest room label
                 for dm in _DIM_PAIR_RE.finditer(txt):
                     w1 = float(dm.group(1))
                     w2 = float(dm.group(2))
-                    if w1 >= 1500 and w2 >= 1500:
-                        nearby_texts = [
-                            other["text"].lower()
-                            for other in lines
-                            if abs(other["bbox"][1] - bbox[1]) <= 55.0 and abs(other["bbox"][0] - bbox[0]) <= 120.0
-                        ]
-                        near_blob = " ".join(nearby_texts)
-                        if any(k in near_blob for k in ("room", "bedroom", "living", "hall", "dining", "hostel")) and not any(
-                            ex in near_blob for ex in ("toilet", "wc", "bath", "balcony", "shaft", "lobby", "schedule", "entrance")
-                        ):
-                            area_sqm = round((w1 / 1000.0) * (w2 / 1000.0), 2)
-                            room_areas.append((area_sqm, pno, bbox, f"Habitable Room ({dm.group(0)})"))
+                    if w1 >= 2200 and w2 >= 2200:
+                        cx = (bbox[0] + bbox[2]) * 0.5
+                        cy = (bbox[1] + bbox[3]) * 0.5
+                        closest_lbl = None
+                        best_dist = 75.0
+                        for other in lines:
+                            if other is ln and _DIM_PAIR_RE.sub("", txt).strip() == "":
+                                continue
+                            ox = (other["bbox"][0] + other["bbox"][2]) * 0.5
+                            oy = (other["bbox"][1] + other["bbox"][3]) * 0.5
+                            d = ((ox - cx) ** 2 + (oy - cy) ** 2) ** 0.5
+                            o_txt = _DIM_PAIR_RE.sub("", other["text"]).strip().lower()
+                            if o_txt and d < best_dist and any(
+                                k in o_txt
+                                for k in (
+                                    "room", "bedroom", "living", "hall", "dining", "hostel",
+                                    "toilet", "toi", "wc", "bath", "balcony", "shaft", "lobby",
+                                    "schedule", "entrance", "storage", "store", "pantry", "utility",
+                                    "janitor", "electrical", "dryer", "wash", "lift", "stair",
+                                )
+                            ):
+                                best_dist = d
+                                closest_lbl = other
+                        if closest_lbl is not None:
+                            lbl_low = closest_lbl["text"].lower()
+                            is_hab = any(k in lbl_low for k in ("room", "bedroom", "living", "hall", "dining", "hostel"))
+                            is_excl = any(
+                                ex in lbl_low
+                                for ex in (
+                                    "toilet", "toi", "wc", "bath", "balcony", "shaft", "lobby",
+                                    "schedule", "entrance", "storage", "store", "pantry", "utility",
+                                    "janitor", "electrical", "dryer", "wash", "lift", "stair",
+                                )
+                            )
+                            if is_hab and not is_excl:
+                                area_sqm = round((w1 / 1000.0) * (w2 / 1000.0), 2)
+                                u_box = _union_bbox(bbox, closest_lbl["bbox"]) or bbox
+                                if u_box[2] - u_box[0] < 14:
+                                    u_box = [u_box[0] - 6, u_box[1], u_box[2] + 6, u_box[3]]
+                                if u_box[3] - u_box[1] < 14:
+                                    u_box = [u_box[0], u_box[1] - 6, u_box[2], u_box[3] + 6]
+                                room_areas.append((area_sqm, pno, u_box, f"Habitable Room ({closest_lbl['text']} {dm.group(0)})"))
 
                 if "window schedule" in low:
                     in_window_sched = True
@@ -388,6 +449,42 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
                 "location_label": min_r[3],
             }
 
+        if road_widths:
+            min_rd = min(road_widths, key=lambda x: x[0])
+            params["access_road_width_m"] = {
+                "value": min_rd[0],
+                "unit": "m",
+                "source": "PDF Site Plan",
+                "page_number": min_rd[1],
+                "bbox": min_rd[2],
+                "location_label": min_rd[3],
+            }
+
+        if buffer_vals:
+            min_bf = min(buffer_vals, key=lambda x: x[0])
+            params["buffer_setback_m"] = {
+                "value": min_bf[0],
+                "unit": "m",
+                "source": "PDF Site Plan",
+                "page_number": min_bf[1],
+                "bbox": min_bf[2],
+                "location_label": min_bf[3],
+            }
+
+        if parking_cars:
+            total_cars = sum(c[0] for c in parking_cars)
+            u_box = None
+            for c in parking_cars:
+                u_box = _union_bbox(u_box, c[2])
+            params["parking_ecs_total"] = {
+                "value": total_cars,
+                "unit": "count",
+                "source": "PDF Legend",
+                "page_number": parking_cars[0][1],
+                "bbox": u_box,
+                "location_label": f"Legend Parking Sum ({len(parking_cars)} lots = {total_cars} cars)",
+            }
+
         return {
             "page_count": page_count,
             "sheet_size": sheet_size,
@@ -422,8 +519,33 @@ def _parse_dxf_file(dxf_path: Path) -> dict[str, Any]:
     parapet_vals: list[float] = []
     terrace_vals: list[float] = []
     floor_vals: list[tuple[int, float]] = []
+    dxf_corridors: list[tuple[float, str]] = []
+    dxf_stairs: list[tuple[float, str]] = []
+    dxf_roads: list[tuple[float, str]] = []
+    dxf_buffers: list[tuple[float, str]] = []
+    dxf_parking: list[int] = []
+
     for layer, txt in texts:
         low = txt.lower()
+        m_cor = re.search(r"\b(\d{3,4})\s*(?:mm)?\s*wide\s+(?:passage|corridor)\b", low)
+        if m_cor:
+            w_raw = float(m_cor.group(1))
+            dxf_corridors.append((round(w_raw / 1000.0, 3) if w_raw >= 300 else w_raw, txt))
+        m_sw = re.search(r"\bwidth\s*[-:=]\s*(\d{3,4})\b", low)
+        if m_sw:
+            w_raw = float(m_sw.group(1))
+            dxf_stairs.append((round(w_raw / 1000.0, 3) if w_raw >= 300 else w_raw, txt))
+        m_rd = re.search(r"\b(\d+(?:\.\d+)?)\s*m\s*wide\s*road\b", low)
+        if m_rd:
+            dxf_roads.append((float(m_rd.group(1)), txt))
+        m_bf = re.search(r"\b(\d+(?:\.\d+)?)\s*m\s*buffer\b", low)
+        if m_bf:
+            dxf_buffers.append((float(m_bf.group(1)), txt))
+        if "parking" in low:
+            mc = re.search(r"\b(\d+)\s*cars?\b", low)
+            if mc:
+                dxf_parking.append(int(mc.group(1)))
+
         m_el = _ELEV_RE.search(txt)
         if not m_el:
             continue
@@ -460,6 +582,55 @@ def _parse_dxf_file(dxf_path: Path) -> dict[str, Any]:
                 "bbox": None,
                 "location_label": f"Floor {f1} ({v1:+.3f}) to Floor {f2} ({v2:+.3f})",
             }
+    if dxf_corridors:
+        mc = min(dxf_corridors, key=lambda x: x[0])
+        params["corridor_width_m"] = {
+            "value": mc[0],
+            "unit": "m",
+            "source": "DWG Layer",
+            "page_number": 1,
+            "bbox": None,
+            "location_label": f"DWG ({mc[1]})",
+        }
+    if dxf_stairs:
+        ms = min(dxf_stairs, key=lambda x: x[0])
+        params["staircase_width_m"] = {
+            "value": ms[0],
+            "unit": "m",
+            "source": "DWG Layer",
+            "page_number": 1,
+            "bbox": None,
+            "location_label": f"DWG ({ms[1]})",
+        }
+    if dxf_roads:
+        mr = min(dxf_roads, key=lambda x: x[0])
+        params["access_road_width_m"] = {
+            "value": mr[0],
+            "unit": "m",
+            "source": "DWG Layer",
+            "page_number": 1,
+            "bbox": None,
+            "location_label": f"DWG ({mr[1]})",
+        }
+    if dxf_buffers:
+        mb = min(dxf_buffers, key=lambda x: x[0])
+        params["buffer_setback_m"] = {
+            "value": mb[0],
+            "unit": "m",
+            "source": "DWG Layer",
+            "page_number": 1,
+            "bbox": None,
+            "location_label": f"DWG ({mb[1]})",
+        }
+    if dxf_parking:
+        params["parking_ecs_total"] = {
+            "value": sum(dxf_parking),
+            "unit": "count",
+            "source": "DWG Layer",
+            "page_number": 1,
+            "bbox": None,
+            "location_label": f"DWG Parking Lots ({sum(dxf_parking)} cars)",
+        }
     return {"params": params, "texts": texts}
 
 
@@ -581,10 +752,13 @@ def parse_drawing_upload(
     for pdef in CANONICAL_PARAMETERS:
         key = pdef["key"]
         if key in dxf_params and key in pdf_params:
-            merged = dict(dxf_params[key])
-            merged["bbox"] = pdf_params[key].get("bbox")
-            merged["page_number"] = pdf_params[key].get("page_number", 1)
-            merged["location_label"] = pdf_params[key].get("location_label") or merged.get("location_label", "")
+            if key == "parking_ecs_total" and (pdf_params[key].get("value") or 0) > (dxf_params[key].get("value") or 0):
+                merged = dict(pdf_params[key])
+            else:
+                merged = dict(dxf_params[key])
+                merged["bbox"] = pdf_params[key].get("bbox")
+                merged["page_number"] = pdf_params[key].get("page_number", 1)
+                merged["location_label"] = pdf_params[key].get("location_label") or merged.get("location_label", "")
             merged_params[key] = merged
         elif key in pdf_params:
             merged_params[key] = dict(pdf_params[key])

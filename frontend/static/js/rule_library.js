@@ -19,6 +19,9 @@ const PARAMETER_OPTIONS = [
   "exit_count",
   "window_min_width_m",
   "habitable_room_area_sqm",
+  "access_road_width_m",
+  "buffer_setback_m",
+  "parking_ecs_total",
   "wc_count",
   "wash_basin_count",
 ];
