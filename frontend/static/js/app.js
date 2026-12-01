@@ -1,8 +1,22 @@
 import { ICONS } from "./icons.js";
 import { apiFetch, showToast } from "./api.js";
 import { createSourceViewer } from "./source_viewer.js";
+import { createChecklistView } from "./checklist.js";
+import { createHelpView } from "./help.js";
 
 const NAV_ITEMS = [
+  {
+    key: "source",
+    label: "Source Viewer",
+    subtitle: "Search SP 7 clauses, inspect Table/Figure regions, and view highlighted PDF pages.",
+    icon: ICONS.source,
+  },
+  {
+    key: "checklist",
+    label: "Checklist",
+    subtitle: "23-item architectural compliance checklist (13 internal, 10 external) mapped to NBC 2026 & local rules.",
+    icon: ICONS.checklist,
+  },
   {
     key: "new-check",
     label: "New Check",
@@ -18,14 +32,8 @@ const NAV_ITEMS = [
   {
     key: "rules",
     label: "Rule Library",
-    subtitle: "Review, edit, and approve NBC 2026 rules derived from SP 7 text and tables.",
+    subtitle: "Review, edit, and approve NBC 2026 rules derived from SP 7 text and page images.",
     icon: ICONS.rules,
-  },
-  {
-    key: "source",
-    label: "Source Viewer",
-    subtitle: "Search SP 7 clauses, inspect extracted tables, and view original PDF pages.",
-    icon: ICONS.source,
   },
   {
     key: "reports",
@@ -39,6 +47,12 @@ const NAV_ITEMS = [
     subtitle: "Configure reviewer identity, ODA File Converter path, and optional LLM assistant.",
     icon: ICONS.settings,
   },
+  {
+    key: "help",
+    label: "Help",
+    subtitle: "User guide, highlight legend, compliance statuses, and SP 7 2026 scope notes.",
+    icon: ICONS.help,
+  },
 ];
 
 const state = {
@@ -47,6 +61,8 @@ const state = {
 };
 
 let sourceViewer = null;
+let checklistView = null;
+let helpView = null;
 
 function renderNav() {
   const nav = document.getElementById("nav-list");
@@ -99,6 +115,14 @@ function renderView() {
     sourceViewer.mount(root);
     return;
   }
+  if (state.activeView === "checklist") {
+    checklistView.mount(root);
+    return;
+  }
+  if (state.activeView === "help") {
+    helpView.mount(root);
+    return;
+  }
 
   const pdfLabel = state.health?.pdf_found
     ? `Detected: ${state.health.pdf_path}`
@@ -122,7 +146,7 @@ function renderView() {
     <div class="card">
       <h2 class="card-title">${meta.label} Module</h2>
       <p class="card-desc">
-        Phase 2 provides PDF ingestion and the Source Viewer. Remaining check, rule library, report, and settings modules arrive in Phases 3–6.
+        Source Viewer, 23-item Checklist, and Help are active. Checking, Rule Library, Reports, and Settings arrive in Phases 3–6.
       </p>
     </div>
   `;
@@ -142,7 +166,7 @@ async function refreshHealth() {
     showToast(err.message, true);
   }
   renderHealth();
-  if (state.activeView !== "source") {
+  if (!["source", "checklist", "help"].includes(state.activeView)) {
     renderView();
   }
 }
@@ -150,6 +174,12 @@ async function refreshHealth() {
 document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("brand-icon").innerHTML = ICONS.building;
   sourceViewer = createSourceViewer(refreshHealth);
+  checklistView = createChecklistView(async (pageNum, clauseId) => {
+    await sourceViewer.openTarget(pageNum, clauseId);
+    state.activeView = "source";
+    render();
+  });
+  helpView = createHelpView();
   render();
   refreshHealth();
 });

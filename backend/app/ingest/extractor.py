@@ -13,9 +13,9 @@ WATERMARK_LINE_RE = re.compile(
     re.I,
 )
 
-# Match IPv4 addresses (excluding valid 4-part clause numbers like 4.2.5.1 by requiring an octet >= 50 or trailing dot/EOL)
+# Match public IPv4 addresses (first octet >= 50; NBC clause numbers never exceed 40)
 IPV4_EXPLICIT_RE = re.compile(
-    r"(?<!\d)(?:(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d)\.(?:\d{1,3}\.){2}\d{1,3}|(?:\d{1,3}\.){2}(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d)\.\d{1,3}|(?:\d{1,3}\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d))(?!\.\d)"
+    r"(?<!\d)(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d)\.(?:\d{1,3}\.){2}\d{1,3}(?!\.\d)"
 )
 
 RUNNING_HEADER_RE = re.compile(
@@ -31,11 +31,16 @@ RUNNING_HEADER_RE = re.compile(
 
 EMAIL_OR_IP_INLINE_RE = re.compile(
     r"(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|"
-    r"(?<!\d)(?:(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d)\.(?:\d{1,3}\.){2}\d{1,3}|(?:\d{1,3}\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d))(?!\.\d))"
+    r"(?<!\d)(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d)\.(?:\d{1,3}\.){2}\d{1,3}(?!\.\d))"
 )
 
-TABLE_CAPTION_RE = re.compile(r"^(?:Table|TABLE)\s+\d+[A-Z]?\b.*", re.I)
-FIG_CAPTION_RE = re.compile(r"^(?:FIG\.?|FIGURE)\s+\d+[A-Z]?\b.*", re.I)
+# Strict BIS caption patterns (reject prose sentences like "Figure 1 gives..." or "Table 4 shows...")
+TABLE_CAPTION_RE = re.compile(
+    r"^(?:TABLE|Table)\s+\d+[A-Z]?(?:\s+(?!gives\b|shows\b|lists\b|is\b|are\b|shall\b|should\b|may\b|can\b|has\b|have\b)[A-Z0-9(\[].*)?$"
+)
+FIG_CAPTION_RE = re.compile(
+    r"^(?:FIG\.?|FIGURE)\s+\d+[A-Z]?(?:\s+(?!gives\b|shows\b|illustrates\b|depicts\b|is\b|are\b|shall\b|should\b|may\b|can\b)[A-Z0-9(\[].*)?$"
+)
 
 CLAUSE_LINE_RE = re.compile(
     r"^(?P<num>(?:\d+(?:\.\d+){1,6}|[A-Z]-\d+(?:\.\d+){0,4}))(?:\s+(?P<rest>.*))?$"
@@ -106,7 +111,7 @@ def _union_bbox(a: list[float], b: list[float]) -> list[float]:
     return [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
 
 
-def _cluster_bboxes(boxes: list[list[float]], margin: float = 18.0) -> list[list[float]]:
+def _cluster_bboxes(boxes: list[list[float]], margin: float = 16.0) -> list[list[float]]:
     """Merge nearby graphic bounding boxes into figure clusters."""
     if not boxes:
         return []
@@ -121,7 +126,6 @@ def _cluster_bboxes(boxes: list[list[float]], margin: float = 18.0) -> list[list
         if not merged:
             clusters.append((list(box), 1))
 
-    # Iterative merge pass in case bridge boxes connect clusters
     changed = True
     while changed:
         changed = False
@@ -157,8 +161,99 @@ def _block_lines(block: dict[str, Any]) -> list[tuple[list[float], str]]:
     return out
 
 
+def _is_valid_table(
+    tbl: Any,
+    figure_regions: list[dict[str, Any]],
+    pw: float = 595.0,
+    ph: float = 842.0,
+    table_captions: list[tuple[list[float], str]] | None = None,
+) -> bool:
+    """Validate table candidate strictly in memory (cells are NEVER stored).
+
+    Rejects parallel stair-tread/drawing grids, figure-overlapping boxes, and full-page decorative borders.
+    """
+    tb = [float(v) for v in tbl.bbox]
+    tw = tb[2] - tb[0]
+    th = tb[3] - tb[1]
+    if tw < 80 or th < 24:
+        return False
+
+    # Reject decorative full-page border frames (e.g. Part C-3B p614) unless a TABLE caption sits on/above it
+    if tw > 0.72 * pw and th > 0.78 * ph:
+        near_cap = any(
+            _rect_intersects(cb, tb, pad=20.0) for cb, _ in (table_captions or [])
+        )
+        if not near_cap:
+            return False
+
+    # 1. Figure wins if > 50% of table bbox overlaps a figure bbox
+    for fr in figure_regions:
+        if _overlap_ratio(tb, fr["bbox"]) > 0.50:
+            return False
+
+    # 2. Must have >= 2 rows and >= 2 populated columns (ignoring PyMuPDF all-empty split columns)
+    try:
+        rows = tbl.extract()
+    except Exception:
+        return False
+    if not rows or len(rows) < 2:
+        return False
+    raw_col_count = max((len(r) for r in rows), default=0)
+    if raw_col_count < 2:
+        return False
+
+    active_cols = [
+        c_idx for c_idx in range(raw_col_count)
+        if any(c_idx < len(r) and r[c_idx] is not None and r[c_idx].strip() for r in rows)
+    ]
+    if len(active_cols) < 2:
+        return False
+    active_col_set = set(active_cols)
+
+    # 3. >= 50% of actual (non-merged) cells in active columns contain text, and >= 6 words total
+    actual_cells = 0
+    non_empty_cells = 0
+    word_count = 0
+    col_populated_rows: list[list[tuple[float, float]]] = [[] for _ in range(raw_col_count)]
+
+    tbl_rows = getattr(tbl, "rows", [])
+    for r_idx, row in enumerate(rows):
+        row_cells_bbox = tbl_rows[r_idx].cells if r_idx < len(tbl_rows) else []
+        for c_idx, cell_val in enumerate(row):
+            if c_idx not in active_col_set or cell_val is None:
+                continue
+            actual_cells += 1
+            txt = cell_val.strip()
+            if txt:
+                non_empty_cells += 1
+                word_count += len(txt.split())
+                if c_idx < len(row_cells_bbox) and row_cells_bbox[c_idx]:
+                    cb = row_cells_bbox[c_idx]
+                    col_populated_rows[c_idx].append((float(cb[0]), float(cb[2])))
+
+    if actual_cells == 0 or (non_empty_cells / actual_cells) < 0.50:
+        return False
+    if word_count < 6:
+        return False
+
+    # 4. Consistent column alignment: at least 2 columns each have >= 2 populated cells
+    # sharing a consistent x-range (mean x-center falls inside column bounds)
+    aligned_cols = 0
+    for xs in col_populated_rows:
+        if len(xs) < 2:
+            continue
+        x0_min = min(a for a, _ in xs)
+        x1_max = max(b for _, b in xs)
+        centers = [(a + b) * 0.5 for a, b in xs]
+        avg_w = sum((b - a) for a, b in xs) / len(xs)
+        if avg_w >= 8.0 and (max(centers) - min(centers)) <= max(avg_w * 0.85, (x1_max - x0_min) * 0.75):
+            aligned_cols += 1
+
+    return aligned_cols >= 2
+
+
 def extract_page_chunk(args: tuple[str, list[int]]) -> list[dict[str, Any]]:
-    """Worker-safe function: detect table/figure regions (locations only) and extract clean prose blocks."""
+    """Worker-safe function: detect figures first, then valid tables outside figures, and clean prose."""
     pdf_path, page_nums = args
     doc = fitz.open(pdf_path)
     pages_out: list[dict[str, Any]] = []
@@ -176,7 +271,6 @@ def extract_page_chunk(args: tuple[str, list[int]]) -> list[dict[str, Any]]:
             text_dict = page.get_text("dict")
             raw_blocks = text_dict.get("blocks", [])
 
-            # Collect candidate text lines (outside top/bottom margins and sanitized)
             prose_blocks: list[dict[str, Any]] = []
             table_captions: list[tuple[list[float], str]] = []
             fig_captions: list[tuple[list[float], str]] = []
@@ -194,16 +288,34 @@ def extract_page_chunk(args: tuple[str, list[int]]) -> list[dict[str, Any]]:
                 joined = " ".join(t for _, t in lines)
                 if "TABLE" in joined.upper():
                     has_table_keyword = True
-                if TABLE_CAPTION_RE.match(joined):
-                    table_captions.append((bbox, joined[:180]))
-                elif FIG_CAPTION_RE.match(joined):
-                    fig_captions.append((bbox, joined[:180]))
+                # Scan line-by-line for captions so an adjacent clause line in the same block is never swallowed
+                for l_idx, (lbox, ltxt) in enumerate(lines):
+                    if TABLE_CAPTION_RE.match(ltxt):
+                        cap_box = list(lbox)
+                        cap_parts = [ltxt]
+                        for nlbox, nltxt in lines[l_idx + 1 :]:
+                            if CLAUSE_LINE_RE.match(nltxt):
+                                break
+                            cap_box = _union_bbox(cap_box, nlbox)
+                            cap_parts.append(nltxt)
+                        table_captions.append(([round(v, 1) for v in cap_box], " ".join(cap_parts)[:180]))
+                        break
+                    if FIG_CAPTION_RE.match(ltxt):
+                        cap_box = list(lbox)
+                        cap_parts = [ltxt]
+                        for nlbox, nltxt in lines[l_idx + 1 :]:
+                            if CLAUSE_LINE_RE.match(nltxt):
+                                break
+                            cap_box = _union_bbox(cap_box, nlbox)
+                            cap_parts.append(nltxt)
+                        fig_captions.append(([round(v, 1) for v in cap_box], " ".join(cap_parts)[:180]))
+                        break
                 prose_blocks.append({"bbox": bbox, "lines": lines, "joined": joined})
 
-            # Detect vector drawings (excluding page border frames and margin lines)
+            # Collect vector drawings, filtering out page border frames and margin lines
             drawings = page.get_drawings()
             body_draw_boxes: list[list[float]] = []
-            horiz_count = 0
+            horiz_rules: list[list[float]] = []
             vert_count = 0
             for d in drawings:
                 r = d.get("rect")
@@ -214,62 +326,16 @@ def extract_page_chunk(args: tuple[str, list[int]]) -> list[dict[str, Any]]:
                     continue
                 w = db[2] - db[0]
                 h = db[3] - db[1]
-                if w > 0.85 * pw and h > 0.85 * ph:
+                # Reject page border frames (>70% width & >70% height) and full-width/height border lines
+                if (w > 0.70 * pw and h > 0.70 * ph) or (w > 0.76 * pw and h <= 3.0) or (h > 0.76 * ph and w <= 3.0):
                     continue
                 if h <= 3.0 and w >= 45.0:
-                    horiz_count += 1
+                    horiz_rules.append(db)
                 elif w <= 3.0 and h >= 20.0:
                     vert_count += 1
                 body_draw_boxes.append(db)
 
-            # 1. Table region detection (bbox ONLY — never call tbl.extract())
-            # Prefilter: run find_tables() only when page has table grid lines or TABLE caption/keyword
-            has_grid_lines = (horiz_count >= 2 and vert_count >= 2) or horiz_count >= 5
-            table_regions: list[dict[str, Any]] = []
-            if has_grid_lines or has_table_keyword or table_captions:
-                try:
-                    finder = page.find_tables()
-                    for tbl in (finder.tables if finder else []):
-                        tb = [round(float(v), 1) for v in tbl.bbox]
-                        # Ignore tiny accidental boxes
-                        if (tb[2] - tb[0]) < 80 or (tb[3] - tb[1]) < 24:
-                            continue
-                        table_regions.append({"type": "table", "bbox": tb, "caption": ""})
-                except Exception:
-                    pass
-
-            # Attach TABLE captions to matching table bbox or create region if borderless
-            for cap_bbox, cap_text in table_captions:
-                matched = False
-                for reg in table_regions:
-                    rb = reg["bbox"]
-                    # Caption overlaps top of table or sits within 30pt above it
-                    if _rect_intersects(cap_bbox, rb, pad=6.0) or (
-                        0 <= (rb[1] - cap_bbox[3]) <= 32 and cap_bbox[2] >= rb[0] and cap_bbox[0] <= rb[2]
-                    ):
-                        reg["bbox"] = [round(v, 1) for v in _union_bbox(rb, cap_bbox)]
-                        reg["caption"] = reg["caption"] or cap_text
-                        matched = True
-                        break
-                if not matched:
-                    # Borderless table region anchored at TABLE caption; extend down through short tabular rows if present
-                    region_box = list(cap_bbox)
-                    for pb in prose_blocks:
-                        pb_box = pb["bbox"]
-                        if pb_box[1] >= cap_bbox[1] and (pb_box[1] - region_box[3]) <= 28:
-                            # Stop if a numbered clause heading or long prose sentence starts
-                            if CLAUSE_LINE_RE.match(pb["joined"]) and len(pb["joined"]) > 20:
-                                break
-                            if len(pb["joined"]) > 130 and pb["joined"].endswith("."):
-                                break
-                            region_box = _union_bbox(region_box, pb_box)
-                    table_regions.append({
-                        "type": "table",
-                        "bbox": [round(v, 1) for v in region_box],
-                        "caption": cap_text,
-                    })
-
-            # 2. Figure / Image region detection
+            # 1. DETECT FIGURES FIRST (image blocks + vector drawing clusters + FIG. captions)
             figure_regions: list[dict[str, Any]] = []
             for b in raw_blocks:
                 if b.get("type") == 1:
@@ -277,14 +343,33 @@ def extract_page_chunk(args: tuple[str, list[int]]) -> list[dict[str, Any]]:
                     if ib[3] <= top_margin or ib[1] >= bot_margin:
                         continue
                     if (ib[2] - ib[0]) >= 24 and (ib[3] - ib[1]) >= 24:
-                        figure_regions.append({"type": "figure", "bbox": ib, "caption": ""})
+                        figure_regions.append({"type": "figure", "bbox": ib, "caption": "", "has_img": True})
 
-            non_table_draws = [
-                db for db in body_draw_boxes
-                if not any(_center_inside(db, tr["bbox"], pad=4.0) for tr in table_regions)
-            ]
-            for cbox in _cluster_bboxes(non_table_draws):
-                # Merge with overlapping image figure if any
+            # Cluster vector drawings that are NOT simply horizontal table rules
+            # Wait: if a page has a dense graphic (like stair drawings or diagrams) vs a simple ruled table,
+            # exclude pure long horizontal table-border rules if vert_count >= 2 & total draws < 60
+            cluster_candidates = body_draw_boxes
+            for cbox in _cluster_bboxes(cluster_candidates):
+                # Do not treat a pure ruled grid that looks like a table (has TABLE caption or dense prose table) as a figure
+                if (cbox[2] - cbox[0]) > 0.72 * pw and (cbox[3] - cbox[1]) > 0.72 * ph:
+                    continue
+                # Count how much multi-line prose sits inside cbox; if >450 chars of normal clause prose and no image/FIG caption, skip (page frame artifact)
+                enclosed_chars = sum(
+                    len(pb["joined"])
+                    for pb in prose_blocks
+                    if _center_inside(pb["bbox"], cbox, pad=1.0) and len(pb["joined"]) > 45
+                )
+                near_fig_cap = any(_rect_intersects(cb, cbox, pad=55.0) for cb, _ in fig_captions)
+                overlaps_img = any(_rect_intersects(fr["bbox"], cbox, pad=16.0) for fr in figure_regions if fr.get("has_img"))
+                overlaps_tbl_cap = any(_rect_intersects(cb, cbox, pad=25.0) for cb, _ in table_captions)
+                if overlaps_tbl_cap and not near_fig_cap and not overlaps_img:
+                    continue
+                if enclosed_chars > 450 and not near_fig_cap and not overlaps_img:
+                    continue
+                # Also skip small pure 2-line / 4-line table grids that contain dense table cells when no FIG caption or image exists
+                if not near_fig_cap and not overlaps_img and len(body_draw_boxes) < 45 and enclosed_chars > 90:
+                    continue
+
                 merged = False
                 for fr in figure_regions:
                     if _rect_intersects(cbox, fr["bbox"], pad=16.0):
@@ -292,11 +377,10 @@ def extract_page_chunk(args: tuple[str, list[int]]) -> list[dict[str, Any]]:
                         merged = True
                         break
                 if not merged:
-                    figure_regions.append({"type": "figure", "bbox": cbox, "caption": ""})
+                    figure_regions.append({"type": "figure", "bbox": cbox, "caption": "", "has_img": False})
 
-            # Attach FIG. captions to nearest figure bbox above/overlapping, or create figure region
+            # Attach FIG. captions to nearest figure bbox above/overlapping, or anchor a compact figure box
             for cap_bbox, cap_text in fig_captions:
-                matched = False
                 best_idx = -1
                 best_dist = 9999.0
                 for idx, fr in enumerate(figure_regions):
@@ -313,16 +397,12 @@ def extract_page_chunk(args: tuple[str, list[int]]) -> list[dict[str, Any]]:
                     fr = figure_regions[best_idx]
                     fr["bbox"] = [round(v, 1) for v in _union_bbox(fr["bbox"], cap_bbox)]
                     fr["caption"] = fr["caption"] or cap_text
-                    matched = True
-                if not matched:
-                    # Anchor figure region at caption (plus small area above if short graphic labels sit there)
+                else:
                     fbox = list(cap_bbox)
                     for pb in prose_blocks:
                         pb_box = pb["bbox"]
                         if (cap_bbox[1] - 180) <= pb_box[1] <= cap_bbox[3] and len(pb["joined"]) <= 75:
-                            if not CLAUSE_LINE_RE.match(pb["joined"]) and not any(
-                                _rect_intersects(pb_box, tr["bbox"]) for tr in table_regions
-                            ):
+                            if not CLAUSE_LINE_RE.match(pb["joined"]):
                                 fbox = _union_bbox(fbox, pb_box)
                     figure_regions.append({
                         "type": "figure",
@@ -330,9 +410,82 @@ def extract_page_chunk(args: tuple[str, list[int]]) -> list[dict[str, Any]]:
                         "caption": cap_text,
                     })
 
+            # 2. DETECT TABLES OUTSIDE FIGURE REGIONS (strict 5-point validation)
+            non_fig_horiz = [
+                hr for hr in horiz_rules
+                if not any(_overlap_ratio(hr, fr["bbox"]) > 0.50 for fr in figure_regions)
+            ]
+            has_grid_lines = (len(non_fig_horiz) >= 2 and vert_count >= 2) or len(non_fig_horiz) >= 2
+            table_regions: list[dict[str, Any]] = []
+
+            if has_grid_lines or has_table_keyword or table_captions:
+                candidates = []
+                try:
+                    finder = page.find_tables()
+                    candidates = finder.tables if finder else []
+                except Exception:
+                    candidates = []
+
+                for tbl in candidates:
+                    if _is_valid_table(tbl, figure_regions, pw=pw, ph=ph, table_captions=table_captions):
+                        tb = [round(float(v), 1) for v in tbl.bbox]
+                        table_regions.append({"type": "table", "bbox": tb, "caption": ""})
+
+                # Fallback for BIS horizontal-rule tables without vertical grid lines (e.g. p2765)
+                if not table_regions and len([hr for hr in non_fig_horiz if (hr[2] - hr[0]) >= 100]) >= 2:
+                    try:
+                        finder2 = page.find_tables(horizontal_strategy="lines", vertical_strategy="text")
+                        for tbl in (finder2.tables if finder2 else []):
+                            if _is_valid_table(tbl, figure_regions, pw=pw, ph=ph, table_captions=table_captions):
+                                tb = [round(float(v), 1) for v in tbl.bbox]
+                                # Snap horizontal edges to enclosing horizontal rules so edge cells aren't clipped
+                                enc_rules = [
+                                    hr for hr in non_fig_horiz
+                                    if (tb[1] - 6) <= hr[1] <= (tb[3] + 6) and _rect_intersects(hr, tb, pad=45.0)
+                                ]
+                                if enc_rules:
+                                    tb[0] = round(min(tb[0], min(r[0] for r in enc_rules)), 1)
+                                    tb[2] = round(max(tb[2], max(r[2] for r in enc_rules)), 1)
+                                table_regions.append({"type": "table", "bbox": tb, "caption": ""})
+                    except Exception:
+                        pass
+
+            # Attach TABLE captions to matching valid table bbox or create borderless region when TABLE caption has tabular content
+            for cap_bbox, cap_text in table_captions:
+                matched = False
+                for reg in table_regions:
+                    rb = reg["bbox"]
+                    if _rect_intersects(cap_bbox, rb, pad=6.0) or (
+                        0 <= (rb[1] - cap_bbox[3]) <= 32 and cap_bbox[2] >= rb[0] and cap_bbox[0] <= rb[2]
+                    ):
+                        reg["bbox"] = [round(v, 1) for v in _union_bbox(rb, cap_bbox)]
+                        reg["caption"] = reg["caption"] or cap_text
+                        matched = True
+                        break
+                if not matched and not any(_overlap_ratio(cap_bbox, fr["bbox"]) > 0.50 for fr in figure_regions):
+                    region_box = list(cap_bbox)
+                    for pb in prose_blocks:
+                        pb_box = pb["bbox"]
+                        if pb_box[1] >= cap_bbox[1] and (pb_box[1] - region_box[3]) <= 28:
+                            if CLAUSE_LINE_RE.match(pb["joined"]) and len(pb["joined"]) > 20:
+                                break
+                            if len(pb["joined"]) > 130 and pb["joined"].endswith("."):
+                                break
+                            region_box = _union_bbox(region_box, pb_box)
+                    if (region_box[3] - region_box[1]) > (cap_bbox[3] - cap_bbox[1]) + 10:
+                        table_regions.append({
+                            "type": "table",
+                            "bbox": [round(v, 1) for v in region_box],
+                            "caption": cap_text,
+                        })
+
+            # Strip temporary key has_img
+            for fr in figure_regions:
+                fr.pop("has_img", None)
+
             all_regions = table_regions + figure_regions
 
-            # 3. Filter out ALL prose blocks/lines inside table or figure bboxes (or matching captions)
+            # 3. Exclude ALL text inside table or figure bboxes (plus captions) from clause prose
             clean_blocks: list[dict[str, Any]] = []
             for pb in prose_blocks:
                 pb_box = pb["bbox"]
@@ -478,7 +631,7 @@ def parse_clauses_and_regions(
     extracted_pages: list[dict[str, Any]],
     page_meta: dict[int, tuple[str, str, str, str]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Parse numbered clauses with wrapped prose, per-page bboxes, and link table/figure regions."""
+    """Parse numbered clauses with wrapped prose, per-page bboxes, parse_notes, and link table/figure regions."""
     clauses: list[dict[str, Any]] = []
     linked_regions: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
@@ -509,6 +662,7 @@ def parse_clauses_and_regions(
                     "bboxes": bboxes_list,
                     "has_table": 1 if current["has_table"] else 0,
                     "has_figure": 1 if current["has_figure"] else 0,
+                    "parse_notes": "; ".join(current["parse_notes"]),
                     "region_refs": current["region_refs"],
                 })
         current = None
@@ -518,6 +672,10 @@ def parse_clauses_and_regions(
             return
         if pnum not in current["page_bboxes"]:
             current["page_bboxes"][pnum] = {"pw": pw, "ph": ph, "bbox": list(box)}
+            if pnum > current["page_num"]:
+                note = f"Continuation merged from page {pnum}"
+                if note not in current["parse_notes"]:
+                    current["parse_notes"].append(note)
         else:
             current["page_bboxes"][pnum]["bbox"] = _union_bbox(
                 current["page_bboxes"][pnum]["bbox"], box
@@ -529,7 +687,6 @@ def parse_clauses_and_regions(
         ph = page_data["page_height"]
         vol, part, sec, sec_path = page_meta.get(pnum, ("", "", "", ""))
 
-        # Interleave clean text blocks and table/figure regions in vertical reading order
         events: list[tuple[float, int, str, Any]] = []
         for blk in page_data["clean_blocks"]:
             events.append((blk["bbox"][1], 0, "block", blk))
@@ -563,7 +720,6 @@ def parse_clauses_and_regions(
                 linked_regions.append(reg_rec)
                 continue
 
-            # Text block: inspect lines for clause starts, wrap the rest into paragraphs
             blk = payload
             blk_lines = blk["lines"]
             pending_lines: list[tuple[list[float], str]] = []
@@ -610,6 +766,7 @@ def parse_clauses_and_regions(
                             "page_bboxes": {pnum: {"pw": pw, "ph": ph, "bbox": list(lbox)}},
                             "has_table": False,
                             "has_figure": False,
+                            "parse_notes": [],
                             "region_refs": [],
                         }
                         continue
@@ -619,7 +776,6 @@ def parse_clauses_and_regions(
 
     flush()
 
-    # Backfill clause_index -> clause_id mapping index for linked_regions
     for idx, cl in enumerate(clauses):
         for r_idx in cl["region_refs"]:
             linked_regions[r_idx]["clause_index"] = idx

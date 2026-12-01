@@ -15,7 +15,7 @@ from app.rules.drafter import build_draft_rule_from_clause
 PDF_AVAILABLE = Path(find_default_pdf()).is_file()
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 IPV4_RE = re.compile(
-    r"(?<!\d)(?:(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d)\.(?:\d{1,3}\.){2}\d{1,3}|(?:\d{1,3}\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d))(?!\.\d)"
+    r"(?<!\d)(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d)\.(?:\d{1,3}\.){2}\d{1,3}(?!\.\d)"
 )
 
 
@@ -59,13 +59,39 @@ def test_figure_caption_excluded_and_clause_flagged(tmp_path: Path):
     assert summary["figure_region_count"] >= 1
 
     with db_session(db_file) as conn:
+        # Page 2767 stair figures must have ZERO false-positive table regions
+        p2767_tables = conn.execute("SELECT COUNT(*) FROM page_regions WHERE page_num = 2767 AND region_type = 'table'").fetchone()[0]
+        p2767_figs = conn.execute("SELECT COUNT(*) FROM page_regions WHERE page_num = 2767 AND region_type = 'figure'").fetchone()[0]
+        assert p2767_tables == 0
+        assert p2767_figs >= 1
+
         row = conn.execute("SELECT * FROM clauses WHERE clause_no = '4.2.12'").fetchone()
         assert row is not None
         assert row["has_figure"] == 1
+        assert row["has_table"] == 0
         assert "[Figure: see page image]" in row["text"]
         assert "FIG. 7" not in row["text"]
         assert "7A MINIMUM REQUIRED" not in row["text"]
         assert "7B MINIMUM REQUIRED" not in row["text"]
+
+
+@pytest.mark.skipif(not PDF_AVAILABLE, reason="Source NBC PDF not present")
+def test_real_table_page_2765_and_known_clauses_exist(tmp_path: Path):
+    db_file = tmp_path / "test_known.db"
+    summary = ingest_pdf(db_path=db_file, page_range=(2765, 2769), max_workers=1)
+    assert summary["status"] == "completed"
+
+    with db_session(db_file) as conn:
+        p2765_tables = conn.execute("SELECT COUNT(*) FROM page_regions WHERE page_num = 2765 AND region_type = 'table'").fetchone()[0]
+        assert p2765_tables == 1
+
+        for expected_no in ["3.5.10.3", "3.5.10.4", "4.2.11", "4.2.12", "4.2.19.1"]:
+            row = conn.execute("SELECT * FROM clauses WHERE clause_no = ?", (expected_no,)).fetchone()
+            assert row is not None, f"Missing expected clause {expected_no}"
+
+        c35 = conn.execute("SELECT * FROM clauses WHERE clause_no = '3.5.10.3'").fetchone()
+        assert c35["has_table"] == 1
+        assert c35["has_figure"] == 0
 
 
 @pytest.mark.skipif(not PDF_AVAILABLE, reason="Source NBC PDF not present")
