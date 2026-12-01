@@ -407,13 +407,35 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
 
         if window_widths:
             min_w = min(window_widths, key=lambda x: x[0])
+            sched_box = min_w[2]
+            loc_lbl = min_w[3]
+            plan_boxes: list[list[float]] = []
+            m_tag = re.search(r"Window Schedule\s+(W\d+[A-Za-z]?)\b", loc_lbl, re.I)
+            if m_tag:
+                w_tag = m_tag.group(1).upper()
+                for ln in all_lines:
+                    if int(ln.get("page_number", 1)) != int(min_w[1]):
+                        continue
+                    b = ln["bbox"]
+                    # Skip the schedule table itself (right margin) and look inside the drawing plan
+                    if b == sched_box or (b[0] > 1950 and b[1] > 1350):
+                        continue
+                    tokens = re.findall(r"\bW\d+[A-Za-z]?\b", ln["text"].upper())
+                    if w_tag in tokens:
+                        plan_boxes.append(b)
+                        if len(plan_boxes) >= 24:
+                            break
+
+            primary_box = plan_boxes[0] if plan_boxes else sched_box
+            extra_boxes = (plan_boxes[1:] + [sched_box]) if plan_boxes else []
             params["window_min_width_m"] = {
                 "value": min_w[0],
                 "unit": "m",
                 "source": "PDF Schedule",
                 "page_number": min_w[1],
-                "bbox": min_w[2],
-                "location_label": min_w[3],
+                "bbox": primary_box,
+                "extra_bboxes": extra_boxes,
+                "location_label": f"{loc_lbl} ({len(plan_boxes)} plan tag(s))" if plan_boxes else loc_lbl,
             }
 
         if corridor_widths:

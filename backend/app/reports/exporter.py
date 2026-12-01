@@ -210,6 +210,12 @@ def export_run_annotated_pdf(
     ).fetchall()
 
     selected_pack_ids = json.loads(run_row["selected_packs_json"] or "[]")
+    extracted_params = json.loads(run_row["extracted_params_json"] or "{}")
+    param_extra_boxes: dict[str, list[list[float]]] = {}
+    for p_item in extracted_params.values():
+        if isinstance(p_item, dict) and p_item.get("location_label") and p_item.get("extra_bboxes"):
+            param_extra_boxes[str(p_item["location_label"])] = p_item["extra_bboxes"]
+
     pack_names_map = {
         r["id"]: r["name"]
         for r in conn.execute("SELECT id, name FROM guideline_packs").fetchall()
@@ -233,35 +239,39 @@ def export_run_annotated_pdf(
             p_idx = max(0, min(len(doc) - 1, int(row["page_number"] or 1) - 1))
             page = doc[p_idx]
             pw, ph = page.rect.width, page.rect.height
-            scale = max(1.0, min(3.0, pw / 1191.0))
+            scale = max(1.0, min(1.35, pw / 1191.0))
 
-            pad = 4.0 * scale
-            x0 = max(2.0, float(bbox[0]) - pad)
-            y0 = max(2.0, float(bbox[1]) - pad)
-            x1 = min(pw - 2.0, float(bbox[2]) + pad)
-            y1 = min(ph - 2.0, float(bbox[3]) + pad)
-            rect = fitz.Rect(x0, y0, x1, y1)
-            page.draw_rect(rect, color=red, width=1.75 * scale, fill=None)
-
+            pad = 2.5
+            stroke_w = 0.85 * scale
             issue_code = row["issue_code"] or "ISS"
-            short_st = "FAIL" if row["status"] == "FAIL" else "REVIEW"
-            tag_text = f"{issue_code} | {short_st}"
 
-            badge_w = 58.0 * scale
-            badge_h = 14.0 * scale
-            bx0 = max(4.0, min(pw - badge_w - 4.0, x0))
-            by0 = y0 - badge_h - (1.5 * scale)
-            if by0 < 4.0:
-                by0 = min(ph - badge_h - 4.0, y1 + (1.5 * scale))
-            badge_rect = fitz.Rect(bx0, by0, bx0 + badge_w, by0 + badge_h)
-            page.draw_rect(badge_rect, color=red, fill=red, width=0.5 * scale)
-            page.insert_text(
-                fitz.Point(bx0 + 3.0 * scale, by0 + 10.2 * scale),
-                tag_text,
-                fontsize=7.2 * scale,
-                fontname="helv",
-                color=white,
-            )
+            def _draw_thin_box(box_coords: list[float], with_badge: bool) -> None:
+                bx0 = max(2.0, float(box_coords[0]) - pad)
+                by0 = max(2.0, float(box_coords[1]) - pad)
+                bx1 = min(pw - 2.0, float(box_coords[2]) + pad)
+                by1 = min(ph - 2.0, float(box_coords[3]) + pad)
+                page.draw_rect(fitz.Rect(bx0, by0, bx1, by1), color=red, width=stroke_w, fill=None)
+                if with_badge:
+                    badge_w = 34.0 * scale
+                    badge_h = 10.0 * scale
+                    tx0 = max(4.0, min(pw - badge_w - 4.0, bx0))
+                    ty0 = by0 - badge_h - 1.5
+                    if ty0 < 4.0:
+                        ty0 = min(ph - badge_h - 4.0, by1 + 1.5)
+                    page.draw_rect(fitz.Rect(tx0, ty0, tx0 + badge_w, ty0 + badge_h), color=red, fill=red, width=0.4)
+                    page.insert_text(
+                        fitz.Point(tx0 + 2.5 * scale, ty0 + 7.5 * scale),
+                        issue_code,
+                        fontsize=6.2 * scale,
+                        fontname="helv",
+                        color=white,
+                    )
+
+            _draw_thin_box(bbox, with_badge=True)
+            loc_lbl = str(row["location_label"] or "")
+            for extra_b in param_extra_boxes.get(loc_lbl, []):
+                if isinstance(extra_b, list) and len(extra_b) == 4:
+                    _draw_thin_box(extra_b, with_badge=False)
 
         # Clean proportional audit stamp box on Page 1 top-left margin
         if len(doc) > 0:
