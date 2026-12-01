@@ -107,6 +107,8 @@
 | [docs/PLAN_CHANGES.md](PLAN_CHANGES.md) | Log of architectural plan updates (SP 7 scope, region-only tables, Static Web UI, DWG priority). |
 | [docs/USER_GUIDE.md](USER_GUIDE.md) | Plain-language architect quick-start and UI guide. |
 | [docs/ASSUMPTIONS.md](ASSUMPTIONS.md) | Logged architectural decisions (directory placement, NBC 2026 scope, Python 3.13 wheels, Static Web UI, DWG/PDF degradation). |
+| [docs/ARCHITECT_REVIEW.md](ARCHITECT_REVIEW.md) | Three-architect panel review (Principal, Project, Junior) of the running app on `A1_1_Master_Plan.pdf` and `A2.1 Ground Floor Plan.pdf`. |
+| [docs/OCCUPANCY_MATRIX.md](OCCUPANCY_MATRIX.md) | 23-item checklist dependency matrix (9 building/site parameters) with verified SP 7 2026 page references. |
 
 ---
 
