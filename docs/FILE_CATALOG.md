@@ -59,7 +59,8 @@
 | [backend/app/reports/__init__.py](../backend/app/reports/__init__.py) | Dual Excel & annotated PDF report package | — |
 | [backend/app/reports/exporter.py](../backend/app/reports/exporter.py) | Styled 2-sheet Excel workbook + red-box `ISS-XXX` & slice `F-XX` annotated PDF generator | `export_run_excel()`, `export_run_annotated_pdf()`, `export_slice_excel()`, `export_slice_annotated_pdf()` |
 | [backend/app/report/__init__.py](../backend/app/report/__init__.py) | Legacy report package placeholder | — |
-| [backend/app/llm/__init__.py](../backend/app/llm/__init__.py) | Optional LLM adapter package (Phase 6) | — |
+| [backend/app/llm/__init__.py](../backend/app/llm/__init__.py) | Optional LLM adapter package | — |
+| [backend/app/llm/verifier.py](../backend/app/llm/verifier.py) | Fast Stage-2 AI verification for drawing metadata & extracted parameters (Gemini/OpenAI/Anthropic/Ollama) | `load_llm_config()`, `verify_extraction_with_ai()` |
 
 ### Tests (`backend/tests/`)
 

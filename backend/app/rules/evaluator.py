@@ -16,12 +16,46 @@ def _format_required_text(operator: str, t_min: float | None, t_max: float | Non
     return f"{operator} (verify threshold)"
 
 
+_SITE_ONLY_PARAMS = {
+    "access_road_width_m",
+    "buffer_setback_m",
+    "parking_ecs_total",
+    "percolation_pit_count",
+    "fire_water_tank_litres",
+    "domestic_water_tank_litres",
+}
+_ELEVATION_SECTION_PARAMS = {
+    "parapet_height_m",
+    "building_height_m",
+    "floor_to_floor_height_m",
+}
+_MEASURABLE_PLAN_PARAMS = {"max_travel_distance_m", "staircase_width_m", "corridor_width_m"}
+_DRAWN_PLAN_PARAMS = {"exit_count", "wc_count", "wash_basin_count"}
+
+
+def _infer_missing_reason(param_key: str, sheet_type: str | None, param_data: dict[str, Any]) -> str:
+    st = (sheet_type or "").strip().lower()
+    if st == "floor_plan" and (param_key in _SITE_ONLY_PARAMS or param_key in _ELEVATION_SECTION_PARAMS):
+        return "NOT_EXPECTED_ON_SHEET"
+    if st in ("master_plan", "road_section") and param_key not in _SITE_ONLY_PARAMS:
+        return "NOT_EXPECTED_ON_SHEET"
+    if param_key in _MEASURABLE_PLAN_PARAMS:
+        return "NEEDS_MEASURING"
+    if param_key in _DRAWN_PLAN_PARAMS:
+        return "NOT_DRAWN"
+    src = str(param_data.get("source") or "").lower()
+    if "schedule" in src or "pdf" in src:
+        return "COULD_NOT_READ"
+    return "NEEDS_INPUT"
+
+
 def evaluate_drawing_run(
     conn: sqlite3.Connection,
     run_id: str,
     selected_packs: list[str],
     occupancy_group: str,
     extracted_params: dict[str, dict[str, Any]],
+    sheet_type: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate all APPROVED rules in selected_packs deterministically against extracted_params."""
     if not selected_packs:
@@ -95,6 +129,11 @@ def evaluate_drawing_run(
         if applicable and max_h is not None and building_height_m is not None and building_height_m > float(max_h):
             applicable = False
 
+        st_norm = (sheet_type or "").strip().lower()
+        if st_norm == "floor_plan" and param_key in _SITE_ONLY_PARAMS:
+            applicable = False
+
+        missing_reason: str | None = None
         if not applicable:
             status = "NOT_APPLICABLE"
             measured_num = None
@@ -106,6 +145,7 @@ def evaluate_drawing_run(
             issue_code = f"ISS-{issue_seq:03d}"
         elif raw_val is None or raw_val == "":
             status = "INSUFFICIENT_DATA"
+            missing_reason = _infer_missing_reason(param_key, sheet_type, param_data)
             measured_num = None
             issue_code = None
         else:
@@ -141,6 +181,9 @@ def evaluate_drawing_run(
                 "rule_title": title,
                 "severity": severity,
                 "status": status,
+                "missing_reason": missing_reason,
+                "clause_id": row["clause_id"],
+                "source_page": row["source_page"],
                 "measured_value": measured_num,
                 "required_text": req_text,
                 "unit": unit,

@@ -16,6 +16,7 @@ from ..ingest.master_plan_slice import (
     prefill_sheet_metadata,
     reconstruct_labels_relative,
 )
+from ..llm.verifier import verify_extraction_with_ai
 from ..reports.exporter import export_slice_annotated_pdf, export_slice_excel
 
 router = APIRouter(prefix="/api/debug", tags=["debug"])
@@ -36,6 +37,19 @@ async def prefill_debug_pdf(file: UploadFile = File(...)):
         labels = reconstruct_labels_relative(doc[0])
         meta = prefill_sheet_metadata(labels, filename)
         meta["filename"] = filename
+        ai_ver = verify_extraction_with_ai(
+            filename=filename,
+            sheet_lines=[l["text"] for l in labels],
+            stage1_meta=meta,
+        )
+        if ai_ver.get("used"):
+            for k in ("sheet_type", "package_building", "floor_or_level"):
+                if ai_ver.get(k):
+                    meta[k] = ai_ver[k]
+            if ai_ver.get("occupants") is not None:
+                meta["occupants_prefill"] = ai_ver["occupants"]
+                meta["occupants_source"] = ai_ver.get("summary") or "AI verified"
+        meta["ai_verification"] = ai_ver
         return meta
     finally:
         doc.close()

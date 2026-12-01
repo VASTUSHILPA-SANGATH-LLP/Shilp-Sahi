@@ -15,6 +15,8 @@ from ..config import UPLOADS_DIR
 from ..db.database import db_session
 from ..engine.evaluator import evaluate_project
 from ..ingest.drawing_parser import parse_drawing_upload
+from ..ingest.master_plan_slice import prefill_sheet_metadata, reconstruct_labels_relative
+from ..llm.verifier import verify_extraction_with_ai
 from ..parsers.dxf_parser import convert_dwg_to_dxf, inspect_dxf, parse_dxf
 from ..parsers.excel_parser import generate_template_bytes, inspect_excel, parse_excel
 from ..parsers.models import FindingReviewRequest, ProjectFacts
@@ -170,6 +172,48 @@ async def parse_upload_endpoint(
         oda_converter_path=oda_path,
     )
 
+    sheet_meta: dict[str, Any] = {
+        "sheet_type": "other",
+        "package_building": "",
+        "floor_or_level": "",
+        "occupants_prefill": None,
+        "occupants_source": None,
+    }
+    sheet_lines: list[str] = []
+    wp = parsed.get("working_pdf_path")
+    if wp and Path(wp).is_file():
+        import fitz
+
+        doc = fitz.open(wp)
+        try:
+            labels = reconstruct_labels_relative(doc[0])
+            sheet_lines = [l["text"] for l in labels]
+            sheet_meta = prefill_sheet_metadata(labels, pdf_file.filename if pdf_file else Path(wp).name)
+        finally:
+            doc.close()
+
+    ai_ver = verify_extraction_with_ai(
+        filename=(pdf_file.filename if pdf_file else None) or (dwg_file.filename if dwg_file else "drawing"),
+        sheet_lines=sheet_lines,
+        stage1_meta=sheet_meta,
+        stage1_params=parsed.get("parameters"),
+    )
+    if ai_ver.get("used"):
+        for k in ("sheet_type", "package_building", "floor_or_level"):
+            if ai_ver.get(k):
+                sheet_meta[k] = ai_ver[k]
+        if ai_ver.get("occupants") is not None:
+            sheet_meta["occupants_prefill"] = ai_ver["occupants"]
+            sheet_meta["occupants_source"] = ai_ver.get("summary") or "AI verified"
+        if ai_ver.get("occupancy_group"):
+            sheet_meta["occupancy_group"] = ai_ver["occupancy_group"]
+        for pkey, upd in (ai_ver.get("parameter_updates") or {}).items():
+            if pkey in (parsed.get("parameters") or {}) and isinstance(upd, dict) and upd.get("value") is not None:
+                parsed["parameters"][pkey]["value"] = upd["value"]
+                parsed["parameters"][pkey]["source"] = "AI Verified"
+                if upd.get("evidence"):
+                    parsed["parameters"][pkey]["location_label"] = str(upd["evidence"])
+
     meta_to_save = {
         "staging_id": staging_id,
         "pdf_filename": pdf_file.filename if pdf_file and pdf_bytes else None,
@@ -184,6 +228,8 @@ async def parse_upload_endpoint(
         "pdf_filename": meta_to_save["pdf_filename"],
         "dwg_filename": meta_to_save["dwg_filename"],
         "selected_packs": packs,
+        "sheet_meta": sheet_meta,
+        "ai_verification": ai_ver,
         **parsed,
     }
 
@@ -333,7 +379,8 @@ def _run_phase4_staged_check(payload: dict[str, Any]) -> dict[str, Any]:
     project_name = str(payload.get("project_name") or "Untitled Drawing").strip()
     drawing_no = str(payload.get("drawing_no") or "").strip()
     sheet_title = str(payload.get("sheet_title") or "").strip()
-    occupancy_group = str(payload.get("occupancy_group") or "Residential").strip()
+    occupancy_group = str(payload.get("occupancy_group") or "Not sure: ask senior").strip()
+    sheet_type = str(payload.get("sheet_type") or "").strip() or None
     selected_packs = payload.get("selected_packs") or staging_meta.get("selected_packs") or ["national_nbc_2026"]
     if "national_nbc_2026" not in selected_packs and not payload.get("allow_no_national"):
         pass
@@ -353,6 +400,7 @@ def _run_phase4_staged_check(payload: dict[str, Any]) -> dict[str, Any]:
             selected_packs=selected_packs,
             occupancy_group=occupancy_group,
             extracted_params=parameters,
+            sheet_type=sheet_type,
         )
         conn.execute(
             """
@@ -389,9 +437,10 @@ def _run_phase4_staged_check(payload: dict[str, Any]) -> dict[str, Any]:
                 """
                 INSERT INTO check_findings (
                     id, run_id, issue_code, rule_id, pack_name, rule_code, rule_title,
-                    severity, status, measured_value, required_text, unit,
+                    severity, status, missing_reason, clause_id, source_page,
+                    measured_value, required_text, unit,
                     page_number, bbox_json, location_label, remediation_note, reviewer_signoff_note
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     f["id"],
@@ -403,6 +452,9 @@ def _run_phase4_staged_check(payload: dict[str, Any]) -> dict[str, Any]:
                     f["rule_title"],
                     f["severity"],
                     f["status"],
+                    f.get("missing_reason"),
+                    f.get("clause_id"),
+                    f.get("source_page"),
                     f["measured_value"],
                     f["required_text"],
                     f["unit"],

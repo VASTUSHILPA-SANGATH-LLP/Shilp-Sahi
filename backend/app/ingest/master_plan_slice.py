@@ -94,12 +94,14 @@ def prefill_sheet_metadata(labels: list[dict[str, Any]], filename: str) -> dict[
         package_building = "14 - Miniplex"
 
     floor_or_level = "Site" if sheet_type in ("master_plan", "road_section") else ""
-    if "ground floor" in low:
+    if "ground & first" in low or "ground and first" in low:
+        floor_or_level = "Ground & First Floor"
+    elif "second & third" in low or ("second" in low and "third" in low):
+        floor_or_level = "Second & Third Floor"
+    elif "ground floor" in low:
         floor_or_level = "Ground Floor"
     elif "first floor" in low:
         floor_or_level = "First Floor"
-    elif "second" in low and "third" in low:
-        floor_or_level = "Second & Third Floor"
     elif "terrace" in low:
         floor_or_level = "Terrace"
 

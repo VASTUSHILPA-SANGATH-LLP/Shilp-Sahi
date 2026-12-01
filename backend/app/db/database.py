@@ -302,6 +302,16 @@ def init_db(db_path: Path | None = None) -> None:
             if col_name not in run_cols:
                 conn.execute(f"ALTER TABLE check_runs ADD COLUMN {col_name} {col_def}")
 
+        cf_cols = {r["name"] for r in conn.execute("PRAGMA table_info(check_findings)").fetchall()}
+        cf_migrations = [
+            ("missing_reason", "TEXT"),
+            ("clause_id", "TEXT"),
+            ("source_page", "INTEGER"),
+        ]
+        for col_name, col_def in cf_migrations:
+            if col_name not in cf_cols:
+                conn.execute(f"ALTER TABLE check_findings ADD COLUMN {col_name} {col_def}")
+
         # Seed default guideline packs idempotently
         default_packs = [
             (
