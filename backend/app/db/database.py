@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS clauses (
     section_path TEXT NOT NULL DEFAULT '',
     bbox_json TEXT NOT NULL DEFAULT '[]',
     has_table INTEGER NOT NULL DEFAULT 0,
-    has_figure INTEGER NOT NULL DEFAULT 0
+    has_figure INTEGER NOT NULL DEFAULT 0,
+    parse_notes TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_clauses_no ON clauses(clause_no);
@@ -209,13 +210,19 @@ def db_session(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
 
 
 def init_db(db_path: Path | None = None) -> None:
-    """Initialize SQLite schema and recreate ingest_meta/pages/clauses if upgrading from older column set."""
+    """Initialize SQLite schema and recreate ingest tables if upgrading from older column set."""
     with db_session(db_path) as conn:
-        cols = {
+        meta_cols = {
             r["name"]
             for r in conn.execute("PRAGMA table_info(ingest_meta)").fetchall()
         }
-        if cols and "table_region_count" not in cols:
+        clause_cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(clauses)").fetchall()
+        }
+        if (meta_cols and "table_region_count" not in meta_cols) or (
+            clause_cols and "parse_notes" not in clause_cols
+        ):
             conn.executescript(
                 """
                 DROP TABLE IF EXISTS ingest_meta;

@@ -211,8 +211,8 @@ def ingest_pdf(
                 """
                 INSERT INTO clauses (
                     clause_no, heading, text, page_num, volume, part, section, section_path,
-                    bbox_json, has_table, has_figure
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    bbox_json, has_table, has_figure, parse_notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     c["clause_no"],
@@ -226,6 +226,7 @@ def ingest_pdf(
                     json.dumps(c["bboxes"]),
                     c["has_table"],
                     c["has_figure"],
+                    c.get("parse_notes", ""),
                 ),
             )
             clause_ids.append(int(cur.lastrowid))
@@ -345,7 +346,7 @@ def search_clauses(
         if not q:
             sql = """
                 SELECT id, clause_no, heading, substr(text, 1, 320) AS snippet, text, page_num,
-                       volume, part, section, section_path, bbox_json, has_table, has_figure
+                       volume, part, section, section_path, bbox_json, has_table, has_figure, parse_notes
                 FROM clauses
                 WHERE 1=1
             """
@@ -365,7 +366,7 @@ def search_clauses(
         if re.match(r"^(?:\d+(?:\.\d+)*|[A-Z]-\d+(?:\.\d+)*)$", q, re.I):
             sql = """
                 SELECT id, clause_no, heading, substr(text, 1, 320) AS snippet, text, page_num,
-                       volume, part, section, section_path, bbox_json, has_table, has_figure
+                       volume, part, section, section_path, bbox_json, has_table, has_figure, parse_notes
                 FROM clauses
                 WHERE (clause_no = ? OR clause_no LIKE ?)
             """
@@ -388,7 +389,7 @@ def search_clauses(
                 SELECT c.id, c.clause_no, c.heading,
                        snippet(clauses_fts, 2, '<mark>', '</mark>', '...', 28) AS snippet,
                        c.text, c.page_num, c.volume, c.part, c.section, c.section_path,
-                       c.bbox_json, c.has_table, c.has_figure,
+                       c.bbox_json, c.has_table, c.has_figure, c.parse_notes,
                        bm25(clauses_fts, 4.0, 2.5, 1.0, 0.5) AS rank
                 FROM clauses_fts
                 JOIN clauses c ON c.id = clauses_fts.rowid
@@ -422,7 +423,7 @@ def get_clause_detail(clause_id: int, db_path: Path | None = None) -> dict[str, 
         row = conn.execute(
             """
             SELECT id, clause_no, heading, text, page_num, volume, part, section, section_path,
-                   bbox_json, has_table, has_figure
+                   bbox_json, has_table, has_figure, parse_notes
             FROM clauses WHERE id = ?
             """,
             (clause_id,),

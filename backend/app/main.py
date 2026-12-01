@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .api.checklist import router as checklist_router
 from .api.ingest import router as ingest_router
 from .api.source import router as source_router
 from .config import DATA_DIR, FRONTEND_DIR, FRONTEND_STATIC_DIR, ensure_dirs, find_default_pdf
@@ -45,6 +46,7 @@ app.add_middleware(
 
 app.include_router(ingest_router)
 app.include_router(source_router)
+app.include_router(checklist_router)
 
 
 @app.exception_handler(Exception)

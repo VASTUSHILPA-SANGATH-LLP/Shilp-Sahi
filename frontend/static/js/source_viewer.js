@@ -249,11 +249,17 @@ export function createSourceViewer(onRulesChanged) {
     const regionRects = (regions || [])
       .map((reg) => {
         const [x0, y0, x1, y1] = reg.bbox || [0, 0, 0, 0];
-        const cls = reg.region_type === "table" ? "hl-table" : "hl-figure";
-        const label = reg.region_type === "table" ? "TABLE" : "FIGURE";
+        const isTable = reg.region_type === "table";
+        const cls = isTable ? "hl-table" : "hl-figure";
+        const bgCls = isTable ? "hl-tag-bg-table" : "hl-tag-bg-figure";
+        const labelCls = isTable ? "hl-table-label" : "hl-figure-label";
+        const label = isTable ? "Table" : "Figure";
+        const tagW = isTable ? 34 : 38;
+        const tagY = Math.max(2, y0 + 2);
         return `
-          <rect x="${x0}" y="${y0}" width="${Math.max(1, x1 - x0)}" height="${Math.max(1, y1 - y0)}" class="${cls}" rx="3" />
-          <text x="${x0 + 4}" y="${Math.max(12, y0 + 12)}" class="${cls}-label">${label}</text>
+          <rect x="${x0}" y="${y0}" width="${Math.max(1, x1 - x0)}" height="${Math.max(1, y1 - y0)}" class="${cls}" rx="2" />
+          <rect x="${x0 + 3}" y="${tagY}" width="${tagW}" height="13" class="${bgCls}" rx="2" />
+          <text x="${x0 + 7}" y="${tagY + 9.5}" class="${labelCls}">${label}</text>
         `;
       })
       .join("");
@@ -475,6 +481,21 @@ export function createSourceViewer(onRulesChanged) {
   }
 
   return {
+    async openTarget(pageNum, clauseId = null) {
+      svState.results = [];
+      svState.query = "";
+      svState.onlyVisual = false;
+      svState.pageNum = Math.max(1, Number(pageNum) || 1);
+      svState.selectedClause = null;
+      if (clauseId) {
+        try {
+          svState.selectedClause = await apiFetch(`/api/source/clause/${clauseId}`);
+        } catch {
+          svState.selectedClause = null;
+        }
+      }
+      svState.pageDetail = null;
+    },
     async mount(root) {
       await loadSections();
       await refreshIngestStatus(() => render(root));

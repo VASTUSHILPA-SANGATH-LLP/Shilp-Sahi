@@ -30,8 +30,9 @@
 | [backend/app/api/__init__.py](../backend/app/api/__init__.py) | API router package | — |
 | [backend/app/api/ingest.py](../backend/app/api/ingest.py) | PDF ingestion control & progress endpoints | `POST /api/ingest/start`, `GET /api/ingest/status` |
 | [backend/app/api/source.py](../backend/app/api/source.py) | Source Viewer search, clause/bbox lookup, page regions, PNG render & draft rule creation | `GET /api/source/sections`, `GET /api/source/search`, `GET /api/source/clause/{clause_id}`, `GET /api/source/page/{page_num}`, `GET /api/source/page/{page_num}/image`, `POST /api/source/create-rule-draft` |
+| [backend/app/api/checklist.py](../backend/app/api/checklist.py) | 23-item architectural pre-check checklist mapped to live SP 7 clauses | `CHECKLIST_ITEMS`, `GET /api/checklist` |
 | [backend/app/ingest/__init__.py](../backend/app/ingest/__init__.py) | PDF ingestion & FTS5 indexing package | — |
-| [backend/app/ingest/extractor.py](../backend/app/ingest/extractor.py) | Parallel region bbox detection (tables/figures, no cell parsing), watermark/PII stripping & prose unwrapping | `extract_page_chunk()`, `sanitize_line()`, `build_toc_sections()`, `parse_clauses_and_regions()` |
+| [backend/app/ingest/extractor.py](../backend/app/ingest/extractor.py) | Figure-first detection, 5-point table validation (no cell storage), PII/header stripping & prose unwrapping | `extract_page_chunk()`, `_is_valid_table()`, `sanitize_line()`, `build_toc_sections()`, `parse_clauses_and_regions()` |
 | [backend/app/ingest/service.py](../backend/app/ingest/service.py) | Hash-cached SQLite FTS5 ingest, clause/bbox search, on-demand PNG rendering & job manager | `ingest_pdf()`, `search_clauses()`, `get_clause_detail()`, `render_page_image()`, `ingest_manager` |
 | [backend/app/rules/__init__.py](../backend/app/rules/__init__.py) | Rule schema, drafting & YAML/SQLite store package | — |
 | [backend/app/rules/drafter.py](../backend/app/rules/drafter.py) | Prose requirement cue extraction & safe DRAFT rule builder (no thresholds on table/figure clauses) | `PROSE_OPERATOR_PATTERNS`, `extract_prose_requirement_cue()`, `build_draft_rule_from_clause()` |
@@ -57,8 +58,10 @@
 | [frontend/static/css/styles.css](../frontend/static/css/styles.css) | Self-contained light architectural design system | Layout grid, cards, buttons, badges, responsive rules (100% offline, no CDN). |
 | [frontend/static/js/icons.js](../frontend/static/js/icons.js) | Inline SVG icon set | `ICONS` (`building`, `newCheck`, `results`, `rules`, `source`, `reports`, `settings`). |
 | [frontend/static/js/api.js](../frontend/static/js/api.js) | Fetch wrapper & toast notifications | `apiFetch()`, `showToast()`. |
-| [frontend/static/js/app.js](../frontend/static/js/app.js) | Navigation state, health polling, view rendering | `NAV_ITEMS`, `state`, `render()`, `refreshHealth()`. |
-| [frontend/static/js/source_viewer.js](../frontend/static/js/source_viewer.js) | Source Viewer & PDF ingestion progress UI | `createSourceViewer()`, paragraph prose, Table/Figure badges & filter, SVG bbox highlights, draft rule button. |
+| [frontend/static/js/app.js](../frontend/static/js/app.js) | Navigation state, health polling, cross-view routing | `NAV_ITEMS`, `state`, `render()`, `refreshHealth()`. |
+| [frontend/static/js/source_viewer.js](../frontend/static/js/source_viewer.js) | Source Viewer & PDF ingestion progress UI | `createSourceViewer()`, paragraph prose, Table/Figure badges & filter, border-only SVG bbox highlights, draft rule button. |
+| [frontend/static/js/checklist.js](../frontend/static/js/checklist.js) | 23-item Checklist UI screen (13 internal, 10 external) | `createChecklistView()`, scope/source filters, clickable SP 7 clause pills. |
+| [frontend/static/js/help.js](../frontend/static/js/help.js) | Offline Help & User Guide UI screen | `createHelpView()`, highlight legend, status definitions, SP 7 scope notes. |
 
 ---
 
@@ -67,7 +70,11 @@
 | Path | Purpose |
 |---|---|
 | [docs/FILE_CATALOG.md](FILE_CATALOG.md) | This master file-system catalog for rapid navigation. |
-| [docs/PDF_FINDINGS.md](PDF_FINDINGS.md) | Phase 0 probe report on `sp7_2026_nbc.pdf` (UTF-8 checks, page ranges, topic audit, table counts, timings, ingestion strategy). |
+| [docs/PDF_FINDINGS.md](PDF_FINDINGS.md) | Phase 0 & Phase 2 PDF probe report (UTF-8 checks, page ranges, topic audit, region counts, timings, ingestion strategy). |
+| [docs/CLAUSE_DIFF.md](CLAUSE_DIFF.md) | Clause count diff (`9,194 -> 8,351`) by category with 20 concrete examples and restored-clause checks. |
+| [docs/CHECKLIST_CLAUSE_MAP.md](CHECKLIST_CLAUSE_MAP.md) | 23-item architectural checklist (13 internal, 10 external) mapped to verified SP 7 clauses/pages and local rules. |
+| [docs/PLAN_CHANGES.md](PLAN_CHANGES.md) | Log of architectural plan updates (SP 7 scope, region-only tables, Static Web UI, DWG priority). |
+| [docs/USER_GUIDE.md](USER_GUIDE.md) | Plain-language architect quick-start and UI guide. |
 | [docs/ASSUMPTIONS.md](ASSUMPTIONS.md) | Logged architectural decisions (directory placement, NBC 2026 scope, Python 3.13 wheels, Static Web UI, DWG/PDF degradation). |
 
 ---

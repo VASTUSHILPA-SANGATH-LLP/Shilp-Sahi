@@ -79,7 +79,7 @@ def get_page_detail(page_num: int, only_visual: bool = Query(default=False)):
         ).fetchone()
         clause_sql = """
             SELECT id, clause_no, heading, text, page_num, volume, part, section, section_path,
-                   bbox_json, has_table, has_figure
+                   bbox_json, has_table, has_figure, parse_notes
             FROM clauses WHERE page_num = ?
         """
         if only_visual:

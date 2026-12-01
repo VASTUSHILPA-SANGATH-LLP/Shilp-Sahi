@@ -26,5 +26,12 @@ def test_frontend_shell_served():
 
         js_resp = client.get("/static/js/app.js")
         assert js_resp.status_code == 200
-        for label in ["New Check", "Results", "Rule Library", "Source Viewer", "Reports", "Settings"]:
+        for label in ["Source Viewer", "Checklist", "New Check", "Results", "Rule Library", "Reports", "Settings", "Help"]:
             assert label in js_resp.text
+
+        chk = client.get("/api/checklist")
+        assert chk.status_code == 200
+        cdata = chk.json()
+        assert cdata["total"] == 23
+        assert cdata["internal_count"] == 13
+        assert cdata["external_count"] == 10
