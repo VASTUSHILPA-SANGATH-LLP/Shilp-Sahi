@@ -1,11 +1,12 @@
 from contextlib import asynccontextmanager
+import os
 from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import FRONTEND_DIR, FRONTEND_STATIC_DIR, ensure_dirs, find_default_pdf
+from .config import DATA_DIR, FRONTEND_DIR, FRONTEND_STATIC_DIR, ensure_dirs, find_default_pdf
 from .db.database import init_db, db_session
 from .logging_config import logger
 
@@ -14,8 +15,15 @@ from .logging_config import logger
 async def lifespan(app: FastAPI):
     ensure_dirs()
     init_db()
+    pid_file = DATA_DIR / "server.pid"
+    pid_file.write_text(str(os.getpid()), encoding="utf-8")
     logger.info("NBC Compliance Checker backend started")
     yield
+    try:
+        if pid_file.exists() and pid_file.read_text(encoding="utf-8").strip() == str(os.getpid()):
+            pid_file.unlink()
+    except OSError:
+        pass
     logger.info("NBC Compliance Checker backend shutting down")
 
 
