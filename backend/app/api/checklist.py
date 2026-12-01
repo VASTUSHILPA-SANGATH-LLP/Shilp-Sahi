@@ -1,7 +1,15 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Body, HTTPException
 from ..db.database import db_session
 
 router = APIRouter(prefix="/api/checklist", tags=["checklist"])
+
+VALID_ASSESSMENT_STATUSES = {
+    "NOT_STARTED",
+    "PASS",
+    "FAIL",
+    "REVIEW_REQUIRED",
+    "NOT_APPLICABLE",
+}
 
 CHECKLIST_ITEMS = [
     # 13 Internal Checks
@@ -220,6 +228,11 @@ CHECKLIST_ITEMS = [
 def get_checklist():
     enriched = []
     with db_session() as conn:
+        status_rows = conn.execute(
+            "SELECT key, value FROM app_settings WHERE key LIKE 'chk_status:%'"
+        ).fetchall()
+        status_map = {r["key"].split(":", 1)[1]: r["value"] for r in status_rows}
+
         for item in CHECKLIST_ITEMS:
             resolved_clauses = []
             for cref in item["clauses"]:
@@ -239,6 +252,9 @@ def get_checklist():
                     "has_table": bool(row["has_table"]) if row else False,
                     "has_figure": bool(row["has_figure"]) if row else False,
                 })
+            assessment_status = status_map.get(item["id"], "NOT_STARTED")
+            if assessment_status not in VALID_ASSESSMENT_STATUSES:
+                assessment_status = "NOT_STARTED"
             enriched.append({
                 "id": item["id"],
                 "scope": item["scope"],
@@ -246,12 +262,37 @@ def get_checklist():
                 "rule_source": item["rule_source"],
                 "inputs": item["inputs"],
                 "note": item["note"],
+                "assessment_status": assessment_status,
                 "clauses": resolved_clauses,
             })
 
+    completed_count = sum(1 for x in enriched if x["assessment_status"] != "NOT_STARTED")
     return {
         "total": len(enriched),
+        "completed_count": completed_count,
         "internal_count": sum(1 for x in enriched if x["scope"] == "Internal"),
         "external_count": sum(1 for x in enriched if x["scope"] == "External"),
         "items": enriched,
     }
+
+
+@router.put("/{item_id}/status")
+def update_checklist_status(item_id: str, payload: dict = Body(...)):
+    known_ids = {item["id"] for item in CHECKLIST_ITEMS}
+    if item_id not in known_ids:
+        raise HTTPException(status_code=404, detail=f"Checklist item '{item_id}' not found.")
+    status = str(payload.get("assessment_status") or "NOT_STARTED").strip().upper()
+    if status not in VALID_ASSESSMENT_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid assessment_status '{status}'.",
+        )
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (f"chk_status:{item_id}", status),
+        )
+    return {"id": item_id, "assessment_status": status}

@@ -1,4 +1,5 @@
-import { apiFetch, showToast } from "./api.js";
+import { apiFetch, showToast } from "./api.js?v=4";
+import { truncateWords } from "./labels.js?v=4";
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -9,13 +10,15 @@ function escapeHtml(str) {
 }
 
 const PRIORITY_JUMPS = [
-  { label: "Part F: Fire & Life Safety", page: 2766 },
-  { label: "Part D-1: Lighting & Nat. Vent", page: 1569 },
-  { label: "Part E-2: Drainage & Sanitation", page: 2591 },
+  { label: "Part F: Fire Safety", page: 2766 },
+  { label: "Part D-1: Lighting & Vent", page: 1569 },
+  { label: "Part E-2: Sanitation", page: 2591 },
   { label: "Part E-1: Water Supply", page: 2520 },
   { label: "Part D-5: Lifts & Parking", page: 2222 },
   { label: "Part E-3: Solid Waste", page: 2685 },
 ];
+
+const ZOOM_STEPS = ["fit", 100, 125, 140, 175];
 
 export function createSourceViewer(onRulesChanged) {
   const svState = {
@@ -30,7 +33,8 @@ export function createSourceViewer(onRulesChanged) {
     parts: [],
     ingestStatus: null,
     pollTimer: null,
-    zoomed: false,
+    zoomMode: "fit",
+    showProse: true,
     loadingSearch: false,
     loadingPage: false,
   };
@@ -159,7 +163,7 @@ export function createSourceViewer(onRulesChanged) {
 
     if (running) {
       return `
-        <div class="card ingest-banner">
+        <div class="card compact-banner">
           <div class="ingest-row">
             <div>
               <strong>Indexing NBC 2026 PDF</strong>
@@ -176,11 +180,11 @@ export function createSourceViewer(onRulesChanged) {
 
     if (!meta) {
       return `
-        <div class="card ingest-banner">
+        <div class="card compact-banner">
           <div class="ingest-row">
             <div>
               <h2 class="card-title">NBC 2026 PDF Not Indexed Yet</h2>
-              <p class="card-desc">Run one-time parallel extraction into SQLite FTS5 to enable sub-200 ms clause search and page viewing.</p>
+              <p class="card-desc">Run one-time indexing into SQLite FTS5 for sub-200 ms clause search and page rendering.</p>
             </div>
             <button type="button" class="btn btn-primary" id="btn-ingest-start">Index NBC PDF Now</button>
           </div>
@@ -193,10 +197,10 @@ export function createSourceViewer(onRulesChanged) {
         <div class="ingest-row">
           <div class="meta-inline">
             <span class="badge badge-pass">Indexed</span>
-            <span><strong>${meta.page_count.toLocaleString()}</strong> pages</span>
-            <span><strong>${meta.clause_count.toLocaleString()}</strong> clauses</span>
-            <span><strong>${(meta.table_region_count ?? 0).toLocaleString()}</strong> tables</span>
-            <span><strong>${(meta.figure_region_count ?? 0).toLocaleString()}</strong> figures</span>
+            <span>${meta.page_count.toLocaleString()} pages</span>
+            <span>${meta.clause_count.toLocaleString()} clauses</span>
+            <span>${(meta.table_region_count ?? 0).toLocaleString()} tables</span>
+            <span>${(meta.figure_region_count ?? 0).toLocaleString()} figures</span>
             <span class="muted">(${meta.duration_sec}s)</span>
           </div>
           <button type="button" class="btn btn-sm" id="btn-ingest-force">Re-index PDF</button>
@@ -213,6 +217,7 @@ export function createSourceViewer(onRulesChanged) {
   }
 
   function renderClauseProse(text) {
+    if (!svState.showProse) return "";
     const paragraphs = String(text || "")
       .split(/\n{2,}/)
       .map((p) => p.trim())
@@ -276,6 +281,13 @@ export function createSourceViewer(onRulesChanged) {
     `;
   }
 
+  function formatSnippetHtml(clause) {
+    if (clause.snippet) {
+      return clause.snippet;
+    }
+    return escapeHtml(truncateWords(clause.text || "", 165));
+  }
+
   function render(root) {
     const isIngested = Boolean(svState.ingestStatus?.meta);
 
@@ -288,7 +300,7 @@ export function createSourceViewer(onRulesChanged) {
             type="text"
             id="sv-query"
             class="input flex-1"
-            placeholder="Search NBC clauses or terms (e.g. 4.4.2.4.3, staircase width, travel distance, water closet)..."
+            placeholder="Search clauses or terms (e.g. 4.4.2.4.3, staircase width, travel distance, water closet)..."
             value="${escapeHtml(svState.query)}"
           />
           <select id="sv-part" class="input select-part">
@@ -297,12 +309,12 @@ export function createSourceViewer(onRulesChanged) {
           </select>
           <label class="toggle-chip">
             <input type="checkbox" id="sv-only-visual" ${svState.onlyVisual ? "checked" : ""} />
-            <span>Tables and figures only</span>
+            <span>Tables &amp; figures only</span>
           </label>
           <button type="submit" class="btn btn-primary" ${!isIngested ? "disabled" : ""}>Search</button>
         </form>
         <div class="quick-jumps">
-          <span class="muted">Quick jump:</span>
+          <span class="muted">Jump:</span>
           ${PRIORITY_JUMPS.map(
             (j) => `<button type="button" class="chip-btn" data-jump-page="${j.page}">${escapeHtml(j.label)} (p.${j.page})</button>`
           ).join("")}
@@ -314,6 +326,7 @@ export function createSourceViewer(onRulesChanged) {
         <div class="card pane-left">
           <div class="pane-header">
             <h2 class="card-title">Search Results &amp; Page Clauses</h2>
+            <span class="card-meta">${svState.results.length ? `${svState.results.length} matches` : `Page ${svState.pageNum}`}</span>
           </div>
           <div id="sv-results-list" class="results-list">
             ${renderLeftList(isIngested)}
@@ -338,12 +351,11 @@ export function createSourceViewer(onRulesChanged) {
     }
     const list = svState.results.length > 0 ? svState.results : svState.pageDetail?.clauses || [];
     if (list.length === 0) {
-      return `<div class="empty-state">${svState.query || svState.onlyVisual ? "No matching clauses found." : "Enter a search query or click a Quick Jump section."}</div>`;
+      return `<div class="empty-state">${svState.query || svState.onlyVisual ? "No matching clauses found." : "Enter a query or pick a Quick Jump section."}</div>`;
     }
     return list
       .map((c) => {
         const active = svState.selectedClause?.id === c.id ? "is-selected" : "";
-        const snippetHtml = c.snippet || escapeHtml((c.text || "").slice(0, 220));
         return `
           <button type="button" class="clause-item ${active}" data-clause-id="${c.id}">
             <div class="clause-item-top">
@@ -351,15 +363,20 @@ export function createSourceViewer(onRulesChanged) {
                 <span class="badge badge-info">Clause ${escapeHtml(c.clause_no)}</span>
                 ${renderVisualBadges(c)}
               </div>
-              <span class="muted">p. ${c.page_num}</span>
+              <span class="muted" style="font-size:11.5px;">p. ${c.page_num}</span>
             </div>
             <div class="clause-item-title">${escapeHtml(c.heading || "Untitled clause")}</div>
             <div class="clause-item-path">${escapeHtml(c.section_path || c.part || "")}</div>
-            <div class="clause-item-snippet">${snippetHtml}</div>
+            <div class="clause-item-snippet">${formatSnippetHtml(c)}</div>
           </button>
         `;
       })
       .join("");
+  }
+
+  function stageWidthStyle() {
+    if (svState.zoomMode === "fit") return "width:100%;max-width:100%;";
+    return `width:${Number(svState.zoomMode)}%;max-width:none;`;
   }
 
   function renderRightDetail(isIngested) {
@@ -374,49 +391,68 @@ export function createSourceViewer(onRulesChanged) {
 
     return `
       <div class="pane-header">
-        <div>
-          <div class="clause-badges">
-            <h2 class="card-title">${sel ? `Clause ${escapeHtml(sel.clause_no)} — ${escapeHtml(sel.heading || "")}` : `Page ${svState.pageNum}`}</h2>
-            ${sel ? renderVisualBadges(sel) : ""}
-          </div>
-          <p class="card-desc">${sel ? escapeHtml(sel.section_path || sel.part || "") : escapeHtml(pageInfo?.part || "")}</p>
+        <div class="clause-badges">
+          <h2 class="card-title" style="margin:0;">
+            ${sel ? `Clause ${escapeHtml(sel.clause_no)} (p. ${svState.pageNum})` : `Page ${svState.pageNum}`}
+          </h2>
+          ${sel ? renderVisualBadges(sel) : ""}
+          ${sel?.heading ? `<span class="muted" style="font-size:12.5px;">${escapeHtml(truncateWords(sel.heading, 64))}</span>` : ""}
         </div>
-        ${sel ? `<button type="button" class="btn btn-primary" id="btn-create-draft">Create Rule from Clause</button>` : ""}
+        <div class="page-nav">
+          ${sel ? `<button type="button" class="btn btn-sm" id="btn-toggle-prose">${svState.showProse ? "Hide Prose" : "Show Prose"}</button>` : ""}
+          ${sel ? `<button type="button" class="btn btn-primary btn-sm" id="btn-create-draft">Create Rule from Clause</button>` : ""}
+        </div>
       </div>
 
-      ${showVisualNote ? `<div class="alert-warn">Values are in the table. Read them on the page image.</div>` : ""}
+      ${showVisualNote ? `<div class="alert-warn">Values are in the table or figure. Read them directly on the page image below.</div>` : ""}
 
       ${sel ? renderClauseProse(sel.text) : ""}
 
-      <div class="page-viewer-bar">
-        <div class="page-nav">
-          <button type="button" class="btn btn-sm" id="btn-prev-page" ${svState.pageNum <= 1 ? "disabled" : ""}>Prev Page</button>
-          <form id="sv-page-jump" class="inline-form">
-            <span>Page</span>
-            <input type="number" id="sv-page-input" class="input input-page" min="1" max="${totalPages}" value="${svState.pageNum}" />
-            <span class="muted">/ ${totalPages}</span>
-          </form>
-          <button type="button" class="btn btn-sm" id="btn-next-page" ${svState.pageNum >= totalPages ? "disabled" : ""}>Next Page</button>
-        </div>
-        <div class="overlay-legend">
-          <span class="legend-item"><i class="swatch swatch-clause"></i>Clause</span>
-          <span class="legend-item"><i class="swatch swatch-table"></i>Table (${regions.filter((r) => r.region_type === "table").length})</span>
-          <span class="legend-item"><i class="swatch swatch-figure"></i>Figure (${regions.filter((r) => r.region_type === "figure").length})</span>
-          <button type="button" class="btn btn-sm" id="btn-zoom-page">${svState.zoomed ? "Fit Width" : "Zoom 140%"}</button>
-        </div>
-      </div>
+      <div class="pdf-frame">
+        <div class="page-viewer-bar">
+          <div class="page-nav">
+            <button type="button" class="btn btn-sm" id="btn-prev-page" ${svState.pageNum <= 1 ? "disabled" : ""}>Prev</button>
+            <form id="sv-page-jump" class="inline-form">
+              <input type="number" id="sv-page-input" class="input input-page" min="1" max="${totalPages}" value="${svState.pageNum}" aria-label="Page number" />
+              <span class="muted">/ ${totalPages}</span>
+            </form>
+            <button type="button" class="btn btn-sm" id="btn-next-page" ${svState.pageNum >= totalPages ? "disabled" : ""}>Next</button>
+          </div>
 
-      <div class="pdf-image-wrap ${svState.zoomed ? "is-zoomed" : ""}">
-        <div class="pdf-stage">
-          <img
-            src="/api/source/page/${svState.pageNum}/image?dpi=150"
-            alt="NBC 2026 Page ${svState.pageNum}"
-            class="pdf-page-img"
-          />
-          ${renderOverlaySvg(pageInfo, regions, sel)}
+          <div class="overlay-legend">
+            <span class="legend-item"><i class="swatch swatch-clause"></i>Clause</span>
+            <span class="legend-item"><i class="swatch swatch-table"></i>Table (${regions.filter((r) => r.region_type === "table").length})</span>
+            <span class="legend-item"><i class="swatch swatch-figure"></i>Figure (${regions.filter((r) => r.region_type === "figure").length})</span>
+          </div>
+
+          <div class="zoom-controls" role="group" aria-label="Zoom controls">
+            <button type="button" class="zoom-btn" id="btn-zoom-out" title="Zoom out">-</button>
+            <button type="button" class="zoom-btn ${svState.zoomMode === "fit" ? "is-active" : ""}" data-zoom-mode="fit">Fit Width</button>
+            <button type="button" class="zoom-btn ${svState.zoomMode === 100 ? "is-active" : ""}" data-zoom-mode="100">100%</button>
+            <button type="button" class="zoom-btn ${svState.zoomMode === 140 ? "is-active" : ""}" data-zoom-mode="140">140%</button>
+            <button type="button" class="zoom-btn" id="btn-zoom-in" title="Zoom in">+</button>
+          </div>
+        </div>
+
+        <div class="pdf-image-wrap">
+          <div class="pdf-stage" style="${stageWidthStyle()}">
+            <img
+              src="/api/source/page/${svState.pageNum}/image?dpi=150"
+              alt="NBC 2026 Page ${svState.pageNum}"
+              class="pdf-page-img"
+            />
+            ${renderOverlaySvg(pageInfo, regions, sel)}
+          </div>
         </div>
       </div>
     `;
+  }
+
+  function stepZoom(delta) {
+    const idx = ZOOM_STEPS.indexOf(svState.zoomMode);
+    const cur = idx === -1 ? 0 : idx;
+    const next = Math.max(0, Math.min(ZOOM_STEPS.length - 1, cur + delta));
+    svState.zoomMode = ZOOM_STEPS[next];
   }
 
   function bindEvents(root) {
@@ -467,6 +503,11 @@ export function createSourceViewer(onRulesChanged) {
       });
     });
 
+    root.querySelector("#btn-toggle-prose")?.addEventListener("click", () => {
+      svState.showProse = !svState.showProse;
+      render(root);
+    });
+
     root.querySelector("#btn-create-draft")?.addEventListener("click", () => {
       if (svState.selectedClause) createDraftFromClause(svState.selectedClause);
     });
@@ -478,8 +519,20 @@ export function createSourceViewer(onRulesChanged) {
       const val = Number(root.querySelector("#sv-page-input").value);
       loadPage(val, () => render(root));
     });
-    root.querySelector("#btn-zoom-page")?.addEventListener("click", () => {
-      svState.zoomed = !svState.zoomed;
+
+    root.querySelectorAll("[data-zoom-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const raw = btn.dataset.zoomMode;
+        svState.zoomMode = raw === "fit" ? "fit" : Number(raw);
+        render(root);
+      });
+    });
+    root.querySelector("#btn-zoom-out")?.addEventListener("click", () => {
+      stepZoom(-1);
+      render(root);
+    });
+    root.querySelector("#btn-zoom-in")?.addEventListener("click", () => {
+      stepZoom(1);
       render(root);
     });
   }

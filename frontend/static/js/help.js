@@ -7,56 +7,83 @@ export function createHelpView() {
             <h2 class="card-title">1. Launch &amp; Shutdown</h2>
             <p class="card-desc">
               Double-click <strong>Start.bat</strong> to open the local app at <code>http://localhost:8000</code>.
-              Double-click <strong>Stop.bat</strong> when finished. Runs 100% offline with zero terminal commands.
+              Double-click <strong>Stop.bat</strong> when finished. Runs offline on your PC.
             </p>
           </div>
           <div class="card">
             <h2 class="card-title">2. Visual Table Policy</h2>
             <p class="card-desc">
-              Table cells are never auto-parsed or used to invent numbers. When a clause shows a <strong>Table</strong> or <strong>Figure</strong> badge, read the exact figures directly on the rendered PDF page image.
+              Table cells are never auto-parsed or guessed. Whenever a clause displays a <strong>Table</strong> or <strong>Figure</strong> badge, read exact values directly on the page image.
             </p>
           </div>
           <div class="card">
             <h2 class="card-title">3. Human Rule Approval</h2>
             <p class="card-desc">
-              Clicking <strong>Create Rule from Clause</strong> creates an unapproved <code>DRAFT</code> with an empty threshold. Every threshold must be verified and approved by an architect before checking.
+              Clicking <strong>Create Rule from Clause</strong> creates a <strong>Draft</strong> rule with no numeric threshold. An architect must verify and approve every threshold before checking.
             </p>
           </div>
         </div>
 
         <div class="card">
           <h2 class="card-title">Source Viewer Highlight Legend</h2>
-          <p class="card-desc" style="margin-bottom:12px;">
-            Overlays use border-only outlines with white-backed tags so drawings, dimensions, and table values stay completely readable underneath.
+          <p class="card-desc" style="margin-bottom:10px;">
+            The Source Viewer draws transparent, border-only outlines directly over the page image so drawings, dimensions, and table values remain unobscured.
           </p>
-          <div class="overlay-legend" style="flex-wrap:wrap;gap:18px;">
-            <span class="legend-item"><i class="swatch swatch-clause"></i><strong>Solid Blue Border</strong> — Selected clause prose</span>
-            <span class="legend-item"><i class="swatch swatch-table"></i><strong>Dashed Orange Border</strong> — Table region (read values on image)</span>
-            <span class="legend-item"><i class="swatch swatch-figure"></i><strong>Dashed Green Border</strong> — Figure / diagram / image region</span>
+          <div class="overlay-legend" style="flex-wrap:wrap;gap:20px;">
+            <span class="legend-item"><i class="swatch swatch-clause"></i>Solid Blue Border — Selected clause prose</span>
+            <span class="legend-item"><i class="swatch swatch-table"></i>Dashed Orange Border — Detected table region</span>
+            <span class="legend-item"><i class="swatch swatch-figure"></i>Dashed Green Border — Detected figure or diagram</span>
           </div>
         </div>
 
         <div class="card">
-          <h2 class="card-title">Compliance Statuses &amp; Known Scope</h2>
+          <h2 class="card-title">Compliance Status Definitions &amp; Actions</h2>
           <div class="table-scroll-full" style="margin-top:10px;">
             <table class="data-table">
               <thead>
                 <tr>
-                  <th style="width:180px">Status</th>
-                  <th>Meaning</th>
+                  <th style="width:165px">Status</th>
+                  <th style="width:42%">Meaning</th>
+                  <th>Recommended Next Action</th>
                 </tr>
               </thead>
               <tbody>
-                <tr><td><span class="badge badge-pass">PASS</span></td><td>Measured value satisfies the approved threshold with high extraction confidence.</td></tr>
-                <tr><td><span class="badge badge-fail">FAIL</span></td><td>Measured value violates the approved threshold with high extraction confidence.</td></tr>
-                <tr><td><span class="badge badge-warn">REVIEW_REQUIRED</span></td><td>Low-confidence extraction (vector PDF beta, ambiguous CAD layer) or visual table check needing architect sign-off.</td></tr>
-                <tr><td><span class="badge badge-info">INSUFFICIENT_DATA</span></td><td>Required drawing layer, room attribute, or schedule column is missing.</td></tr>
-                <tr><td><span class="badge">NOT_APPLICABLE</span></td><td>Rule applicability filter (occupancy, height, storeys) does not apply to the building.</td></tr>
+                <tr>
+                  <td><span class="badge badge-pass">Pass</span></td>
+                  <td>Measured value meets the approved requirement with high extraction confidence.</td>
+                  <td>No action required; included in Passed Checks sheet.</td>
+                </tr>
+                <tr>
+                  <td><span class="badge badge-fail">Fail</span></td>
+                  <td>Measured value violates the approved requirement with high extraction confidence.</td>
+                  <td>Revise drawing/schedule or record a reasoned reviewer waiver.</td>
+                </tr>
+                <tr>
+                  <td><span class="badge badge-warn">Review Required</span></td>
+                  <td>Extraction confidence is below cutoff (such as beta vector PDFs) or relies on a table/figure image.</td>
+                  <td>Inspect the source page image and drawing, then Accept or Override.</td>
+                </tr>
+                <tr>
+                  <td><span class="badge badge-info">Insufficient Data</span></td>
+                  <td>Required layer, room attribute, or spreadsheet field is missing from the uploaded input.</td>
+                  <td>Fill the missing field in Excel or map the missing CAD layer and re-run.</td>
+                </tr>
+                <tr>
+                  <td><span class="badge badge-neutral">Not Applicable</span></td>
+                  <td>Building attributes (height, storeys, basement count, or occupancy) fall outside the rule condition.</td>
+                  <td>Verify building height, basement count, and occupancy group.</td>
+                </tr>
               </tbody>
             </table>
           </div>
-          <p class="card-desc" style="margin-top:12px;">
-            <strong>Known SP 7 2026 Scope Gap:</strong> Per Foreword (p. 6), FAR/FSI, ground coverage, setbacks, parking norms, landscape norms, and Part 3 habitable room dimensions are excluded from SP 7 2026 and are tracked under <code>LOCAL_RULES</code> / <code>CONSULTANT_INPUT</code> in the <strong>Checklist</strong>.
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">Known SP 7 2026 Scope Limitations</h2>
+          <p class="card-desc">
+            Per SP 7 2026 Foreword (p. 6), Floor Area Ratio (FAR/FSI), ground coverage, setbacks, vehicular parking counts,
+            landscaping, and Part 3 minimum room sizes are outside SP 7 scope. In the <strong>Checklist</strong>, these items are tracked
+            under <strong>Local Rules</strong> and <strong>Consultant Input</strong> so your firm enters local municipal (GDCR/DCR) limits explicitly.
           </p>
         </div>
       `;
