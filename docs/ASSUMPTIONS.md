@@ -14,8 +14,8 @@
    - All backend dependencies (`fastapi==0.136.1`, `uvicorn==0.47.0`, `pydantic==2.13.3`, `pymupdf==1.26.7`, `openpyxl==3.1.5`, `pandas==2.3.2`, `ezdxf==1.4.5`, `pyyaml==6.0.3`, `httpx==0.28.1`, `pytest==9.0.2`) were verified to have native Python 3.13 wheels on Windows 11.
    - `sqlite3` from Python's standard library (with FTS5 enabled and WAL mode) is used directly instead of an external ORM to minimize dependencies and keep SQL queries transparent and fast.
 
-4. **Frontend Stack (Option B — Zero-Build Static Web UI)**
-   - User-approved **Option B**: FastAPI directly serves zero-build static `frontend/index.html`, modular ES6 JavaScript (`frontend/static/js/`), and a self-contained shadcn-inspired CSS design system (`frontend/static/css/styles.css`) with inline SVG icons — eliminating `node_modules`, `npm install`, Vite build steps, and external CDN requests so the app works 100% offline and can be edited and refreshed instantaneously.
+4. **Frontend Stack (Static Web UI Served by FastAPI)**
+   - FastAPI directly serves static `frontend/index.html`, modular ES6 JavaScript (`frontend/static/js/`), and a self-contained CSS design system (`frontend/static/css/styles.css`) with inline SVG icons — requiring no build step, no runtime Node dependency, and zero external CDN requests so the app runs 100% offline.
 
 5. **DWG & Vector PDF Graceful Degradation**
    - Neither ODA File Converter nor AutoCAD is installed by default. DWG uploads check for a configured or standard-path `ODAFileConverter.exe`; if absent, the API returns a clear, actionable message instructing the architect to export as DXF or configure ODA File Converter in Settings.

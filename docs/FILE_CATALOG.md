@@ -43,7 +43,7 @@
 
 ---
 
-## Frontend (`frontend/` — Option B Zero-Build Static Web UI)
+## Frontend (`frontend/` — Static Web UI)
 
 | Path | Purpose | Key Exports / Responsibilities |
 |---|---|---|
@@ -61,7 +61,7 @@
 |---|---|
 | [docs/FILE_CATALOG.md](FILE_CATALOG.md) | This master file-system catalog for rapid navigation. |
 | [docs/PDF_FINDINGS.md](PDF_FINDINGS.md) | Phase 0 probe report on `sp7_2026_nbc.pdf` (UTF-8 checks, page ranges, topic audit, table counts, timings, ingestion strategy). |
-| [docs/ASSUMPTIONS.md](ASSUMPTIONS.md) | Logged architectural decisions (directory placement, NBC 2026 scope, Python 3.13 wheels, Option B UI, DWG/PDF degradation). |
+| [docs/ASSUMPTIONS.md](ASSUMPTIONS.md) | Logged architectural decisions (directory placement, NBC 2026 scope, Python 3.13 wheels, Static Web UI, DWG/PDF degradation). |
 
 ---
 
