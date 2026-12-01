@@ -20,6 +20,7 @@ CANONICAL_PARAMETERS: list[dict[str, str]] = [
     {"key": "corridor_width_m", "label": "Corridor Clear Width", "unit": "m"},
     {"key": "max_travel_distance_m", "label": "Max Travel Distance", "unit": "m"},
     {"key": "exit_count", "label": "Number of Exits", "unit": "count"},
+    {"key": "door_min_width_m", "label": "Minimum Door Clear Width", "unit": "m"},
     {"key": "window_min_width_m", "label": "Minimum Window Width", "unit": "m"},
     {"key": "habitable_room_area_sqm", "label": "Min Habitable Room Area", "unit": "sqm"},
     {"key": "access_road_width_m", "label": "Min Access Road Width", "unit": "m"},
@@ -38,7 +39,7 @@ PAPER_SIZES_PT: list[tuple[str, float, float]] = [
 ]
 
 _ELEV_RE = re.compile(r"([+-]?\d+\.\d{2,3})")
-_DIM_PAIR_RE = re.compile(r"(\d{3,4})\s*[xX×]\s*(\d{3,4})")
+_DIM_PAIR_RE = re.compile(r"(\d{3,5})\s*[xX×]\s*(\d{3,5})")
 _FLOOR_NUM_RE = re.compile(r"\b(\d+)(?:st|nd|rd|th)?\s*floor\s*(?:ffl|ufl)?", re.I)
 
 
@@ -171,6 +172,7 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
         ground_candidates: list[tuple[float, int, list[float], str]] = []
         floor_markers: list[tuple[int, float, int, list[float], str]] = []
         window_widths: list[tuple[float, int, list[float], str]] = []
+        door_widths: list[tuple[float, int, list[float], str]] = []
         corridor_widths: list[tuple[float, int, list[float], str]] = []
         stair_widths: list[tuple[float, int, list[float], str]] = []
         room_areas: list[tuple[float, int, list[float], str]] = []
@@ -195,8 +197,8 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
             if pno == 1:
                 title_meta = _extract_title_block(lines, pw, ph)
 
-            in_window_sched = False
-            win_sched_y0 = 0.0
+            win_sched_boxes: list[list[float]] = []
+            door_sched_boxes: list[list[float]] = []
             for idx, ln in enumerate(lines):
                 txt = ln["text"]
                 low = txt.lower()
@@ -284,7 +286,7 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
                         cx = (bbox[0] + bbox[2]) * 0.5
                         cy = (bbox[1] + bbox[3]) * 0.5
                         closest_lbl = None
-                        best_dist = 75.0
+                        best_dist = 120.0
                         for other in lines:
                             if other is ln and _DIM_PAIR_RE.sub("", txt).strip() == "":
                                 continue
@@ -296,8 +298,9 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
                                 k in o_txt
                                 for k in (
                                     "room", "bedroom", "living", "hall", "dining", "hostel",
+                                    "gym", "yoga", "kitchen", "seating", "reception", "studio",
                                     "toilet", "toi", "wc", "bath", "balcony", "shaft", "lobby",
-                                    "schedule", "entrance", "storage", "store", "pantry", "utility",
+                                    "schedule", "shedule", "entrance", "storage", "store", "pantry", "utility",
                                     "janitor", "electrical", "dryer", "wash", "lift", "stair",
                                 )
                             ):
@@ -305,13 +308,16 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
                                 closest_lbl = other
                         if closest_lbl is not None:
                             lbl_low = closest_lbl["text"].lower()
-                            is_hab = any(k in lbl_low for k in ("room", "bedroom", "living", "hall", "dining", "hostel"))
+                            is_hab = any(
+                                k in lbl_low
+                                for k in ("room", "bedroom", "living", "hall", "dining", "hostel", "gym", "yoga", "kitchen", "seating", "reception", "studio")
+                            )
                             is_excl = any(
                                 ex in lbl_low
                                 for ex in (
                                     "toilet", "toi", "wc", "bath", "balcony", "shaft", "lobby",
-                                    "schedule", "entrance", "storage", "store", "pantry", "utility",
-                                    "janitor", "electrical", "dryer", "wash", "lift", "stair",
+                                    "schedule", "shedule", "entrance", "storage", "store", "pantry", "utility",
+                                    "janitor", "electrical", "dryer", "wash", "lift", "stair", "locker",
                                 )
                             )
                             if is_hab and not is_excl:
@@ -323,15 +329,28 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
                                     u_box = [u_box[0], u_box[1] - 6, u_box[2], u_box[3] + 6]
                                 room_areas.append((area_sqm, pno, u_box, f"Habitable Room ({closest_lbl['text']} {dm.group(0)})"))
 
-                if "window schedule" in low:
-                    in_window_sched = True
-                    win_sched_y0 = bbox[1]
-                elif "door schedule" in low or "shaft schedule" in low or "curtain wall schedule" in low:
-                    in_window_sched = False
-                elif in_window_sched and bbox[1] > win_sched_y0 + 220.0:
-                    in_window_sched = False
+                if "window schedule" in low or "window shedule" in low:
+                    win_sched_boxes.append(bbox)
+                elif "door schedule" in low or "door shedule" in low:
+                    door_sched_boxes.append(bbox)
 
-                if in_window_sched:
+                in_this_door_sched = any(
+                    0 < (bbox[1] - sb[1]) <= 240.0 and (sb[0] - 120.0) <= bbox[0] <= (sb[2] + 220.0)
+                    for sb in door_sched_boxes
+                )
+                in_this_win_sched = any(
+                    0 < (bbox[1] - sb[1]) <= 240.0 and (sb[0] - 120.0) <= bbox[0] <= (sb[2] + 220.0)
+                    for sb in win_sched_boxes
+                )
+
+                if in_this_door_sched:
+                    m_door_row = re.match(r"^([A-Z]{1,3}\d+[A-Za-z]?)\s+(\d{3,4})\b", txt, re.I)
+                    if m_door_row:
+                        w_raw = float(m_door_row.group(2))
+                        w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
+                        door_widths.append((w_m, pno, bbox, f"Door Schedule {m_door_row.group(1)} ({m_door_row.group(2)} mm)"))
+
+                if in_this_win_sched:
                     m_win_row = re.match(r"^(W\d+[A-Za-z]?)\s+(\d{3,4})\b", txt, re.I)
                     if m_win_row:
                         w_raw = float(m_win_row.group(2))
@@ -505,6 +524,17 @@ def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
                 "page_number": parking_cars[0][1],
                 "bbox": u_box,
                 "location_label": f"Legend Parking Sum ({len(parking_cars)} lots = {total_cars} cars)",
+            }
+
+        if door_widths:
+            min_d = min(door_widths, key=lambda x: x[0])
+            params["door_min_width_m"] = {
+                "value": min_d[0],
+                "unit": "m",
+                "source": "PDF Schedule",
+                "page_number": min_d[1],
+                "bbox": min_d[2],
+                "location_label": min_d[3],
             }
 
         return {

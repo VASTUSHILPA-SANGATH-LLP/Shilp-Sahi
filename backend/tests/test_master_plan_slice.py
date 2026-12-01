@@ -203,9 +203,74 @@ def test_ground_and_first_floor_prefill_and_ai_verifier_fallback(monkeypatch):
     monkeypatch.setattr(
         verifier_mod,
         "_call_provider",
-        lambda cfg, prompt: '{"sheet_type":"floor_plan","package_building":"04 - Hostel Block","floor_or_level":"Ground & First Floor","occupancy_group":"Group A - Residential","occupants":null,"parameter_updates":{"staircase_width_m":{"value":1.5,"evidence":"WIDTH - 1500"}},"summary":"Verified Ground & First Floor hostel plan."}',
+        lambda cfg, prompt, image_b64=None: '{"sheet_type":"floor_plan","package_building":"04 - Hostel Block","floor_or_level":"Ground & First Floor","occupancy_group":"Group A - Residential","occupants":null,"parameter_updates":{"staircase_width_m":{"value":1.5,"evidence":"WIDTH - 1500"}},"summary":"Verified Ground & First Floor hostel plan."}',
     )
     res_on = verifier_mod.verify_extraction_with_ai("A2.1.pdf", ["Ground & First Floor Plan"], meta)
     assert res_on["used"] is True
     assert res_on["floor_or_level"] == "Ground & First Floor"
     assert res_on["parameter_updates"]["staircase_width_m"]["value"] == 1.5
+
+
+def test_gym_a2_1_door_shedule_rooms_and_ai_findings(tmp_path: Path, monkeypatch):
+    gym_pdf = Path(r"D:\Sangath Intenship\Project 1\2026.10.30 TENDER\10 - GYM BUILDING & YOGA HALL\A2 FLOOR PLANS\PDF\A2.1 Ground Floor Plan.pdf")
+    if not gym_pdf.exists():
+        return
+    from app.db import database as db_mod
+    from app.db.database import init_db
+    from app.llm import verifier as verifier_mod
+    from app.api import checks as checks_mod
+
+    db_file = tmp_path / "gym_test.db"
+    uploads_dir = tmp_path / "uploads"
+    uploads_dir.mkdir()
+    init_db(db_file)
+    monkeypatch.setattr(db_mod, "DB_PATH", db_file)
+    monkeypatch.setattr(checks_mod, "UPLOADS_DIR", uploads_dir)
+
+    monkeypatch.setattr(
+        verifier_mod,
+        "load_llm_config",
+        lambda: {"enabled": True, "provider": "gemini", "model": "gemini-2.5-flash", "api_key": "k"},
+    )
+    monkeypatch.setattr(
+        verifier_mod,
+        "_call_provider",
+        lambda cfg, prompt, image_b64=None: (
+            '{"sheet_type":"floor_plan","package_building":"10 - Gym Building & Yoga Hall",'
+            '"floor_or_level":"Ground Floor","occupancy_group":"Assembly","occupants":null,'
+            '"parameter_updates":{"wc_count":{"value":4,"evidence":"4 WC cubicles visible in Male & Female Toilets"}},'
+            '"ai_findings":[{"title":"Door Schedule D1/D2/SD1 Exit Widths","status":"REVIEW_REQUIRED","clause_id":"4.4.2.4.1","source_page":2774,"measured":"D1=1.5m, D2=1.05m, SD1=0.90m","required":"Verify exit door width for Assembly","location":"Door Shedule & Exits","note":"Confirm outward swing for Gym & Yoga Hall exits"}],'
+            '"summary":"Verified Gym & Yoga Hall Ground Floor Plan with D1/D2/SD1 and 4 WCs."}'
+        ),
+    )
+
+    with TestClient(app) as client:
+        with gym_pdf.open("rb") as f:
+            pr = client.post("/api/checks/parse-upload", files={"pdf_file": ("A2.1 Ground Floor Plan.pdf", f, "application/pdf")})
+        assert pr.status_code == 200, pr.text
+        parsed = pr.json()
+        assert parsed["sheet_meta"]["sheet_type"] == "floor_plan"
+        assert parsed["sheet_meta"]["package_building"] == "10 - Gym Building & Yoga Hall"
+        assert parsed["parameters"]["habitable_room_area_sqm"]["value"] == 73.26
+        assert parsed["parameters"]["door_min_width_m"]["value"] == 0.9
+        assert parsed["parameters"]["wc_count"]["value"] == 4
+        assert parsed["ai_verification"]["used"] is True
+
+        run_resp = client.post(
+            "/api/checks/run",
+            json={
+                "staging_id": parsed["staging_id"],
+                "project_name": parsed["project_name"],
+                "drawing_no": parsed["drawing_no"],
+                "sheet_title": parsed["sheet_title"],
+                "sheet_type": "floor_plan",
+                "occupancy_group": "Assembly",
+                "selected_packs": ["national_nbc_2026"],
+                "parameters": parsed["parameters"],
+                "ai_findings": parsed["ai_verification"]["ai_findings"],
+            },
+        )
+        assert run_resp.status_code == 200, run_resp.text
+        rj = run_resp.json()
+        assert rj["summary_counts"]["REVIEW_REQUIRED"] >= 1
+        assert len(rj["findings"]) >= 1

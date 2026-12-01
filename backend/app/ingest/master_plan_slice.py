@@ -136,6 +136,14 @@ def prefill_sheet_metadata(labels: list[dict[str, Any]], filename: str) -> dict[
         package_building = "03 - 3BHK Tower"
     elif "miniplex" in low:
         package_building = "14 - Miniplex"
+    elif "gym" in low or "yoga" in low or "ta-gy-" in low:
+        package_building = "10 - Gym Building & Yoga Hall"
+    elif "multipurpose" in low:
+        package_building = "08 - Multipurpose Hall"
+    elif "indoor games" in low:
+        package_building = "09 - Indoor Games"
+    elif "staff quarters" in low:
+        package_building = "11 - Staff Quarters"
 
     floor_or_level = _extract_floor_or_level(labels, filename, sheet_type)
 
