@@ -23,6 +23,16 @@ def test_frontend_shell_served():
 
         css_resp = client.get("/static/css/styles.css")
         assert css_resp.status_code == 200
+        assert ".hl-clause { fill: none;" in css_resp.text
+        assert ".hl-table { fill: none;" in css_resp.text
+        assert ".hl-figure { fill: none;" in css_resp.text
+        assert "background-color: #f0f0f0;" in css_resp.text
+        assert "hl-tag-bg" not in css_resp.text
+
+        sv_resp = client.get("/static/js/source_viewer.js")
+        assert sv_resp.status_code == 200
+        assert "<text " not in sv_resp.text
+        assert "hl-tag-bg" not in sv_resp.text
 
         js_resp = client.get("/static/js/app.js")
         assert js_resp.status_code == 200
