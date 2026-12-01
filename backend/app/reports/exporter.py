@@ -1,0 +1,279 @@
+"""Generates formatted Excel issue workbooks and red-box annotated drawing PDFs."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+import re
+import sqlite3
+
+import fitz
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
+from ..config import REPORTS_DIR
+
+
+def _safe_slug(raw: str, fallback: str = "drawing") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw or "").strip()).strip("_")
+    return cleaned or fallback
+
+
+def export_run_excel(
+    conn: sqlite3.Connection,
+    run_id: str,
+    out_dir: Path | None = None,
+) -> Path:
+    """Create a styled 2-sheet Excel report (Summary + Issues & Findings)."""
+    run_row = conn.execute("SELECT * FROM check_runs WHERE run_id = ?", (run_id,)).fetchone()
+    if run_row is None:
+        raise KeyError(f"Check run '{run_id}' not found.")
+
+    finding_rows = conn.execute(
+        """
+        SELECT * FROM check_findings
+        WHERE run_id = ?
+        ORDER BY CASE WHEN issue_code IS NULL THEN 1 ELSE 0 END, issue_code ASC, rule_code ASC
+        """,
+        (run_id,),
+    ).fetchall()
+
+    selected_pack_ids = json.loads(run_row["selected_packs_json"] or "[]")
+    pack_names_map = {
+        r["id"]: r["name"]
+        for r in conn.execute("SELECT id, name FROM guideline_packs").fetchall()
+    }
+    selected_pack_labels = [pack_names_map.get(pid, pid) for pid in selected_pack_ids]
+    counts = json.loads(run_row["summary_counts_json"] or "{}")
+
+    wb = Workbook()
+    ws_sum = wb.active
+    ws_sum.title = "Summary"
+
+    header_fill = PatternFill(start_color="1F3A5F", end_color="1F3A5F", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True, size=11)
+    bold_font = Font(bold=True, size=10.5)
+    thin_border = Border(
+        left=Side(style="thin", color="CBD5E1"),
+        right=Side(style="thin", color="CBD5E1"),
+        top=Side(style="thin", color="CBD5E1"),
+        bottom=Side(style="thin", color="CBD5E1"),
+    )
+
+    ws_sum.append(["NBC 2026 Compliance Check — Run Summary", ""])
+    ws_sum["A1"].font = Font(bold=True, size=13, color="0F172A")
+    meta_rows = [
+        ("Run ID", run_row["run_id"]),
+        ("Project Name", run_row["project_name"]),
+        ("Drawing No.", run_row["drawing_no"] or "—"),
+        ("Sheet Title", run_row["sheet_title"] or "—"),
+        ("Source Files", ", ".join(x for x in (run_row["pdf_filename"], run_row["dwg_filename"]) if x) or run_row["file_name"]),
+        ("Run Timestamp", run_row["created_at"]),
+        ("Selected Guideline Packs", ", ".join(selected_pack_labels) or "National - NBC 2026 (SP 7)"),
+    ]
+    for k, v in meta_rows:
+        ws_sum.append([k, v])
+        ws_sum.cell(row=ws_sum.max_row, column=1).font = bold_font
+
+    ws_sum.append(["", ""])
+    ws_sum.append(["Compliance Status", "Count"])
+    hdr_r = ws_sum.max_row
+    for c_idx in (1, 2):
+        cell = ws_sum.cell(row=hdr_r, column=c_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+
+    status_labels = [
+        ("Pass", counts.get("PASS", 0)),
+        ("Fail", counts.get("FAIL", 0)),
+        ("Review Required", counts.get("REVIEW_REQUIRED", 0)),
+        ("Insufficient Data", counts.get("INSUFFICIENT_DATA", 0)),
+        ("Not Applicable", counts.get("NOT_APPLICABLE", 0)),
+    ]
+    for lbl, cnt in status_labels:
+        ws_sum.append([lbl, cnt])
+        for c_idx in (1, 2):
+            ws_sum.cell(row=ws_sum.max_row, column=c_idx).border = thin_border
+
+    ws_sum.column_dimensions["A"].width = 28
+    ws_sum.column_dimensions["B"].width = 64
+
+    # Sheet 2: Issues & Findings
+    ws = wb.create_sheet(title="Issues & Findings")
+    columns = [
+        ("Issue ID", 12),
+        ("Status", 18),
+        ("Severity", 12),
+        ("Guideline Pack", 26),
+        ("Rule Code", 18),
+        ("Rule Title", 34),
+        ("Sheet / Page", 14),
+        ("Location / Element", 34),
+        ("Measured Value", 15),
+        ("Required Threshold", 20),
+        ("Unit", 10),
+        ("Recommended Remediation", 44),
+        ("Reviewer Sign-Off", 28),
+    ]
+    ws.append([c[0] for c in columns])
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(columns))}{max(1, len(finding_rows) + 1)}"
+
+    for idx, (_, width) in enumerate(columns, start=1):
+        c = ws.cell(row=1, column=idx)
+        c.fill = header_fill
+        c.font = header_font
+        c.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+        ws.column_dimensions[get_column_letter(idx)].width = width
+    ws.row_dimensions[1].height = 24
+
+    fills = {
+        "FAIL": PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid"),
+        "REVIEW_REQUIRED": PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid"),
+        "PASS": PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid"),
+        "INSUFFICIENT_DATA": PatternFill(start_color="F0F9FF", end_color="F0F9FF", fill_type="solid"),
+        "NOT_APPLICABLE": PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid"),
+    }
+    status_display = {
+        "PASS": "Pass",
+        "FAIL": "Fail",
+        "REVIEW_REQUIRED": "Review Required",
+        "INSUFFICIENT_DATA": "Insufficient Data",
+        "NOT_APPLICABLE": "Not Applicable",
+    }
+
+    for row in finding_rows:
+        st = row["status"]
+        vals = [
+            row["issue_code"] or "—",
+            status_display.get(st, st),
+            row["severity"],
+            row["pack_name"],
+            row["rule_code"],
+            row["rule_title"],
+            f"Page {row['page_number'] or 1}",
+            row["location_label"] or "—",
+            row["measured_value"] if row["measured_value"] is not None else "—",
+            row["required_text"],
+            row["unit"] or "",
+            row["remediation_note"] or "",
+            row["reviewer_signoff_note"] or "",
+        ]
+        ws.append(vals)
+        r_idx = ws.max_row
+        fill = fills.get(st)
+        max_lines = 1
+        for c_idx, val in enumerate(vals, start=1):
+            cell = ws.cell(row=r_idx, column=c_idx)
+            cell.border = thin_border
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+            if c_idx in (2, 3) and fill is not None:
+                cell.fill = fill
+                cell.font = bold_font
+            col_w = columns[c_idx - 1][1]
+            text_len = len(str(val or ""))
+            max_lines = max(max_lines, math.ceil(text_len / max(col_w - 3, 8)))
+        ws.row_dimensions[r_idx].height = max(20, min(90, max_lines * 14 + 6))
+
+    target_dir = out_dir or (REPORTS_DIR / run_id)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    dwg_slug = _safe_slug(run_row["drawing_no"] or run_row["project_name"], "sheet")
+    out_path = target_dir / f"issues_{dwg_slug}_{run_id}.xlsx"
+    wb.save(out_path)
+    return out_path
+
+
+def export_run_annotated_pdf(
+    conn: sqlite3.Connection,
+    run_id: str,
+    out_dir: Path | None = None,
+) -> Path:
+    """Draw red outline boxes and compact ISS-XXX tags onto the working drawing PDF."""
+    run_row = conn.execute("SELECT * FROM check_runs WHERE run_id = ?", (run_id,)).fetchone()
+    if run_row is None:
+        raise KeyError(f"Check run '{run_id}' not found.")
+
+    working_pdf = Path(run_row["working_pdf_path"] or "")
+    if not working_pdf.is_file():
+        raise FileNotFoundError(f"Working PDF not found for run '{run_id}'.")
+
+    finding_rows = conn.execute(
+        """
+        SELECT * FROM check_findings
+        WHERE run_id = ? AND status IN ('FAIL', 'REVIEW_REQUIRED')
+        ORDER BY issue_code ASC
+        """,
+        (run_id,),
+    ).fetchall()
+
+    selected_pack_ids = json.loads(run_row["selected_packs_json"] or "[]")
+    pack_names_map = {
+        r["id"]: r["name"]
+        for r in conn.execute("SELECT id, name FROM guideline_packs").fetchall()
+    }
+    pack_labels = ", ".join(pack_names_map.get(pid, pid) for pid in selected_pack_ids) or "National - NBC 2026"
+
+    doc = fitz.open(str(working_pdf))
+    try:
+        red = (0.86, 0.15, 0.15)
+        white = (1.0, 1.0, 1.0)
+        flagged_count = len(finding_rows)
+
+        for row in finding_rows:
+            bbox_raw = row["bbox_json"]
+            if not bbox_raw:
+                continue
+            bbox = json.loads(bbox_raw)
+            if not isinstance(bbox, list) or len(bbox) != 4:
+                continue
+
+            p_idx = max(0, min(len(doc) - 1, int(row["page_number"] or 1) - 1))
+            page = doc[p_idx]
+            pw, ph = page.rect.width, page.rect.height
+
+            x0 = max(2.0, float(bbox[0]) - 4.0)
+            y0 = max(2.0, float(bbox[1]) - 4.0)
+            x1 = min(pw - 2.0, float(bbox[2]) + 4.0)
+            y1 = min(ph - 2.0, float(bbox[3]) + 4.0)
+            rect = fitz.Rect(x0, y0, x1, y1)
+            page.draw_rect(rect, color=red, width=1.75, fill=None)
+
+            issue_code = row["issue_code"] or "ISS"
+            short_st = "FAIL" if row["status"] == "FAIL" else "REVIEW"
+            tag_text = f"{issue_code} | {short_st}"
+
+            badge_w = 58.0
+            badge_h = 14.0
+            bx0 = max(4.0, min(pw - badge_w - 4.0, x0))
+            by0 = y0 - badge_h - 1.0
+            if by0 < 4.0:
+                by0 = min(ph - badge_h - 4.0, y1 + 1.0)
+            badge_rect = fitz.Rect(bx0, by0, bx0 + badge_w, by0 + badge_h)
+            page.draw_rect(badge_rect, color=red, fill=red, width=0.5)
+            page.insert_text(
+                fitz.Point(bx0 + 3.0, by0 + 10.2),
+                tag_text,
+                fontsize=7.2,
+                fontname="helv",
+                color=white,
+            )
+
+        # Clean non-intrusive audit stamp box on Page 1 top-left margin
+        if len(doc) > 0:
+            p1 = doc[0]
+            stamp_rect = fitz.Rect(14, 14, 290, 64)
+            p1.draw_rect(stamp_rect, color=(0.12, 0.23, 0.37), fill=(0.97, 0.98, 1.0), width=1.0)
+            p1.insert_text((20, 27), f"NBC 2026 Checker  |  {run_id}", fontsize=8.5, fontname="helv", color=(0.06, 0.09, 0.16))
+            p1.insert_text((20, 40), f"Packs: {pack_labels[:52]}", fontsize=7.2, fontname="helv", color=(0.28, 0.33, 0.41))
+            p1.insert_text((20, 53), f"Total Issues Flagged: {flagged_count}", fontsize=7.5, fontname="helv", color=red if flagged_count else (0.02, 0.37, 0.27))
+
+        target_dir = out_dir or (REPORTS_DIR / run_id)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        orig_stem = _safe_slug(Path(run_row["pdf_filename"] or run_row["file_name"] or "drawing").stem, "drawing")
+        out_path = target_dir / f"annotated_{orig_stem}.pdf"
+        doc.save(str(out_path))
+        return out_path
+    finally:
+        doc.close()
