@@ -172,6 +172,18 @@ def test_ground_and_first_floor_prefill_and_ai_verifier_fallback(monkeypatch):
     assert meta["package_building"] == "04 - Hostel Block"
     assert meta["floor_or_level"] == "Ground & First Floor"
 
+    meta_34 = prefill_sheet_metadata(
+        [{"text": "Third and Fourth Floor Plan", "bbox": [10, 10, 100, 20]}],
+        "A2.3.pdf",
+    )
+    assert meta_34["floor_or_level"] == "Third and Fourth Floor"
+
+    meta_range = prefill_sheet_metadata(
+        [{"text": "4th to 7th Floor Plan", "bbox": [10, 10, 100, 20]}],
+        "A2.4.pdf",
+    )
+    assert meta_range["floor_or_level"] == "4th to 7th Floor"
+
     # Disabled by default -> returns gracefully without network call
     monkeypatch.setattr(
         verifier_mod,

@@ -55,6 +55,50 @@ def plain_status_label(status: str, missing_reason: str | None = None) -> str:
     return st
 
 
+_FLOOR_TOKEN = (
+    r"(?:ground|stilt|basement(?:\s*\d+)?|lower\s+ground|upper\s+ground|"
+    r"mezzanine|typical|terrace|roof|first|second|third|fourth|fifth|sixth|"
+    r"seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th))"
+)
+_FLOOR_PHRASE_RE = re.compile(
+    rf"\b({_FLOOR_TOKEN}(?:\s*(?:&|and|,|to|-|/)\s*{_FLOOR_TOKEN})*\s+floors?)\b",
+    re.I,
+)
+_FLOOR_SINGLE_RE = re.compile(r"\b(terrace|basement(?:\s*\d+)?|stilt|mezzanine)\b", re.I)
+
+
+def _format_floor_phrase(raw: str) -> str:
+    words = raw.strip().split()
+    out = []
+    for i, w in enumerate(words):
+        lw = w.lower()
+        if i > 0 and lw in ("and", "to"):
+            out.append(lw)
+        elif lw == "&":
+            out.append("&")
+        elif re.match(r"^\d+(?:st|nd|rd|th)$", lw):
+            out.append(lw)
+        else:
+            out.append(w.capitalize())
+    return " ".join(out)
+
+
+def _extract_floor_or_level(labels: list[dict[str, Any]], filename: str, sheet_type: str) -> str:
+    if sheet_type in ("master_plan", "road_section"):
+        return "Site"
+    candidates: list[str] = []
+    for source in [*(l["text"] for l in labels), filename.replace("_", " ")]:
+        for m in _FLOOR_PHRASE_RE.finditer(source):
+            candidates.append(_format_floor_phrase(m.group(1)))
+    if candidates:
+        return max(candidates, key=len)
+    for source in [*(l["text"] for l in labels), filename.replace("_", " ")]:
+        m = _FLOOR_SINGLE_RE.search(source)
+        if m:
+            return _format_floor_phrase(m.group(1))
+    return ""
+
+
 def prefill_sheet_metadata(labels: list[dict[str, Any]], filename: str) -> dict[str, Any]:
     """Prefill sheet_type, package/building, floor/level, and PAX occupant count from sheet text."""
     joined = " | ".join(l["text"] for l in labels)
@@ -93,17 +137,7 @@ def prefill_sheet_metadata(labels: list[dict[str, Any]], filename: str) -> dict[
     elif "miniplex" in low:
         package_building = "14 - Miniplex"
 
-    floor_or_level = "Site" if sheet_type in ("master_plan", "road_section") else ""
-    if "ground & first" in low or "ground and first" in low:
-        floor_or_level = "Ground & First Floor"
-    elif "second & third" in low or ("second" in low and "third" in low):
-        floor_or_level = "Second & Third Floor"
-    elif "ground floor" in low:
-        floor_or_level = "Ground Floor"
-    elif "first floor" in low:
-        floor_or_level = "First Floor"
-    elif "terrace" in low:
-        floor_or_level = "Terrace"
+    floor_or_level = _extract_floor_or_level(labels, filename, sheet_type)
 
     occupants_prefill: int | None = None
     occupants_source: str | None = None
