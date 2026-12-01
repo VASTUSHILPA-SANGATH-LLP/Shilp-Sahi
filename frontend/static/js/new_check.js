@@ -63,8 +63,20 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
         throw new Error(data.detail || data.error || "Failed to parse drawing upload.");
       }
       ncState.parsed = data;
+      if (data.sheet_meta) {
+        ncState.prefill = data.sheet_meta;
+        ncState.gate.sheet_type = data.sheet_meta.sheet_type || ncState.gate.sheet_type;
+        ncState.gate.package_building = data.sheet_meta.package_building || ncState.gate.package_building;
+        ncState.gate.floor_or_level = data.sheet_meta.floor_or_level || ncState.gate.floor_or_level;
+        if (data.sheet_meta.occupants_prefill != null) {
+          ncState.gate.occupants = String(data.sheet_meta.occupants_prefill);
+        }
+        if (data.sheet_meta.occupancy_group) {
+          ncState.occupancyGroup = data.sheet_meta.occupancy_group;
+        }
+      }
       ncState.step = 2;
-      showToast("Drawing parsed. Review extracted parameters before running check.");
+      showToast(data.ai_verification?.used ? "Drawing parsed and AI-verified." : "Drawing parsed. Review extracted parameters before running check.");
     } catch (err) {
       showToast(err.message, true);
     } finally {
@@ -83,6 +95,7 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
         project_name: root.querySelector("#nc-project-name")?.value.trim() || ncState.parsed.project_name,
         drawing_no: root.querySelector("#nc-drawing-no")?.value.trim() || ncState.parsed.drawing_no,
         sheet_title: root.querySelector("#nc-sheet-title")?.value.trim() || ncState.parsed.sheet_title,
+        sheet_type: root.querySelector("#nc-sheet-type")?.value || ncState.gate.sheet_type,
         occupancy_group: root.querySelector("#nc-occupancy")?.value || ncState.occupancyGroup,
         selected_packs: Array.from(ncState.selectedPacks),
         parameters: ncState.parsed.parameters,
@@ -231,6 +244,13 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
           p.oda_status === "not_configured"
             ? `<div class="alert-warn">ODA File Converter is not configured in Settings, so the .dwg file was skipped. PDF extraction succeeded cleanly.</div>`
             : ""
+        }
+        ${
+          p.ai_verification?.used
+            ? `<div class="alert-warn" style="background:#ecfdf5;border-color:#86efac;color:#166534;"><strong>AI Verified (${escapeHtml(p.ai_verification.provider)} / ${escapeHtml(p.ai_verification.model)}):</strong> ${escapeHtml(p.ai_verification.summary)}</div>`
+            : p.ai_verification?.message
+              ? `<div class="card-meta" style="margin-bottom:10px;">${escapeHtml(p.ai_verification.message)}</div>`
+              : ""
         }
 
         <div class="form-grid">

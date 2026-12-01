@@ -156,3 +156,44 @@ def test_a2_1_floor_plan_no_site_findings(tmp_path: Path, monkeypatch):
             assert "buffer" not in item_low
             assert fnd["status_label"]
             assert fnd["source_ref"]
+
+
+def test_ground_and_first_floor_prefill_and_ai_verifier_fallback(monkeypatch):
+    from app.ingest.master_plan_slice import prefill_sheet_metadata
+    from app.llm import verifier as verifier_mod
+
+    labels = [
+        {"text": "HOSTEL BLOCK", "bbox": [10, 10, 100, 20]},
+        {"text": "Ground & First Floor Plan", "bbox": [10, 30, 200, 40]},
+        {"text": "TA-HB-A2.1", "bbox": [10, 50, 100, 60]},
+    ]
+    meta = prefill_sheet_metadata(labels, "A2.1 Ground & First Floor Plan.pdf")
+    assert meta["sheet_type"] == "floor_plan"
+    assert meta["package_building"] == "04 - Hostel Block"
+    assert meta["floor_or_level"] == "Ground & First Floor"
+
+    # Disabled by default -> returns gracefully without network call
+    monkeypatch.setattr(
+        verifier_mod,
+        "load_llm_config",
+        lambda: {"enabled": False, "provider": "none", "model": "", "api_key": ""},
+    )
+    res_off = verifier_mod.verify_extraction_with_ai("A2.1.pdf", ["Ground & First Floor Plan"], meta)
+    assert res_off["used"] is False
+    assert res_off["status"] == "disabled"
+
+    # Enabled with mocked provider reply -> returns verified fields
+    monkeypatch.setattr(
+        verifier_mod,
+        "load_llm_config",
+        lambda: {"enabled": True, "provider": "gemini", "model": "gemini-2.5-flash", "api_key": "test-key"},
+    )
+    monkeypatch.setattr(
+        verifier_mod,
+        "_call_provider",
+        lambda cfg, prompt: '{"sheet_type":"floor_plan","package_building":"04 - Hostel Block","floor_or_level":"Ground & First Floor","occupancy_group":"Group A - Residential","occupants":null,"parameter_updates":{"staircase_width_m":{"value":1.5,"evidence":"WIDTH - 1500"}},"summary":"Verified Ground & First Floor hostel plan."}',
+    )
+    res_on = verifier_mod.verify_extraction_with_ai("A2.1.pdf", ["Ground & First Floor Plan"], meta)
+    assert res_on["used"] is True
+    assert res_on["floor_or_level"] == "Ground & First Floor"
+    assert res_on["parameter_updates"]["staircase_width_m"]["value"] == 1.5
