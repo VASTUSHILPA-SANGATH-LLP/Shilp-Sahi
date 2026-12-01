@@ -325,3 +325,166 @@ def export_run_annotated_pdf(
         return out_path
     finally:
         doc.close()
+
+
+def export_slice_excel(
+    run_id: str,
+    source_filename: str,
+    findings: list[dict],
+    out_dir: Path,
+) -> Path:
+    """Export vertical-slice findings list using the shared openpyxl styling."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Findings"
+
+    header_fill = PatternFill(start_color="1F3A5F", end_color="1F3A5F", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True, size=11)
+    bold_font = Font(bold=True, size=10.5)
+    thin_border = Border(
+        left=Side(style="thin", color="CBD5E1"),
+        right=Side(style="thin", color="CBD5E1"),
+        top=Side(style="thin", color="CBD5E1"),
+        bottom=Side(style="thin", color="CBD5E1"),
+    )
+    fills = {
+        "FAIL": PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid"),
+        "REVIEW_REQUIRED": PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid"),
+        "INSUFFICIENT_DATA": PatternFill(start_color="F0F9FF", end_color="F0F9FF", fill_type="solid"),
+        "PASS": PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid"),
+    }
+
+    columns = [
+        ("Finding #", 12),
+        ("Status", 18),
+        ("Checklist Item", 36),
+        ("What Was Found", 38),
+        ("What Is Missing", 40),
+        ("Location", 34),
+    ]
+    ws.append([c[0] for c in columns])
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(columns))}{max(1, len(findings) + 1)}"
+    for idx, (_, w) in enumerate(columns, start=1):
+        c = ws.cell(row=1, column=idx)
+        c.fill = header_fill
+        c.font = header_font
+        c.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+        ws.column_dimensions[get_column_letter(idx)].width = w
+    ws.row_dimensions[1].height = 24
+
+    for f in findings:
+        vals = [
+            f["finding_no"],
+            f["status"],
+            f["checklist_item"],
+            f["what_found"],
+            f["what_missing"],
+            f["location"],
+        ]
+        ws.append(vals)
+        r_idx = ws.max_row
+        fill = fills.get(f["status"])
+        max_lines = 1
+        for c_idx, val in enumerate(vals, start=1):
+            cell = ws.cell(row=r_idx, column=c_idx)
+            cell.border = thin_border
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+            if c_idx == 2 and fill is not None:
+                cell.fill = fill
+                cell.font = bold_font
+            col_w = columns[c_idx - 1][1]
+            max_lines = max(max_lines, math.ceil(len(str(val or "")) / max(col_w - 3, 8)))
+        ws.row_dimensions[r_idx].height = max(20, min(90, max_lines * 14 + 6))
+
+    stem = _safe_slug(Path(source_filename).stem, "drawing")
+    out_path = out_dir / f"findings_{stem}_{run_id}.xlsx"
+    wb.save(out_path)
+    return out_path
+
+
+def export_slice_annotated_pdf(
+    source_pdf_path: Path,
+    run_id: str,
+    findings: list[dict],
+    out_dir: Path,
+) -> Path:
+    """Save a red-lined copy of the PDF with scaled boxes, F-XX labels, and PDF comments."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    doc = fitz.open(str(source_pdf_path))
+    unlocated: list[dict] = []
+
+    try:
+        red = (0.86, 0.15, 0.15)
+        white = (1.0, 1.0, 1.0)
+
+        for f in findings:
+            bbox = f.get("bbox")
+            if not bbox or len(bbox) != 4:
+                unlocated.append(f)
+                continue
+
+            p_idx = max(0, min(len(doc) - 1, int(f.get("page_number") or 1) - 1))
+            page = doc[p_idx]
+            pw, ph = float(page.rect.width), float(page.rect.height)
+            line_w = max(1.2, pw / 900.0)
+            num_size = max(9.0, pw / 160.0)
+            pad = max(3.0, pw / 450.0)
+
+            rect = fitz.Rect(
+                max(2.0, float(bbox[0]) - pad),
+                max(2.0, float(bbox[1]) - pad),
+                min(pw - 2.0, float(bbox[2]) + pad),
+                min(ph - 2.0, float(bbox[3]) + pad),
+            )
+
+            # Native PDF annotation (one annotation per located finding with comment text)
+            annot = page.add_rect_annot(rect)
+            annot.set_colors(stroke=red)
+            annot.set_border(width=line_w)
+            comment = (
+                f"{f['finding_no']} [{f['status']}] - {f['checklist_item']}\n"
+                f"Found: {f['what_found']}\n"
+                f"Missing: {f['what_missing']}\n"
+                f"Location: {f['location']}"
+            )
+            annot.set_info(title=f["finding_no"], content=comment)
+            annot.update()
+
+            # Numbered label F-01, F-02 ... beside the box, scaled to page width
+            tag_w = num_size * 3.1
+            tag_h = num_size * 1.35
+            tx0 = min(pw - tag_w - 4.0, rect.x1 + 3.0)
+            ty0 = max(4.0, min(ph - tag_h - 4.0, rect.y0))
+            if tx0 <= rect.x1:
+                tx0 = max(4.0, rect.x0)
+                ty0 = max(4.0, rect.y0 - tag_h - 2.0)
+            tag_rect = fitz.Rect(tx0, ty0, tx0 + tag_w, ty0 + tag_h)
+            page.draw_rect(tag_rect, color=red, fill=red, width=0.5)
+            page.insert_text(
+                fitz.Point(tx0 + 3.0, ty0 + num_size * 1.02),
+                f["finding_no"],
+                fontsize=num_size,
+                fontname="helv",
+                color=white,
+            )
+
+        if unlocated:
+            sp = doc.new_page(width=1191.0, height=842.0)
+            sp.insert_text((48, 56), f"Unlocated Findings Summary — {run_id}", fontsize=16, fontname="helv", color=(0.06, 0.09, 0.16))
+            y = 92.0
+            for f in unlocated:
+                line = f"{f['finding_no']} [{f['status']}] {f['checklist_item']} | Found: {f['what_found']} | Missing: {f['what_missing']}"
+                sp.insert_text((48, y), line[:145], fontsize=10, fontname="helv", color=(0.15, 0.18, 0.24))
+                y += 22.0
+                if y > 790.0:
+                    sp = doc.new_page(width=1191.0, height=842.0)
+                    y = 56.0
+
+        stem = _safe_slug(source_pdf_path.stem, "drawing")
+        out_path = out_dir / f"marked_{stem}.pdf"
+        doc.save(str(out_path))
+        return out_path
+    finally:
+        doc.close()
