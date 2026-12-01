@@ -6,6 +6,6 @@
 - **Keep `docs/FILE_CATALOG.md` up to date:** Whenever you add, rename, move, or delete a file in this repository, update `docs/FILE_CATALOG.md` in the same change.
 
 ## 2. Core Project Guardrails
-- **Frontend (Option B):** Zero-build static HTML + modular ES6 JS + local CSS under `frontend/`. Do not introduce `node_modules`, Vite, or external CDN dependencies.
+- **Frontend:** Static HTML + modular ES6 JS + local CSS under `frontend/`, served directly by FastAPI with no build step or external CDN dependencies.
 - **Deterministic Compliance:** The rule engine is strictly deterministic Python (`PASS`, `FAIL`, `REVIEW_REQUIRED`, `INSUFFICIENT_DATA`, `NOT_APPLICABLE`). Never let an LLM decide pass/fail or invent thresholds.
 - **IP & Secrets:** Never commit `*.pdf` (except `samples/*.pdf`), `.env`, `*.key`, or SQLite runtime databases. Never send full NBC PDF pages to cloud LLMs.
