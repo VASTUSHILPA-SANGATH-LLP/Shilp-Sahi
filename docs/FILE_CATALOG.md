@@ -88,6 +88,8 @@
 | `data/cache/pages/` *(runtime)* | On-demand rendered PNG cache of NBC PDF pages for Source Viewer. |
 | `data/uploads/` *(runtime)* | Uploaded project Excel / DXF / PDF files. |
 | `data/reports/` *(runtime)* | Generated Excel compliance reports (`.xlsx`). |
+| `data/outputs/` *(runtime)* | Generated full annotated PDF (`annotated_nbc_full.pdf`). |
 | `logs/app.log` *(runtime)* | Structured JSON rotating application logs. |
 | `samples/` | Synthetic Excel/DXF compliance test fixtures (Phase 3+). |
+| [scripts/export_annotated_pdf.py](../scripts/export_annotated_pdf.py) | Standalone CLI script drawing dashed table/figure overlays onto `data/outputs/annotated_nbc_full.pdf`. |
 | `../sp7_2026_nbc.pdf` *(external, not in git)* | Source BIS NBC 2026 (SP 7, Vol 1 & 2, 2,999 pages, 125.5 MB). |

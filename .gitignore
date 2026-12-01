@@ -13,6 +13,7 @@ data/*.db-shm
 data/*.pid
 data/uploads/
 data/reports/
+data/outputs/
 data/cache/
 logs/*.log
 
