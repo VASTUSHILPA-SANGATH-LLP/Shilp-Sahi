@@ -69,7 +69,28 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
         packs = {p["id"]: p for p in packs_resp.json()["packs"]}
         assert packs["national_nbc_2026"]["is_default"] is True
         assert packs["state_gujarat_cgdcr"]["is_default"] is False
-        assert packs["national_nbc_2026"]["approved_rules"] >= 6
+        assert packs["national_nbc_2026"]["approved_rules"] == 0
+
+        # Senior architect explicitly approves National & Gujarat rules before running checks
+        seed_approve = client.post(
+            "/api/rules/bulk-approve",
+            json={
+                "rule_ids": [
+                    "NBC_NAT_PARAPET_MIN",
+                    "NBC_NAT_FLOOR_HEIGHT_MIN",
+                    "NBC_NAT_HIGHRISE_HEIGHT_CAP",
+                    "NBC_NAT_STAIR_WIDTH_MIN",
+                    "NBC_NAT_CORRIDOR_WIDTH_MIN",
+                    "NBC_NAT_TRAVEL_DIST_MAX",
+                    "NBC_NAT_ACCESS_ROAD_MIN",
+                    "GJ_CGDCR_PARAPET_MIN",
+                    "GJ_CGDCR_FLOOR_HEIGHT_MIN",
+                    "GJ_CGDCR_WINDOW_WIDTH_MIN",
+                ],
+                "approved_by": "Principal Architect",
+            },
+        )
+        assert seed_approve.status_code == 200
 
         manual_resp = client.post(
             "/api/rules",

@@ -19,14 +19,29 @@ const TYPE_COLORS = {
   TITLE_BLOCK: "#475569",
 };
 
-export function createParserDebugView() {
+export function createParserDebugView(onOpenSource = null) {
   const dState = {
     file: null,
     loading: false,
     data: null,
     showFacts: true,
-    showNotRecognised: true,
+    showNotRecognised: false,
     showFindings: true,
+    showNotExpected: false,
+    prefill: null,
+    gate: {
+      sheet_type: "master_plan",
+      package_building: "",
+      floor_or_level: "",
+      occupancy_group: "Not sure: ask senior",
+      num_floors: "",
+      height_m: "",
+      sprinklered: "not_known",
+      occupants: "",
+      construction_type: "",
+      plot_area: "",
+      road_width: "",
+    },
     selectedFactId: null,
     selectedFindingNo: null,
     activeTypeFilter: "ALL",
@@ -38,6 +53,22 @@ export function createParserDebugView() {
     dragStartY: 0,
   };
 
+  async function prefillPdf(file, root) {
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const resp = await fetch("/api/debug/prefill", { method: "POST", body: fd });
+      if (!resp.ok) return;
+      const meta = await resp.json();
+      dState.prefill = meta;
+      dState.gate.sheet_type = meta.sheet_type || "other";
+      dState.gate.package_building = meta.package_building || "";
+      dState.gate.floor_or_level = meta.floor_or_level || "";
+      dState.gate.occupants = meta.occupants_prefill ? String(meta.occupants_prefill) : "";
+    } catch (_) {}
+    render(root);
+  }
+
   async function analyzePdf(root) {
     if (!dState.file) {
       showToast("Select a drawing PDF first.", true);
@@ -48,6 +79,9 @@ export function createParserDebugView() {
     try {
       const fd = new FormData();
       fd.append("file", dState.file);
+      for (const [k, v] of Object.entries(dState.gate)) {
+        if (v !== undefined && v !== null) fd.append(k, String(v));
+      }
       const resp = await fetch("/api/debug/analyze", { method: "POST", body: fd });
       const payload = await resp.json();
       if (!resp.ok) {
@@ -178,24 +212,44 @@ export function createParserDebugView() {
       grouped[f.fact_type].push(f);
     }
 
+    const allFindings = d.findings || [];
+    const activeFindings = allFindings.filter((fn) => fn.missing_reason !== "NOT_EXPECTED_ON_SHEET");
+    const collapsedFindings = allFindings.filter((fn) => fn.missing_reason === "NOT_EXPECTED_ON_SHEET");
+
+    const renderFindingCard = (fn, isGreyed = false) => {
+      const active = dState.selectedFindingNo === fn.finding_no ? "is-selected" : "";
+      const style = isGreyed ? "opacity:0.65;background:#f8fafc;" : "";
+      const label = fn.status_label || fn.status;
+      const srcLink = fn.page_number_nbc
+        ? `<a href="#" class="badge badge-neutral" data-open-nbc-page="${fn.page_number_nbc}" data-open-nbc-clause="${escapeHtml(fn.clause_id || "")}">${escapeHtml(fn.source_ref || "")}</a>`
+        : `<span class="badge badge-neutral">${escapeHtml(fn.source_ref || fn.source_tag || "Local rule")}</span>`;
+      return `
+        <div class="clause-item ${active}" style="${style}" data-click-finding="${escapeHtml(fn.finding_no)}">
+          <div class="clause-item-top">
+            <span class="badge badge-fail">${escapeHtml(fn.finding_no)}</span>
+            <span class="badge ${fn.status === "REVIEW_REQUIRED" ? "badge-warn" : "badge-info"}">${escapeHtml(label)}</span>
+            ${srcLink}
+          </div>
+          <div class="clause-item-title">${escapeHtml(fn.checklist_item)}</div>
+          <div class="clause-item-snippet">${escapeHtml(fn.what_found)} &middot; ${escapeHtml(fn.what_missing)}</div>
+        </div>
+      `;
+    };
+
     const findingsHtml = `
       <div class="dbg-group">
-        <div class="dbg-group-title" style="color:#dc2626;">Findings (${d.findings.length})</div>
-        ${d.findings
-          .map((fn) => {
-            const active = dState.selectedFindingNo === fn.finding_no ? "is-selected" : "";
-            return `
-              <button type="button" class="clause-item ${active}" data-click-finding="${escapeHtml(fn.finding_no)}">
-                <div class="clause-item-top">
-                  <span class="badge badge-fail">${escapeHtml(fn.finding_no)}</span>
-                  <span class="badge ${fn.status === "REVIEW_REQUIRED" ? "badge-warn" : "badge-info"}">${escapeHtml(fn.status)}</span>
-                </div>
-                <div class="clause-item-title">${escapeHtml(fn.checklist_item)}</div>
-                <div class="clause-item-snippet">${escapeHtml(fn.what_found)} &middot; ${escapeHtml(fn.what_missing)}</div>
-              </button>
-            `;
-          })
-          .join("")}
+        <div class="dbg-group-title" style="color:#dc2626;">Findings (${activeFindings.length})</div>
+        ${activeFindings.map((fn) => renderFindingCard(fn, false)).join("")}
+        ${
+          collapsedFindings.length
+            ? `<div style="margin-top:6px;">
+                 <button type="button" class="btn btn-sm" id="dbg-tog-not-expected">
+                   ${dState.showNotExpected ? "Hide" : "Show"} ${collapsedFindings.length} not expected on this sheet
+                 </button>
+                 ${dState.showNotExpected ? collapsedFindings.map((fn) => renderFindingCard(fn, true)).join("") : ""}
+               </div>`
+            : ""
+        }
       </div>
     `;
 
@@ -261,6 +315,65 @@ export function createParserDebugView() {
               : ""
           }
         </div>
+        ${
+          dState.file
+            ? `<details class="advanced-box" style="margin-top:8px;" ${!d ? "open" : ""}>
+                 <summary>Sheet &amp; Building Gate (confirm before running checks)</summary>
+                 <div class="form-grid" style="margin-top:8px;grid-template-columns:repeat(4,minmax(0,1fr));">
+                   <label class="field">
+                     <span class="field-label">Sheet Type</span>
+                     <select id="dbg-sheet-type" class="input">
+                       <option value="master_plan" ${dState.gate.sheet_type === "master_plan" ? "selected" : ""}>Master Plan</option>
+                       <option value="floor_plan" ${dState.gate.sheet_type === "floor_plan" ? "selected" : ""}>Floor Plan</option>
+                       <option value="road_section" ${dState.gate.sheet_type === "road_section" ? "selected" : ""}>Road Section</option>
+                       <option value="elevation" ${dState.gate.sheet_type === "elevation" ? "selected" : ""}>Elevation</option>
+                       <option value="section" ${dState.gate.sheet_type === "section" ? "selected" : ""}>Section</option>
+                       <option value="schedule" ${dState.gate.sheet_type === "schedule" ? "selected" : ""}>Schedule</option>
+                       <option value="other" ${dState.gate.sheet_type === "other" ? "selected" : ""}>Other</option>
+                     </select>
+                   </label>
+                   <label class="field">
+                     <span class="field-label">Package / Building</span>
+                     <input type="text" id="dbg-pkg" class="input" value="${escapeHtml(dState.gate.package_building)}" placeholder="e.g. 06 - Kitchen and Dining" />
+                   </label>
+                   <label class="field">
+                     <span class="field-label">Floor / Level</span>
+                     <input type="text" id="dbg-floor" class="input" value="${escapeHtml(dState.gate.floor_or_level)}" placeholder="e.g. Ground Floor" />
+                   </label>
+                   <label class="field">
+                     <span class="field-label">Occupancy Group</span>
+                     <select id="dbg-occ" class="input">
+                       <option value="Not sure: ask senior" ${dState.gate.occupancy_group === "Not sure: ask senior" ? "selected" : ""}>Not sure: ask senior</option>
+                       <option value="Group A - Residential" ${dState.gate.occupancy_group === "Group A - Residential" ? "selected" : ""}>Group A - Residential</option>
+                       <option value="Group D - Assembly" ${dState.gate.occupancy_group === "Group D - Assembly" ? "selected" : ""}>Group D - Assembly</option>
+                       <option value="Group E - Business" ${dState.gate.occupancy_group === "Group E - Business" ? "selected" : ""}>Group E - Business</option>
+                       <option value="Accessory / Utility" ${dState.gate.occupancy_group === "Accessory / Utility" ? "selected" : ""}>Accessory / Utility</option>
+                     </select>
+                   </label>
+                   <label class="field">
+                     <span class="field-label">No. of Floors</span>
+                     <input type="text" id="dbg-floors" class="input" value="${escapeHtml(dState.gate.num_floors)}" placeholder="Leave blank if unknown" />
+                   </label>
+                   <label class="field">
+                     <span class="field-label">Height (m)</span>
+                     <input type="text" id="dbg-height" class="input" value="${escapeHtml(dState.gate.height_m)}" placeholder="Leave blank if unknown" />
+                   </label>
+                   <label class="field">
+                     <span class="field-label">Sprinklered</span>
+                     <select id="dbg-sprinkler" class="input">
+                       <option value="not_known" ${dState.gate.sprinklered === "not_known" ? "selected" : ""}>Not known</option>
+                       <option value="yes" ${dState.gate.sprinklered === "yes" ? "selected" : ""}>Yes</option>
+                       <option value="no" ${dState.gate.sprinklered === "no" ? "selected" : ""}>No</option>
+                     </select>
+                   </label>
+                   <label class="field">
+                     <span class="field-label">Occupants ${dState.prefill?.occupants_source ? `(from "${escapeHtml(dState.prefill.occupants_source)}")` : ""}</span>
+                     <input type="text" id="dbg-occupants" class="input" value="${escapeHtml(dState.gate.occupants)}" placeholder="Leave blank if unknown" />
+                   </label>
+                 </div>
+               </details>`
+            : ""
+        }
       </div>
 
       ${
@@ -330,7 +443,32 @@ export function createParserDebugView() {
   function bindEvents(root) {
     root.querySelector("#dbg-file-input")?.addEventListener("change", (e) => {
       dState.file = e.target.files?.[0] || null;
+      if (dState.file) {
+        prefillPdf(dState.file, root);
+      } else {
+        render(root);
+      }
+    });
+    root.querySelector("#dbg-sheet-type")?.addEventListener("change", (e) => { dState.gate.sheet_type = e.target.value; });
+    root.querySelector("#dbg-pkg")?.addEventListener("input", (e) => { dState.gate.package_building = e.target.value; });
+    root.querySelector("#dbg-floor")?.addEventListener("input", (e) => { dState.gate.floor_or_level = e.target.value; });
+    root.querySelector("#dbg-occ")?.addEventListener("change", (e) => { dState.gate.occupancy_group = e.target.value; });
+    root.querySelector("#dbg-floors")?.addEventListener("input", (e) => { dState.gate.num_floors = e.target.value; });
+    root.querySelector("#dbg-height")?.addEventListener("input", (e) => { dState.gate.height_m = e.target.value; });
+    root.querySelector("#dbg-sprinkler")?.addEventListener("change", (e) => { dState.gate.sprinklered = e.target.value; });
+    root.querySelector("#dbg-occupants")?.addEventListener("input", (e) => { dState.gate.occupants = e.target.value; });
+    root.querySelector("#dbg-tog-not-expected")?.addEventListener("click", () => {
+      dState.showNotExpected = !dState.showNotExpected;
       render(root);
+    });
+    root.querySelectorAll("[data-open-nbc-page]").forEach((lnk) => {
+      lnk.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const pg = Number(lnk.dataset.openNbcPage);
+        const cl = lnk.dataset.openNbcClause || null;
+        if (pg && onOpenSource) onOpenSource(pg, cl);
+      });
     });
     root.querySelector("#dbg-analyze-btn")?.addEventListener("click", () => analyzePdf(root));
 

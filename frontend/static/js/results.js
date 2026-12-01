@@ -1,5 +1,5 @@
-import { apiFetch, showToast } from "./api.js?v=5";
-import { formatStatus, statusBadgeClass } from "./labels.js?v=5";
+import { apiFetch, showToast } from "./api.js?v=6";
+import { formatStatus, MISSING_REASON_LABELS, statusBadgeClass } from "./labels.js?v=6";
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -11,12 +11,14 @@ function escapeHtml(str) {
 
 const ZOOM_STEPS = ["fit", 100, 125, 140, 175];
 
-export function createResultsView() {
+export function createResultsView(onOpenSource = null) {
   const rState = {
     runs: [],
     selectedRunId: null,
     runDetail: null,
     filter: "ALL",
+    missingReasonFilter: "ALL",
+    showNotExpected: false,
     selectedFindingId: null,
     zoomMode: "fit",
     loading: false,
@@ -72,16 +74,18 @@ export function createResultsView() {
 
   function filteredFindings() {
     const all = rState.runDetail?.findings || [];
+    let out = all;
     if (rState.filter === "ISSUES") {
-      return all.filter((f) => f.status === "FAIL" || f.status === "REVIEW_REQUIRED");
+      out = all.filter((f) => f.status === "FAIL" || f.status === "REVIEW_REQUIRED");
+    } else if (rState.filter === "PASSED") {
+      out = all.filter((f) => f.status === "PASS");
+    } else if (rState.filter === "MISSING") {
+      out = all.filter((f) => f.status === "INSUFFICIENT_DATA" || f.status === "NOT_APPLICABLE");
     }
-    if (rState.filter === "PASSED") {
-      return all.filter((f) => f.status === "PASS");
+    if (rState.missingReasonFilter !== "ALL") {
+      out = out.filter((f) => (f.missing_reason || "") === rState.missingReasonFilter);
     }
-    if (rState.filter === "MISSING") {
-      return all.filter((f) => f.status === "INSUFFICIENT_DATA" || f.status === "NOT_APPLICABLE");
-    }
-    return all;
+    return out;
   }
 
   function stageWidthStyle() {
@@ -109,8 +113,17 @@ export function createResultsView() {
 
     const d = rState.runDetail;
     const c = d?.summary_counts || {};
-    const list = filteredFindings();
-    const sel = (d?.findings || []).find((f) => f.id === rState.selectedFindingId) || list[0] || null;
+    const allFindings = d?.findings || [];
+    const mrCounts = {
+      NOT_DRAWN: allFindings.filter((f) => f.missing_reason === "NOT_DRAWN").length,
+      NEEDS_INPUT: allFindings.filter((f) => f.missing_reason === "NEEDS_INPUT").length,
+      COULD_NOT_READ: allFindings.filter((f) => f.missing_reason === "COULD_NOT_READ").length,
+      NEEDS_MEASURING: allFindings.filter((f) => f.missing_reason === "NEEDS_MEASURING").length,
+      NOT_EXPECTED_ON_SHEET: allFindings.filter((f) => f.missing_reason === "NOT_EXPECTED_ON_SHEET").length,
+    };
+    const rawList = filteredFindings();
+    const list = rawList.filter((f) => rState.showNotExpected || f.missing_reason !== "NOT_EXPECTED_ON_SHEET");
+    const sel = allFindings.find((f) => f.id === rState.selectedFindingId) || list[0] || null;
     const pageNum = sel?.page_number || 1;
     const hasPdf = Boolean(d?.working_pdf_path);
 
@@ -140,11 +153,27 @@ export function createResultsView() {
       </div>
 
       <div class="grid-5">
-        <div class="card"><div class="stat-label">Pass</div><div class="stat-value" style="color:var(--ok-ink);">${c.PASS ?? c.pass ?? 0}</div></div>
-        <div class="card"><div class="stat-label">Fail</div><div class="stat-value" style="color:var(--fail-ink);">${c.FAIL ?? c.fail ?? 0}</div></div>
-        <div class="card"><div class="stat-label">Review Required</div><div class="stat-value" style="color:var(--warn-ink);">${c.REVIEW_REQUIRED ?? c.review_required ?? 0}</div></div>
-        <div class="card"><div class="stat-label">Insufficient Data</div><div class="stat-value" style="color:var(--info-ink);">${c.INSUFFICIENT_DATA ?? c.insufficient_data ?? 0}</div></div>
-        <div class="card"><div class="stat-label">Not Applicable</div><div class="stat-value" style="color:var(--neutral-ink);">${c.NOT_APPLICABLE ?? c.not_applicable ?? 0}</div></div>
+        <div class="card"><div class="stat-label">Meets rule</div><div class="stat-value" style="color:var(--ok-ink);">${c.PASS ?? c.pass ?? 0}</div></div>
+        <div class="card"><div class="stat-label">Does not meet rule</div><div class="stat-value" style="color:var(--fail-ink);">${c.FAIL ?? c.fail ?? 0}</div></div>
+        <div class="card"><div class="stat-label">Check manually</div><div class="stat-value" style="color:var(--warn-ink);">${c.REVIEW_REQUIRED ?? c.review_required ?? 0}</div></div>
+        <div class="card"><div class="stat-label">Missing data</div><div class="stat-value" style="color:var(--info-ink);">${c.INSUFFICIENT_DATA ?? c.insufficient_data ?? 0}</div></div>
+        <div class="card"><div class="stat-label">Not applicable</div><div class="stat-value" style="color:var(--neutral-ink);">${c.NOT_APPLICABLE ?? c.not_applicable ?? 0}</div></div>
+      </div>
+
+      <div class="card compact-banner">
+        <div class="quick-jumps" style="gap:8px;flex-wrap:wrap;">
+          <span class="muted" style="font-size:12px;">Missing data breakdown:</span>
+          <button type="button" class="chip-btn ${rState.missingReasonFilter === "ALL" ? "is-active" : ""}" data-mr-filter="ALL">All</button>
+          <button type="button" class="chip-btn ${rState.missingReasonFilter === "NOT_DRAWN" ? "is-active" : ""}" data-mr-filter="NOT_DRAWN">Not drawn (${mrCounts.NOT_DRAWN})</button>
+          <button type="button" class="chip-btn ${rState.missingReasonFilter === "NEEDS_INPUT" ? "is-active" : ""}" data-mr-filter="NEEDS_INPUT">Needs input (${mrCounts.NEEDS_INPUT})</button>
+          <button type="button" class="chip-btn ${rState.missingReasonFilter === "COULD_NOT_READ" ? "is-active" : ""}" data-mr-filter="COULD_NOT_READ">Could not read (${mrCounts.COULD_NOT_READ})</button>
+          <button type="button" class="chip-btn ${rState.missingReasonFilter === "NEEDS_MEASURING" ? "is-active" : ""}" data-mr-filter="NEEDS_MEASURING">Needs measuring (${mrCounts.NEEDS_MEASURING})</button>
+          ${
+            mrCounts.NOT_EXPECTED_ON_SHEET > 0
+              ? `<button type="button" class="chip-btn" id="res-tog-not-expected" style="opacity:0.75;">${rState.showNotExpected ? "Hide" : "Show"} ${mrCounts.NOT_EXPECTED_ON_SHEET} not expected on sheet</button>`
+              : ""
+          }
+        </div>
       </div>
 
       <div class="split-pane">
@@ -166,20 +195,26 @@ export function createResultsView() {
                     .map((f) => {
                       const active = sel?.id === f.id ? "is-selected" : "";
                       const measuredStr = f.measured_value !== null && f.measured_value !== undefined ? `${f.measured_value} ${f.unit || ""}` : (f.found_value || "—");
+                      const isNotExp = f.missing_reason === "NOT_EXPECTED_ON_SHEET";
+                      const srcText = f.source_page ? `SP 7 ${f.clause_id || ""} (p. ${f.source_page})` : (f.pack_name || "Local rule");
                       return `
-                        <button type="button" class="clause-item ${active}" data-finding-id="${escapeHtml(f.id)}">
+                        <div class="clause-item ${active}" style="${isNotExp ? "opacity:0.6;background:#f8fafc;" : ""}" data-finding-id="${escapeHtml(f.id)}">
                           <div class="clause-item-top">
                             <div class="clause-badges">
                               ${f.issue_code ? `<span class="badge badge-fail">${escapeHtml(f.issue_code)}</span>` : ""}
-                              <span class="badge ${statusBadgeClass(f.status)}">${escapeHtml(formatStatus(f.status))}</span>
+                              <span class="badge ${statusBadgeClass(f.status)}">${escapeHtml(formatStatus(f.status, f.missing_reason))}</span>
                               <span class="badge badge-neutral">${escapeHtml(f.severity)}</span>
                             </div>
-                            <span class="muted" style="font-size:11px;">${escapeHtml(f.pack_name || "")}</span>
+                            ${
+                              f.source_page
+                                ? `<a href="#" class="badge badge-neutral" data-open-nbc-page="${f.source_page}" data-open-nbc-clause="${escapeHtml(f.clause_id || "")}">${escapeHtml(srcText)}</a>`
+                                : `<span class="muted" style="font-size:11px;">${escapeHtml(srcText)}</span>`
+                            }
                           </div>
                           <div class="clause-item-title">${escapeHtml(f.rule_title)}</div>
                           <div class="clause-item-path">Measured: <strong>${escapeHtml(measuredStr)}</strong> &middot; Required: ${escapeHtml(f.required_text || f.required_value || "")}</div>
                           <div class="clause-item-snippet">${escapeHtml(f.location_label || f.evidence_location || "No sheet location")}</div>
-                        </button>
+                        </div>
                       `;
                     })
                     .join("")
@@ -252,6 +287,26 @@ export function createResultsView() {
     root.querySelector("#res-filter")?.addEventListener("change", (e) => {
       rState.filter = e.target.value;
       render(root);
+    });
+    root.querySelectorAll("[data-mr-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        rState.missingReasonFilter = btn.dataset.mrFilter;
+        if (rState.missingReasonFilter !== "ALL") rState.filter = "ALL";
+        render(root);
+      });
+    });
+    root.querySelector("#res-tog-not-expected")?.addEventListener("click", () => {
+      rState.showNotExpected = !rState.showNotExpected;
+      render(root);
+    });
+    root.querySelectorAll("[data-open-nbc-page]").forEach((lnk) => {
+      lnk.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const pg = Number(lnk.dataset.openNbcPage);
+        const cl = lnk.dataset.openNbcClause || null;
+        if (pg && onOpenSource) onOpenSource(pg, cl);
+      });
     });
     root.querySelectorAll("[data-finding-id]").forEach((btn) => {
       btn.addEventListener("click", () => {

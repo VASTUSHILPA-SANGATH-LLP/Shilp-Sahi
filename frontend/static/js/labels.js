@@ -1,26 +1,39 @@
 /** Shared human-readable terminology, badge mapping, and text formatting utilities. */
 
 export const STATUS_LABELS = {
-  PASS: "Pass",
-  FAIL: "Fail",
-  REVIEW_REQUIRED: "Review Required",
-  INSUFFICIENT_DATA: "Insufficient Data",
-  NOT_APPLICABLE: "Not Applicable",
-  NOT_STARTED: "Not Checked",
+  PASS: "Meets rule",
+  FAIL: "Does not meet rule",
+  REVIEW_REQUIRED: "Check manually",
+  INSUFFICIENT_DATA: "Missing: needs your input",
+  NOT_APPLICABLE: "Not applicable",
+  NOT_STARTED: "Not checked",
   DRAFT: "Draft",
   APPROVED: "Approved",
   DISABLED: "Disabled",
 };
 
-export const SOURCE_LABELS = {
-  NBC_2026: "SP 7 2026",
-  LOCAL_RULES: "Local Rules",
-  FIRM_STANDARD: "Firm Standard",
-  CONSULTANT_INPUT: "Consultant Input",
+export const MISSING_REASON_LABELS = {
+  NOT_EXPECTED_ON_SHEET: "Not expected on this sheet",
+  NOT_DRAWN: "Missing: not drawn here",
+  NEEDS_INPUT: "Missing: needs your input",
+  COULD_NOT_READ: "Missing: could not read",
+  NEEDS_MEASURING: "Missing: needs measuring",
 };
 
-export function formatStatus(raw) {
-  return STATUS_LABELS[String(raw || "").toUpperCase()] || String(raw || "");
+export const SOURCE_LABELS = {
+  NBC_2026: "SP 7 2026",
+  LOCAL_RULES: "Local rule",
+  FIRM_STANDARD: "Firm standard",
+  CONSULTANT_INPUT: "Consultant input",
+};
+
+export function formatStatus(raw, missingReason = null) {
+  const key = String(raw || "").toUpperCase();
+  if (key === "INSUFFICIENT_DATA" && missingReason) {
+    const mr = String(missingReason).toUpperCase();
+    if (MISSING_REASON_LABELS[mr]) return MISSING_REASON_LABELS[mr];
+  }
+  return STATUS_LABELS[key] || String(raw || "");
 }
 
 export function formatSource(raw) {

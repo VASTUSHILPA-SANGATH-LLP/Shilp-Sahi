@@ -357,8 +357,9 @@ def export_slice_excel(
 
     columns = [
         ("Finding #", 12),
-        ("Status", 18),
+        ("Status", 24),
         ("Checklist Item", 36),
+        ("Source (Clause & Page)", 28),
         ("What Was Found", 38),
         ("What Is Missing", 40),
         ("Location", 34),
@@ -375,10 +376,13 @@ def export_slice_excel(
     ws.row_dimensions[1].height = 24
 
     for f in findings:
+        status_text = f.get("status_label") or f["status"]
+        source_ref = f.get("source_ref") or f.get("source_tag") or "SP 7 2026"
         vals = [
             f["finding_no"],
-            f["status"],
+            status_text,
             f["checklist_item"],
+            source_ref,
             f["what_found"],
             f["what_missing"],
             f["location"],
@@ -443,8 +447,11 @@ def export_slice_annotated_pdf(
             annot = page.add_rect_annot(rect)
             annot.set_colors(stroke=red)
             annot.set_border(width=line_w)
+            status_text = f.get("status_label") or f["status"]
+            source_ref = f.get("source_ref") or f.get("source_tag") or "SP 7 2026"
             comment = (
-                f"{f['finding_no']} [{f['status']}] - {f['checklist_item']}\n"
+                f"{f['finding_no']} [{status_text}] - {f['checklist_item']}\n"
+                f"Source: {source_ref}\n"
                 f"Found: {f['what_found']}\n"
                 f"Missing: {f['what_missing']}\n"
                 f"Location: {f['location']}"
@@ -475,7 +482,9 @@ def export_slice_annotated_pdf(
             sp.insert_text((48, 56), f"Unlocated Findings Summary — {run_id}", fontsize=16, fontname="helv", color=(0.06, 0.09, 0.16))
             y = 92.0
             for f in unlocated:
-                line = f"{f['finding_no']} [{f['status']}] {f['checklist_item']} | Found: {f['what_found']} | Missing: {f['what_missing']}"
+                status_text = f.get("status_label") or f["status"]
+                source_ref = f.get("source_ref") or f.get("source_tag") or "SP 7 2026"
+                line = f"{f['finding_no']} [{status_text}] {f['checklist_item']} ({source_ref}) | Found: {f['what_found']} | Missing: {f['what_missing']}"
                 sp.insert_text((48, y), line[:145], fontsize=10, fontname="helv", color=(0.15, 0.18, 0.24))
                 y += 22.0
                 if y > 790.0:
