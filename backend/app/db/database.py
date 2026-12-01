@@ -9,13 +9,17 @@ SCHEMA_SQL = """
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
+DROP TABLE IF EXISTS pdf_tables;
+
 CREATE TABLE IF NOT EXISTS ingest_meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     pdf_path TEXT NOT NULL,
     file_hash TEXT NOT NULL,
     page_count INTEGER NOT NULL,
     clause_count INTEGER NOT NULL,
-    table_count INTEGER NOT NULL,
+    table_region_count INTEGER NOT NULL DEFAULT 0,
+    figure_region_count INTEGER NOT NULL DEFAULT 0,
+    clauses_with_visual_count INTEGER NOT NULL DEFAULT 0,
     ingested_at TEXT NOT NULL,
     duration_sec REAL NOT NULL
 );
@@ -34,12 +38,16 @@ CREATE TABLE IF NOT EXISTS sections (
 
 CREATE TABLE IF NOT EXISTS pages (
     page_num INTEGER PRIMARY KEY,
+    page_width REAL NOT NULL DEFAULT 595.0,
+    page_height REAL NOT NULL DEFAULT 842.0,
     volume TEXT,
     part TEXT,
     section TEXT,
     text TEXT NOT NULL,
     char_count INTEGER NOT NULL,
     has_images INTEGER NOT NULL DEFAULT 0,
+    has_tables INTEGER NOT NULL DEFAULT 0,
+    has_figures INTEGER NOT NULL DEFAULT 0,
     needs_visual_review INTEGER NOT NULL DEFAULT 0
 );
 
@@ -52,12 +60,16 @@ CREATE TABLE IF NOT EXISTS clauses (
     volume TEXT NOT NULL DEFAULT '',
     part TEXT NOT NULL DEFAULT '',
     section TEXT NOT NULL DEFAULT '',
-    section_path TEXT NOT NULL DEFAULT ''
+    section_path TEXT NOT NULL DEFAULT '',
+    bbox_json TEXT NOT NULL DEFAULT '[]',
+    has_table INTEGER NOT NULL DEFAULT 0,
+    has_figure INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_clauses_no ON clauses(clause_no);
 CREATE INDEX IF NOT EXISTS idx_clauses_page ON clauses(page_num);
 CREATE INDEX IF NOT EXISTS idx_clauses_part ON clauses(part, section);
+CREATE INDEX IF NOT EXISTS idx_clauses_visual ON clauses(has_table, has_figure);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS clauses_fts USING fts5(
     clause_no,
@@ -68,20 +80,20 @@ CREATE VIRTUAL TABLE IF NOT EXISTS clauses_fts USING fts5(
     content_rowid='id'
 );
 
-CREATE TABLE IF NOT EXISTS pdf_tables (
+CREATE TABLE IF NOT EXISTS page_regions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     page_num INTEGER NOT NULL,
-    table_index INTEGER NOT NULL,
-    title TEXT NOT NULL DEFAULT '',
-    part TEXT NOT NULL DEFAULT '',
-    section TEXT NOT NULL DEFAULT '',
-    rows_json TEXT NOT NULL,
-    row_count INTEGER NOT NULL,
-    col_count INTEGER NOT NULL,
-    needs_visual_review INTEGER NOT NULL DEFAULT 0
+    page_width REAL NOT NULL DEFAULT 595.0,
+    page_height REAL NOT NULL DEFAULT 842.0,
+    region_type TEXT NOT NULL CHECK (region_type IN ('table', 'figure')),
+    bbox_json TEXT NOT NULL,
+    caption TEXT NOT NULL DEFAULT '',
+    clause_no TEXT NOT NULL DEFAULT '',
+    clause_id INTEGER
 );
 
-CREATE INDEX IF NOT EXISTS idx_tables_page ON pdf_tables(page_num);
+CREATE INDEX IF NOT EXISTS idx_regions_page ON page_regions(page_num);
+CREATE INDEX IF NOT EXISTS idx_regions_clause ON page_regions(clause_no);
 
 CREATE TABLE IF NOT EXISTS rules (
     rule_id TEXT PRIMARY KEY,
@@ -197,5 +209,21 @@ def db_session(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
 
 
 def init_db(db_path: Path | None = None) -> None:
+    """Initialize SQLite schema and recreate ingest_meta/pages/clauses if upgrading from older column set."""
     with db_session(db_path) as conn:
+        cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(ingest_meta)").fetchall()
+        }
+        if cols and "table_region_count" not in cols:
+            conn.executescript(
+                """
+                DROP TABLE IF EXISTS ingest_meta;
+                DROP TABLE IF EXISTS pages;
+                DROP TABLE IF EXISTS clauses;
+                DROP TABLE IF EXISTS clauses_fts;
+                DROP TABLE IF EXISTS page_regions;
+                DROP TABLE IF EXISTS sections;
+                """
+            )
         conn.executescript(SCHEMA_SQL)

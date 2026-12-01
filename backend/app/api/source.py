@@ -1,13 +1,12 @@
 from datetime import datetime, timezone
 import json
-import re
-import uuid
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from ..db.database import db_session
-from ..ingest.service import render_page_image, search_clauses
+from ..ingest.service import get_clause_detail, render_page_image, search_clauses
+from ..rules.drafter import build_draft_rule_from_clause
 
 router = APIRouter(prefix="/api/source", tags=["source"])
 
@@ -21,6 +20,8 @@ class CreateRuleDraftRequest(BaseModel):
     volume: str = ""
     part: str = ""
     section: str = ""
+    has_table: bool = False
+    has_figure: bool = False
 
 
 @router.get("/sections")
@@ -49,31 +50,46 @@ def list_sections():
 
 @router.get("/search")
 def search_source(
-    q: str = Query(..., min_length=1, max_length=200),
+    q: str = Query(default="", max_length=200),
     part: str | None = Query(default=None),
+    only_visual: bool = Query(default=False),
     limit: int = Query(default=30, ge=1, le=100),
 ):
-    return search_clauses(query=q, part=part or None, limit=limit)
+    return search_clauses(query=q, part=part or None, only_visual=only_visual, limit=limit)
+
+
+@router.get("/clause/{clause_id}")
+def get_clause_by_id(clause_id: int):
+    clause = get_clause_detail(clause_id)
+    if not clause:
+        raise HTTPException(status_code=404, detail=f"Clause {clause_id} not found.")
+    return clause
 
 
 @router.get("/page/{page_num}")
-def get_page_detail(page_num: int):
+def get_page_detail(page_num: int, only_visual: bool = Query(default=False)):
     with db_session() as conn:
         page_row = conn.execute(
-            "SELECT page_num, volume, part, section, text, char_count, has_images, needs_visual_review FROM pages WHERE page_num = ?",
-            (page_num,),
-        ).fetchone()
-        clauses = conn.execute(
             """
-            SELECT id, clause_no, heading, text, page_num, volume, part, section, section_path
-            FROM clauses WHERE page_num = ? ORDER BY id
+            SELECT page_num, page_width, page_height, volume, part, section, text,
+                   char_count, has_images, has_tables, has_figures, needs_visual_review
+            FROM pages WHERE page_num = ?
             """,
             (page_num,),
-        ).fetchall()
-        tables = conn.execute(
+        ).fetchone()
+        clause_sql = """
+            SELECT id, clause_no, heading, text, page_num, volume, part, section, section_path,
+                   bbox_json, has_table, has_figure
+            FROM clauses WHERE page_num = ?
+        """
+        if only_visual:
+            clause_sql += " AND (has_table = 1 OR has_figure = 1)"
+        clause_sql += " ORDER BY id"
+        clauses = conn.execute(clause_sql, (page_num,)).fetchall()
+        regions = conn.execute(
             """
-            SELECT id, page_num, table_index, title, rows_json, row_count, col_count, needs_visual_review
-            FROM pdf_tables WHERE page_num = ? ORDER BY table_index
+            SELECT id, page_num, page_width, page_height, region_type, bbox_json, caption, clause_no, clause_id
+            FROM page_regions WHERE page_num = ? ORDER BY id
             """,
             (page_num,),
         ).fetchall()
@@ -82,17 +98,25 @@ def get_page_detail(page_num: int):
     if not page_row:
         raise HTTPException(status_code=404, detail=f"Page {page_num} is not indexed yet.")
 
-    parsed_tables = []
-    for t in tables:
-        item = dict(t)
-        item["rows"] = json.loads(item.pop("rows_json") or "[]")
-        parsed_tables.append(item)
+    parsed_clauses = []
+    for c in clauses:
+        item = dict(c)
+        item["bboxes"] = json.loads(item.pop("bbox_json") or "[]")
+        item["has_table"] = bool(item["has_table"])
+        item["has_figure"] = bool(item["has_figure"])
+        parsed_clauses.append(item)
+
+    parsed_regions = []
+    for r in regions:
+        item = dict(r)
+        item["bbox"] = json.loads(item.pop("bbox_json") or "[]")
+        parsed_regions.append(item)
 
     return {
         "page": dict(page_row),
         "total_pages": meta["page_count"] if meta else None,
-        "clauses": [dict(c) for c in clauses],
-        "tables": parsed_tables,
+        "clauses": parsed_clauses,
+        "regions": parsed_regions,
     }
 
 
@@ -101,29 +125,23 @@ def get_page_image(page_num: int, dpi: int = Query(default=150, ge=72, le=250)):
     try:
         img_path = render_page_image(page_num=page_num, dpi=dpi)
         return FileResponse(str(img_path), media_type="image/png")
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
-    except FileNotFoundError as exc:
+    except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
 
 @router.post("/create-rule-draft")
 def create_rule_draft_from_clause(req: CreateRuleDraftRequest):
-    """Create a DRAFT rule anchored to a specific NBC clause and PDF page (threshold null until verified)."""
+    """Create a DRAFT rule anchored to a clause and PDF page with threshold=NULL until verified."""
     now = datetime.now(timezone.utc).isoformat()
-    slug = re.sub(r"[^A-Za-z0-9]+", "_", req.clause_no).strip("_")
-    rule_id = f"DRAFT_{slug}_{uuid.uuid4().hex[:6].upper()}"
-    title = req.heading.strip() or f"Draft requirement from Clause {req.clause_no}"
-    source_obj = {
-        "source_type": "NBC_2026",
-        "volume": req.volume,
-        "part": req.part,
-        "section": req.section,
-        "clause": req.clause_no,
-        "page": req.page_num,
-    }
-    target_obj = {"entity": "building", "filter": []}
-    notes = f"Drafted from Clause {req.clause_no} (p. {req.page_num}): {req.text[:400]}"
+    clause_payload = req.model_dump()
+    if req.clause_id:
+        stored = get_clause_detail(req.clause_id)
+        if stored:
+            clause_payload["has_table"] = stored["has_table"]
+            clause_payload["has_figure"] = stored["has_figure"]
+            clause_payload["text"] = stored["text"]
+
+    draft = build_draft_rule_from_clause(clause_payload)
 
     with db_session() as conn:
         conn.execute(
@@ -132,14 +150,18 @@ def create_rule_draft_from_clause(req: CreateRuleDraftRequest):
                 rule_id, title, source_json, applies_if_json, target_json,
                 parameter, operator, threshold_json, unit, severity, check_type,
                 needs_human_review, status, notes, version, created_at, updated_at
-            ) VALUES (?, ?, ?, '[]', ?, 'tbd_parameter', '>=', NULL, NULL, 'Major', 'numeric', 1, 'DRAFT', ?, 1, ?, ?)
+            ) VALUES (?, ?, ?, '[]', ?, ?, ?, NULL, NULL, ?, ?, 1, 'DRAFT', ?, 1, ?, ?)
             """,
             (
-                rule_id,
-                title[:180],
-                json.dumps(source_obj, ensure_ascii=False),
-                json.dumps(target_obj, ensure_ascii=False),
-                notes,
+                draft["rule_id"],
+                draft["title"],
+                json.dumps(draft["source"], ensure_ascii=False),
+                json.dumps(draft["target"], ensure_ascii=False),
+                draft["parameter"],
+                draft["operator"],
+                draft["severity"],
+                draft["check_type"],
+                draft["notes"],
                 now,
                 now,
             ),
@@ -150,16 +172,18 @@ def create_rule_draft_from_clause(req: CreateRuleDraftRequest):
             VALUES (?, 1, ?, 'source_viewer', ?, 'Created draft from Source Viewer')
             """,
             (
-                rule_id,
-                json.dumps({"rule_id": rule_id, "title": title, "source": source_obj, "status": "DRAFT"}, ensure_ascii=False),
+                draft["rule_id"],
+                json.dumps(draft, ensure_ascii=False),
                 now,
             ),
         )
 
     return {
-        "rule_id": rule_id,
+        "rule_id": draft["rule_id"],
         "status": "DRAFT",
-        "title": title,
-        "source": source_obj,
-        "message": f"Created DRAFT rule {rule_id} from Clause {req.clause_no} (p. {req.page_num}).",
+        "threshold": None,
+        "title": draft["title"],
+        "source": draft["source"],
+        "notes": draft["notes"],
+        "message": f"Created DRAFT rule {draft['rule_id']} from Clause {req.clause_no} (p. {req.page_num}).",
     }

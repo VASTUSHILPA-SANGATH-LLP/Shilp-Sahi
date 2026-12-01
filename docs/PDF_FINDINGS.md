@@ -108,10 +108,12 @@ Measured across every single page of the primary architectural compliance sectio
 - Full text extraction across all 2,999 pages: **19.109 s** (~157 pages/sec)
 - Vector table detection (`page.find_tables()`) across 547 target pages (single-threaded): **230.917 s** (~0.42 s/page)
 
-### Chosen Ingestion Strategy (Phase 2)
-1. **Hash-Cached One-Time SQLite Ingestion:** Compute SHA-256 of the source PDF (or fast file metadata + partial hash if unchanged, stored in `ingest_meta`) and skip re-ingestion automatically when unchanged.
-2. **Parallel Worker Pool (`ProcessPoolExecutor`, up to `min(os.cpu_count(), 12)` workers):**
-   - **Pass 1 (All 2,999 pages):** Parallel text extraction + header/footer watermark stripping + clause boundary parsing (`4.4.2.4.3`, `A-2.1`, etc.) mapped against the bookmark hierarchy (`data/toc.json`). Expected runtime: **~3–5 s** across 12 workers.
-   - **Pass 2 (Target Sections only — Part A, Part D Sec 1, Part E Sec 1–2, Part F = 547 pages):** Parallel `page.find_tables()` extraction storing structured cell JSON into `tables` and flagging pages with raster images + low text/table yield (or failed table parsing) as `needs_visual_review = 1`. Expected runtime: **~25–35 s** across 12 workers (well under the 10-minute budget; total ingest < 1 min).
-3. **SQLite + FTS5 Indexing:** Populate `pages`, `sections`, `clauses`, `pdf_tables`, and `clauses_fts` (FTS5 virtual table with normalized ligatures and BM25 ranking) in a single WAL-mode SQLite transaction for sub-200 ms search latency.
-4. **On-Demand Page Rendering:** Do **not** pre-render 2,999 page PNGs during ingestion (saves ~1.5 GB disk and minutes of CPU). Render single pages on demand via PyMuPDF at 150 DPI and cache rendered PNGs in `data/cache/pages/` for instant Source Viewer replay.
+### Chosen Ingestion Strategy (Phase 2 — Region Flagging Only, No Table Cell Parsing)
+1. **Intentional Decision — Table Cell Parsing Disabled:** PyMuPDF `find_tables()` cell extraction is intentionally disabled (no `tbl.extract()`, no `pdf_tables` cell storage). Complex multi-row, merged-header, and footnote-heavy BIS tables (e.g., Part E-2 sanitary fixtures, Part F Table 4) risk cell misalignment if parsed automatically, and table values must always be verified visually by the human reviewer on the rendered page image before approving any rule threshold.
+2. **Hash-Cached One-Time SQLite Ingestion:** Compute SHA-256 of the source PDF (stored in `ingest_meta`) and skip re-ingestion automatically when unchanged.
+3. **Single-Pass Parallel Region & Clean-Prose Extraction (`ProcessPoolExecutor`, up to 12 workers across all 2,999 pages):**
+   - Detect **table** regions (prefiltered `page.find_tables()` for `bbox` location only + `TABLE` captions) and **figure** regions (image blocks + vector drawing clusters + `FIG.` captions). Store only `(page_num, bbox, region_type, caption, clause_no, clause_id)` in `page_regions`.
+   - Strip repeating BIS licence headers, emails, IPs, running headers/footers, and bare page numbers from all stored text.
+   - Exclude all text inside table/figure bboxes from clause text, unwrap prose lines into clean paragraphs, record per-page clause bounding boxes (`bbox_json`), flag `has_table` / `has_figure` on affected clauses, and insert `[Table: see page image]` / `[Figure: see page image]` placeholders.
+4. **Measured Full-PDF Parallel Ingest:** **93.73 s** across all 2,999 pages (`8,193` clauses, `1,180` table regions, `1,551` figure regions, `628` clauses flagged with tables/figures, `0` licence/email/IP leaks; FTS5 search `5–22 ms`).
+5. **On-Demand Page Rendering:** Render single pages on demand via PyMuPDF at 150 DPI, cache PNGs in `data/cache/pages/`, and overlay SVG highlights for the selected clause and its table/figure regions in the Source Viewer.

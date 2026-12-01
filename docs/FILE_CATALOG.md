@@ -29,11 +29,12 @@
 | [backend/app/db/database.py](../backend/app/db/database.py) | SQLite + FTS5 schema and WAL session helper | `SCHEMA_SQL`, `get_connection()`, `db_session()`, `init_db()` |
 | [backend/app/api/__init__.py](../backend/app/api/__init__.py) | API router package | — |
 | [backend/app/api/ingest.py](../backend/app/api/ingest.py) | PDF ingestion control & progress endpoints | `POST /api/ingest/start`, `GET /api/ingest/status` |
-| [backend/app/api/source.py](../backend/app/api/source.py) | Source Viewer search, page/table lookup, PNG render & draft rule creation | `GET /api/source/sections`, `GET /api/source/search`, `GET /api/source/page/{page_num}`, `GET /api/source/page/{page_num}/image`, `POST /api/source/create-rule-draft` |
+| [backend/app/api/source.py](../backend/app/api/source.py) | Source Viewer search, clause/bbox lookup, page regions, PNG render & draft rule creation | `GET /api/source/sections`, `GET /api/source/search`, `GET /api/source/clause/{clause_id}`, `GET /api/source/page/{page_num}`, `GET /api/source/page/{page_num}/image`, `POST /api/source/create-rule-draft` |
 | [backend/app/ingest/__init__.py](../backend/app/ingest/__init__.py) | PDF ingestion & FTS5 indexing package | — |
-| [backend/app/ingest/extractor.py](../backend/app/ingest/extractor.py) | Parallel page text/table extraction, TOC mapping & clause parser | `TARGET_TABLE_RANGES`, `extract_text_chunk()`, `extract_tables_chunk()`, `build_toc_sections()`, `parse_clauses_from_pages()` |
-| [backend/app/ingest/service.py](../backend/app/ingest/service.py) | Hash-cached SQLite FTS5 ingest, clause search, on-demand PNG rendering & job manager | `ingest_pdf()`, `search_clauses()`, `render_page_image()`, `ingest_manager` |
-| [backend/app/rules/__init__.py](../backend/app/rules/__init__.py) | Rule schema, drafting & YAML/SQLite store package (Phase 3) | — |
+| [backend/app/ingest/extractor.py](../backend/app/ingest/extractor.py) | Parallel region bbox detection (tables/figures, no cell parsing), watermark/PII stripping & prose unwrapping | `extract_page_chunk()`, `sanitize_line()`, `build_toc_sections()`, `parse_clauses_and_regions()` |
+| [backend/app/ingest/service.py](../backend/app/ingest/service.py) | Hash-cached SQLite FTS5 ingest, clause/bbox search, on-demand PNG rendering & job manager | `ingest_pdf()`, `search_clauses()`, `get_clause_detail()`, `render_page_image()`, `ingest_manager` |
+| [backend/app/rules/__init__.py](../backend/app/rules/__init__.py) | Rule schema, drafting & YAML/SQLite store package | — |
+| [backend/app/rules/drafter.py](../backend/app/rules/drafter.py) | Prose requirement cue extraction & safe DRAFT rule builder (no thresholds on table/figure clauses) | `PROSE_OPERATOR_PATTERNS`, `extract_prose_requirement_cue()`, `build_draft_rule_from_clause()` |
 | [backend/app/parsers/__init__.py](../backend/app/parsers/__init__.py) | Excel, DXF/DWG, and vector PDF parsers package (Phase 3) | — |
 | [backend/app/engine/__init__.py](../backend/app/engine/__init__.py) | Deterministic compliance rule evaluator package (Phase 3) | — |
 | [backend/app/report/__init__.py](../backend/app/report/__init__.py) | Excel report generator (`openpyxl`) package (Phase 5) | — |
@@ -44,7 +45,7 @@
 | Path | Purpose |
 |---|---|
 | [backend/tests/test_health.py](../backend/tests/test_health.py) | Verifies `/api/health`, `/` HTML shell, and static CSS/JS serving. |
-| [backend/tests/test_ingest_source.py](../backend/tests/test_ingest_source.py) | Tests sliced PDF ingestion, table extraction, FTS5 search (<200 ms), PNG page render, and `/api/source/*` endpoints. |
+| [backend/tests/test_ingest_source.py](../backend/tests/test_ingest_source.py) | Tests table/figure exclusion, watermark/email/IP stripping, highlight bboxes, visual filter, and rule drafting. |
 
 ---
 
@@ -57,7 +58,7 @@
 | [frontend/static/js/icons.js](../frontend/static/js/icons.js) | Inline SVG icon set | `ICONS` (`building`, `newCheck`, `results`, `rules`, `source`, `reports`, `settings`). |
 | [frontend/static/js/api.js](../frontend/static/js/api.js) | Fetch wrapper & toast notifications | `apiFetch()`, `showToast()`. |
 | [frontend/static/js/app.js](../frontend/static/js/app.js) | Navigation state, health polling, view rendering | `NAV_ITEMS`, `state`, `render()`, `refreshHealth()`. |
-| [frontend/static/js/source_viewer.js](../frontend/static/js/source_viewer.js) | Source Viewer & PDF ingestion progress UI | `createSourceViewer()`, search, table preview, page image zoom, draft rule button. |
+| [frontend/static/js/source_viewer.js](../frontend/static/js/source_viewer.js) | Source Viewer & PDF ingestion progress UI | `createSourceViewer()`, paragraph prose, Table/Figure badges & filter, SVG bbox highlights, draft rule button. |
 
 ---
 
@@ -76,7 +77,7 @@
 | Path | Purpose |
 |---|---|
 | [data/toc.json](../data/toc.json) | Extracted 2,254-entry bookmark hierarchy and page ranges from `sp7_2026_nbc.pdf`. |
-| `data/nbc_checker.db` *(runtime)* | SQLite database (pages, sections, clauses, `clauses_fts`, `pdf_tables`, `rules`, `check_runs`, `findings`, `app_settings`). |
+| `data/nbc_checker.db` *(runtime)* | SQLite database (pages, sections, clauses, `clauses_fts`, `page_regions`, `rules`, `check_runs`, `findings`, `app_settings`). |
 | `data/cache/pages/` *(runtime)* | On-demand rendered PNG cache of NBC PDF pages for Source Viewer. |
 | `data/uploads/` *(runtime)* | Uploaded project Excel / DXF / PDF files. |
 | `data/reports/` *(runtime)* | Generated Excel compliance reports (`.xlsx`). |

@@ -2,26 +2,48 @@ import re
 from typing import Any
 import fitz
 
-# Target page ranges for structured table extraction (1-based inclusive)
-TARGET_TABLE_RANGES: list[tuple[int, int]] = [
-    (46, 54),       # Part A Introduction
-    (1525, 1640),   # Part D Sec 1 Lighting & Natural Ventilation
-    (2203, 2458),   # Part D Sec 5 Lifts, Escalators, Moving Walks & Parking
-    (2505, 2568),   # Part E Sec 1 Water Supply
-    (2569, 2682),   # Part E Sec 2 Drainage & Sanitation
-    (2683, 2704),   # Part E Sec 3 Solid Waste Management
-    (2731, 2974),   # Part F Fire and Life Safety
-]
+# Sanitization patterns — stripped from all stored text, search, and exports
+WATERMARK_LINE_RE = re.compile(
+    r"(?:"
+    r"Free Standard provided by BIS|"
+    r"BSB Edge Private Limited|"
+    r"Spam Spam|"
+    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
+    r")",
+    re.I,
+)
 
-WATERMARK_PATTERNS = [
-    re.compile(r"Free Standard provided by BIS via BSB Edge Private Limited.*", re.I),
-    re.compile(r"ahmedabad\(spam\.zzz1202@gmail\.com\).*", re.I),
-    re.compile(r"^NATIONAL BUILDING CONSTRUCTION STANDARDS 2026\s*$", re.I),
-    re.compile(r"^PART [A-F]\s+.*$", re.I),
-]
+# Match IPv4 addresses (excluding valid 4-part clause numbers like 4.2.5.1 by requiring an octet >= 50 or trailing dot/EOL)
+IPV4_EXPLICIT_RE = re.compile(
+    r"(?<!\d)(?:(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d)\.(?:\d{1,3}\.){2}\d{1,3}|(?:\d{1,3}\.){2}(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d)\.\d{1,3}|(?:\d{1,3}\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d))(?!\.\d)"
+)
+
+RUNNING_HEADER_RE = re.compile(
+    r"^(?:"
+    r"(?:\d+\s+)?NATIONAL BUILDING CONSTRUCTION STANDARDS\s+2026(?:\s+\d+)?|"
+    r"(?:\d+\s+)?PART\s+[A-F]\s+(?:INTRODUCTION|BUILDING MATERIALS|STRUCTURAL DESIGN|BUILDING SERVICES|PLUMBING SERVICES|FIRE AND LIFE SAFETY).*?\s*(?:\d+)?|"
+    r"VOLUME\s+[12]|"
+    r"\([ivxlcdm]{1,7}\)|"
+    r"\d{1,4}"
+    r")\s*$",
+    re.I,
+)
+
+EMAIL_OR_IP_INLINE_RE = re.compile(
+    r"(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|"
+    r"(?<!\d)(?:(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d)\.(?:\d{1,3}\.){2}\d{1,3}|(?:\d{1,3}\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[5-9]\d))(?!\.\d))"
+)
+
+TABLE_CAPTION_RE = re.compile(r"^(?:Table|TABLE)\s+\d+[A-Z]?\b.*", re.I)
+FIG_CAPTION_RE = re.compile(r"^(?:FIG\.?|FIGURE)\s+\d+[A-Z]?\b.*", re.I)
 
 CLAUSE_LINE_RE = re.compile(
     r"^(?P<num>(?:\d+(?:\.\d+){1,6}|[A-Z]-\d+(?:\.\d+){0,4}))(?:\s+(?P<rest>.*))?$"
+)
+
+LIST_ITEM_START_RE = re.compile(
+    r"^(?:[a-hj-np-z]\)|\d+\)|[ivx]+\)|NOTE\s*[—–:-]|NOTES\b|where\b)",
+    re.I,
 )
 
 LIGATURE_MAP = str.maketrans({
@@ -33,86 +55,322 @@ LIGATURE_MAP = str.maketrans({
 })
 
 
-def clean_page_text(raw_text: str) -> str:
-    """Strip recurring BIS watermark lines and normalize whitespace while preserving UTF-8 symbols."""
-    lines: list[str] = []
-    for line in raw_text.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if any(pat.match(stripped) for pat in WATERMARK_PATTERNS):
-            continue
-        lines.append(stripped)
-    return "\n".join(lines)
+def sanitize_line(line: str) -> str:
+    """Return empty string if line is watermark/licence/header/footer/page-num; otherwise scrub any email/IP."""
+    s = re.sub(r"\s+", " ", line).strip()
+    if not s:
+        return ""
+    if WATERMARK_LINE_RE.search(s) or IPV4_EXPLICIT_RE.search(s):
+        return ""
+    if RUNNING_HEADER_RE.match(s):
+        return ""
+    s = EMAIL_OR_IP_INLINE_RE.sub("", s).strip()
+    return s
 
 
 def normalize_for_fts(text: str) -> str:
     return text.translate(LIGATURE_MAP)
 
 
-def is_target_table_page(page_num: int) -> bool:
-    return any(start <= page_num <= end for start, end in TARGET_TABLE_RANGES)
+def _rect_intersects(a: list[float], b: list[float], pad: float = 2.0) -> bool:
+    return not (
+        a[2] < b[0] - pad
+        or a[0] > b[2] + pad
+        or a[3] < b[1] - pad
+        or a[1] > b[3] + pad
+    )
 
 
-def extract_text_chunk(args: tuple[str, list[int]]) -> list[tuple[int, str, int, int]]:
-    """Worker-safe top-level function: extract cleaned text and image flag for a batch of 1-based page numbers."""
+def _center_inside(inner: list[float], outer: list[float], pad: float = 3.0) -> bool:
+    cx = (inner[0] + inner[2]) * 0.5
+    cy = (inner[1] + inner[3]) * 0.5
+    return (
+        (outer[0] - pad) <= cx <= (outer[2] + pad)
+        and (outer[1] - pad) <= cy <= (outer[3] + pad)
+    )
+
+
+def _overlap_ratio(inner: list[float], outer: list[float]) -> float:
+    ix0 = max(inner[0], outer[0])
+    iy0 = max(inner[1], outer[1])
+    ix1 = min(inner[2], outer[2])
+    iy1 = min(inner[3], outer[3])
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0.0
+    inter = (ix1 - ix0) * (iy1 - iy0)
+    area = max(1.0, (inner[2] - inner[0]) * (inner[3] - inner[1]))
+    return inter / area
+
+
+def _union_bbox(a: list[float], b: list[float]) -> list[float]:
+    return [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+
+
+def _cluster_bboxes(boxes: list[list[float]], margin: float = 18.0) -> list[list[float]]:
+    """Merge nearby graphic bounding boxes into figure clusters."""
+    if not boxes:
+        return []
+    clusters: list[tuple[list[float], int]] = []
+    for box in boxes:
+        merged = False
+        for idx, (cbox, cnt) in enumerate(clusters):
+            if _rect_intersects(box, cbox, pad=margin):
+                clusters[idx] = (_union_bbox(cbox, box), cnt + 1)
+                merged = True
+                break
+        if not merged:
+            clusters.append((list(box), 1))
+
+    # Iterative merge pass in case bridge boxes connect clusters
+    changed = True
+    while changed:
+        changed = False
+        new_clusters: list[tuple[list[float], int]] = []
+        for cbox, cnt in clusters:
+            merged = False
+            for idx, (nbox, ncnt) in enumerate(new_clusters):
+                if _rect_intersects(cbox, nbox, pad=margin):
+                    new_clusters[idx] = (_union_bbox(nbox, cbox), ncnt + cnt)
+                    merged = True
+                    changed = True
+                    break
+            if not merged:
+                new_clusters.append((cbox, cnt))
+        clusters = new_clusters
+
+    result: list[list[float]] = []
+    for cbox, cnt in clusters:
+        w = cbox[2] - cbox[0]
+        h = cbox[3] - cbox[1]
+        if cnt >= 4 and (w * h) >= 2200 and h >= 25 and w >= 25:
+            result.append([round(v, 1) for v in cbox])
+    return result
+
+
+def _block_lines(block: dict[str, Any]) -> list[tuple[list[float], str]]:
+    out: list[tuple[list[float], str]] = []
+    for line in block.get("lines", []):
+        txt = "".join(span.get("text", "") for span in line.get("spans", []))
+        cleaned = sanitize_line(txt)
+        if cleaned:
+            out.append(([round(v, 1) for v in line["bbox"]], cleaned))
+    return out
+
+
+def extract_page_chunk(args: tuple[str, list[int]]) -> list[dict[str, Any]]:
+    """Worker-safe function: detect table/figure regions (locations only) and extract clean prose blocks."""
     pdf_path, page_nums = args
     doc = fitz.open(pdf_path)
-    results: list[tuple[int, str, int, int]] = []
+    pages_out: list[dict[str, Any]] = []
+
     try:
         for pnum in page_nums:
             if pnum < 1 or pnum > doc.page_count:
                 continue
             page = doc[pnum - 1]
-            raw = page.get_text("text")
-            cleaned = clean_page_text(raw)
-            has_images = 1 if page.get_images(full=False) else 0
-            results.append((pnum, cleaned, len(cleaned), has_images))
-    finally:
-        doc.close()
-    return results
+            pw = round(float(page.rect.width), 2)
+            ph = round(float(page.rect.height), 2)
+            top_margin = 46.0
+            bot_margin = ph - 55.0
 
+            text_dict = page.get_text("dict")
+            raw_blocks = text_dict.get("blocks", [])
 
-def extract_tables_chunk(
-    args: tuple[str, list[int]]
-) -> list[tuple[int, list[list[list[str]]], bool]]:
-    """Worker-safe top-level function: detect and extract table cell grids on target pages."""
-    pdf_path, page_nums = args
-    doc = fitz.open(pdf_path)
-    results: list[tuple[int, list[list[list[str]]], bool]] = []
-    try:
-        for pnum in page_nums:
-            if pnum < 1 or pnum > doc.page_count:
-                continue
-            page = doc[pnum - 1]
-            has_images = bool(page.get_images(full=False))
-            text_len = len(page.get_text("text").strip())
-            extracted_tables: list[list[list[str]]] = []
-            needs_review = False
-            try:
-                finder = page.find_tables()
-                tables = finder.tables if finder else []
-                for tbl in tables:
-                    rows = tbl.extract()
-                    if not rows:
+            # Collect candidate text lines (outside top/bottom margins and sanitized)
+            prose_blocks: list[dict[str, Any]] = []
+            table_captions: list[tuple[list[float], str]] = []
+            fig_captions: list[tuple[list[float], str]] = []
+            has_table_keyword = False
+
+            for b in raw_blocks:
+                if b.get("type") != 0:
+                    continue
+                bbox = [round(v, 1) for v in b["bbox"]]
+                if bbox[3] <= top_margin or bbox[1] >= bot_margin:
+                    continue
+                lines = _block_lines(b)
+                if not lines:
+                    continue
+                joined = " ".join(t for _, t in lines)
+                if "TABLE" in joined.upper():
+                    has_table_keyword = True
+                if TABLE_CAPTION_RE.match(joined):
+                    table_captions.append((bbox, joined[:180]))
+                elif FIG_CAPTION_RE.match(joined):
+                    fig_captions.append((bbox, joined[:180]))
+                prose_blocks.append({"bbox": bbox, "lines": lines, "joined": joined})
+
+            # Detect vector drawings (excluding page border frames and margin lines)
+            drawings = page.get_drawings()
+            body_draw_boxes: list[list[float]] = []
+            horiz_count = 0
+            vert_count = 0
+            for d in drawings:
+                r = d.get("rect")
+                if not r:
+                    continue
+                db = [float(r.x0), float(r.y0), float(r.x1), float(r.y1)]
+                if db[3] <= top_margin or db[1] >= bot_margin:
+                    continue
+                w = db[2] - db[0]
+                h = db[3] - db[1]
+                if w > 0.85 * pw and h > 0.85 * ph:
+                    continue
+                if h <= 3.0 and w >= 45.0:
+                    horiz_count += 1
+                elif w <= 3.0 and h >= 20.0:
+                    vert_count += 1
+                body_draw_boxes.append(db)
+
+            # 1. Table region detection (bbox ONLY — never call tbl.extract())
+            # Prefilter: run find_tables() only when page has table grid lines or TABLE caption/keyword
+            has_grid_lines = (horiz_count >= 2 and vert_count >= 2) or horiz_count >= 5
+            table_regions: list[dict[str, Any]] = []
+            if has_grid_lines or has_table_keyword or table_captions:
+                try:
+                    finder = page.find_tables()
+                    for tbl in (finder.tables if finder else []):
+                        tb = [round(float(v), 1) for v in tbl.bbox]
+                        # Ignore tiny accidental boxes
+                        if (tb[2] - tb[0]) < 80 or (tb[3] - tb[1]) < 24:
+                            continue
+                        table_regions.append({"type": "table", "bbox": tb, "caption": ""})
+                except Exception:
+                    pass
+
+            # Attach TABLE captions to matching table bbox or create region if borderless
+            for cap_bbox, cap_text in table_captions:
+                matched = False
+                for reg in table_regions:
+                    rb = reg["bbox"]
+                    # Caption overlaps top of table or sits within 30pt above it
+                    if _rect_intersects(cap_bbox, rb, pad=6.0) or (
+                        0 <= (rb[1] - cap_bbox[3]) <= 32 and cap_bbox[2] >= rb[0] and cap_bbox[0] <= rb[2]
+                    ):
+                        reg["bbox"] = [round(v, 1) for v in _union_bbox(rb, cap_bbox)]
+                        reg["caption"] = reg["caption"] or cap_text
+                        matched = True
+                        break
+                if not matched:
+                    # Borderless table region anchored at TABLE caption; extend down through short tabular rows if present
+                    region_box = list(cap_bbox)
+                    for pb in prose_blocks:
+                        pb_box = pb["bbox"]
+                        if pb_box[1] >= cap_bbox[1] and (pb_box[1] - region_box[3]) <= 28:
+                            # Stop if a numbered clause heading or long prose sentence starts
+                            if CLAUSE_LINE_RE.match(pb["joined"]) and len(pb["joined"]) > 20:
+                                break
+                            if len(pb["joined"]) > 130 and pb["joined"].endswith("."):
+                                break
+                            region_box = _union_bbox(region_box, pb_box)
+                    table_regions.append({
+                        "type": "table",
+                        "bbox": [round(v, 1) for v in region_box],
+                        "caption": cap_text,
+                    })
+
+            # 2. Figure / Image region detection
+            figure_regions: list[dict[str, Any]] = []
+            for b in raw_blocks:
+                if b.get("type") == 1:
+                    ib = [round(float(v), 1) for v in b["bbox"]]
+                    if ib[3] <= top_margin or ib[1] >= bot_margin:
                         continue
-                    cleaned_rows = [
-                        [(cell or "").replace("\n", " ").strip() for cell in row]
-                        for row in rows
-                    ]
-                    # Keep tables with at least 2 rows and 2 columns
-                    if len(cleaned_rows) >= 2 and max(len(r) for r in cleaned_rows) >= 2:
-                        extracted_tables.append(cleaned_rows)
-            except Exception:
-                needs_review = True
+                    if (ib[2] - ib[0]) >= 24 and (ib[3] - ib[1]) >= 24:
+                        figure_regions.append({"type": "figure", "bbox": ib, "caption": ""})
 
-            if has_images and not extracted_tables and text_len < 1500:
-                needs_review = True
+            non_table_draws = [
+                db for db in body_draw_boxes
+                if not any(_center_inside(db, tr["bbox"], pad=4.0) for tr in table_regions)
+            ]
+            for cbox in _cluster_bboxes(non_table_draws):
+                # Merge with overlapping image figure if any
+                merged = False
+                for fr in figure_regions:
+                    if _rect_intersects(cbox, fr["bbox"], pad=16.0):
+                        fr["bbox"] = [round(v, 1) for v in _union_bbox(fr["bbox"], cbox)]
+                        merged = True
+                        break
+                if not merged:
+                    figure_regions.append({"type": "figure", "bbox": cbox, "caption": ""})
 
-            results.append((pnum, extracted_tables, needs_review))
+            # Attach FIG. captions to nearest figure bbox above/overlapping, or create figure region
+            for cap_bbox, cap_text in fig_captions:
+                matched = False
+                best_idx = -1
+                best_dist = 9999.0
+                for idx, fr in enumerate(figure_regions):
+                    fb = fr["bbox"]
+                    if _rect_intersects(cap_bbox, fb, pad=18.0):
+                        best_idx = idx
+                        best_dist = 0.0
+                        break
+                    dist = cap_bbox[1] - fb[3]
+                    if -10 <= dist <= 75 and dist < best_dist:
+                        best_idx = idx
+                        best_dist = dist
+                if best_idx >= 0:
+                    fr = figure_regions[best_idx]
+                    fr["bbox"] = [round(v, 1) for v in _union_bbox(fr["bbox"], cap_bbox)]
+                    fr["caption"] = fr["caption"] or cap_text
+                    matched = True
+                if not matched:
+                    # Anchor figure region at caption (plus small area above if short graphic labels sit there)
+                    fbox = list(cap_bbox)
+                    for pb in prose_blocks:
+                        pb_box = pb["bbox"]
+                        if (cap_bbox[1] - 180) <= pb_box[1] <= cap_bbox[3] and len(pb["joined"]) <= 75:
+                            if not CLAUSE_LINE_RE.match(pb["joined"]) and not any(
+                                _rect_intersects(pb_box, tr["bbox"]) for tr in table_regions
+                            ):
+                                fbox = _union_bbox(fbox, pb_box)
+                    figure_regions.append({
+                        "type": "figure",
+                        "bbox": [round(v, 1) for v in fbox],
+                        "caption": cap_text,
+                    })
+
+            all_regions = table_regions + figure_regions
+
+            # 3. Filter out ALL prose blocks/lines inside table or figure bboxes (or matching captions)
+            clean_blocks: list[dict[str, Any]] = []
+            for pb in prose_blocks:
+                pb_box = pb["bbox"]
+                if TABLE_CAPTION_RE.match(pb["joined"]) or FIG_CAPTION_RE.match(pb["joined"]):
+                    continue
+                if any(_center_inside(pb_box, reg["bbox"], pad=3.0) or _overlap_ratio(pb_box, reg["bbox"]) >= 0.35 for reg in all_regions):
+                    continue
+                kept_lines: list[tuple[list[float], str]] = []
+                for lbox, ltxt in pb["lines"]:
+                    if TABLE_CAPTION_RE.match(ltxt) or FIG_CAPTION_RE.match(ltxt):
+                        continue
+                    if any(_center_inside(lbox, reg["bbox"], pad=3.0) for reg in all_regions):
+                        continue
+                    kept_lines.append((lbox, ltxt))
+                if kept_lines:
+                    clean_blocks.append({"bbox": pb_box, "lines": kept_lines})
+
+            page_plain_text = "\n".join(
+                " ".join(t for _, t in blk["lines"])
+                for blk in clean_blocks
+            )
+
+            pages_out.append({
+                "page_num": pnum,
+                "page_width": pw,
+                "page_height": ph,
+                "clean_blocks": clean_blocks,
+                "regions": all_regions,
+                "text": page_plain_text,
+                "char_count": len(page_plain_text),
+                "has_images": 1 if any(b.get("type") == 1 for b in raw_blocks) else 0,
+                "has_tables": 1 if table_regions else 0,
+                "has_figures": 1 if figure_regions else 0,
+                "needs_visual_review": 1 if (table_regions or figure_regions) else 0,
+            })
     finally:
         doc.close()
-    return results
+    return pages_out
 
 
 def build_toc_sections(doc_toc: list[list[Any]], page_count: int) -> list[dict[str, Any]]:
@@ -140,7 +398,6 @@ def build_toc_sections(doc_toc: list[list[Any]], page_count: int) -> list[dict[s
                 break
         entry["end_page"] = end_p
 
-    # Assign volume / part / section ancestry
     current_vol = ""
     current_part = ""
     current_sec = ""
@@ -183,7 +440,6 @@ def build_page_metadata_map(
     level2 = [s for s in sections if s["level"] <= 2]
     deeper = [s for s in sections if s["level"] >= 3]
 
-    # Sort level2 so later/more-specific entries overwrite broader volume entries
     for p in range(1, page_count + 1):
         vol, part, sec = "", "", ""
         for s in level2:
@@ -203,19 +459,44 @@ def build_page_metadata_map(
     return page_map
 
 
-def parse_clauses_from_pages(
-    pages: list[tuple[int, str, int, int]],
+def _unwrap_block_paragraphs(lines: list[tuple[list[float], str]]) -> list[str]:
+    """Join wrapped PDF lines within a block into clean prose paragraphs while keeping list items separate."""
+    paragraphs: list[str] = []
+    buf: list[str] = []
+    for _, txt in lines:
+        if LIST_ITEM_START_RE.match(txt) and buf:
+            paragraphs.append(" ".join(buf))
+            buf = [txt]
+        else:
+            buf.append(txt)
+    if buf:
+        paragraphs.append(" ".join(buf))
+    return paragraphs
+
+
+def parse_clauses_and_regions(
+    extracted_pages: list[dict[str, Any]],
     page_meta: dict[int, tuple[str, str, str, str]],
-) -> list[dict[str, Any]]:
-    """Parse numbered clauses (e.g. 4.2.1, 4.4.2.4.3, A-2.1) across ordered pages."""
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Parse numbered clauses with wrapped prose, per-page bboxes, and link table/figure regions."""
     clauses: list[dict[str, Any]] = []
+    linked_regions: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
 
     def flush():
         nonlocal current
-        if current and (current["heading"] or current["lines"]):
-            body = "\n".join(current["lines"]).strip()
-            if len(body) >= 12 or current["heading"]:
+        if current and (current["heading"] or current["paragraphs"]):
+            body = "\n\n".join(current["paragraphs"]).strip()
+            if len(body) >= 12 or current["heading"] or current["has_table"] or current["has_figure"]:
+                bboxes_list = [
+                    {
+                        "page_num": p,
+                        "page_width": info["pw"],
+                        "page_height": info["ph"],
+                        "bbox": [round(v, 1) for v in info["bbox"]],
+                    }
+                    for p, info in sorted(current["page_bboxes"].items())
+                ]
                 clauses.append({
                     "clause_no": current["clause_no"],
                     "heading": current["heading"][:240],
@@ -225,50 +506,123 @@ def parse_clauses_from_pages(
                     "part": current["part"],
                     "section": current["section"],
                     "section_path": current["section_path"],
+                    "bboxes": bboxes_list,
+                    "has_table": 1 if current["has_table"] else 0,
+                    "has_figure": 1 if current["has_figure"] else 0,
+                    "region_refs": current["region_refs"],
                 })
         current = None
 
-    for pnum, text, _, _ in sorted(pages, key=lambda x: x[0]):
-        vol, part, sec, sec_path = page_meta.get(pnum, ("", "", "", ""))
-        for line in text.splitlines():
-            stripped = line.strip()
-            if not stripped:
-                continue
-            m = CLAUSE_LINE_RE.match(stripped)
-            if m:
-                cno = m.group("num")
-                rest = (m.group("rest") or "").strip()
-                # Filter out decimal measurements or plain small table numbers (e.g. "12.5" alone or "1.50 m")
-                first_seg = cno.split(".")[0].lstrip("A-Z-")
-                looks_like_unit = bool(re.match(r"^(m|mm|cm|m2|m3|kg|kN|Pa|lux|dB|%|min|hr)\b", rest, re.I))
-                is_valid_clause_num = (
-                    not looks_like_unit
-                    and len(cno) <= 16
-                    and (first_seg.isdigit() and int(first_seg) <= 40)
-                    and not (cno.count(".") == 1 and rest == "" and len(cno) <= 5)
-                )
-                if is_valid_clause_num and (rest or cno.count(".") >= 2):
-                    flush()
-                    # Heuristic: short title-like rest without trailing period is heading
-                    is_heading = bool(rest) and len(rest) <= 100 and not rest.endswith((".", ";", ":"))
-                    current = {
-                        "clause_no": cno,
-                        "heading": rest if is_heading else "",
-                        "lines": [] if is_heading else ([rest] if rest else []),
-                        "page_num": pnum,
-                        "volume": vol,
-                        "part": part,
-                        "section": sec,
-                        "section_path": sec_path,
-                    }
-                    continue
+    def add_bbox(pnum: int, pw: float, ph: float, box: list[float]):
+        if current is None:
+            return
+        if pnum not in current["page_bboxes"]:
+            current["page_bboxes"][pnum] = {"pw": pw, "ph": ph, "bbox": list(box)}
+        else:
+            current["page_bboxes"][pnum]["bbox"] = _union_bbox(
+                current["page_bboxes"][pnum]["bbox"], box
+            )
 
-            if current is not None:
-                # If heading was empty and first body line is short title, capture heading
-                if not current["heading"] and not current["lines"] and len(stripped) <= 100 and not stripped.endswith("."):
-                    current["heading"] = stripped
-                else:
-                    current["lines"].append(stripped)
+    for page_data in sorted(extracted_pages, key=lambda x: x["page_num"]):
+        pnum = page_data["page_num"]
+        pw = page_data["page_width"]
+        ph = page_data["page_height"]
+        vol, part, sec, sec_path = page_meta.get(pnum, ("", "", "", ""))
+
+        # Interleave clean text blocks and table/figure regions in vertical reading order
+        events: list[tuple[float, int, str, Any]] = []
+        for blk in page_data["clean_blocks"]:
+            events.append((blk["bbox"][1], 0, "block", blk))
+        for reg in page_data["regions"]:
+            events.append((reg["bbox"][1], 1, "region", reg))
+        events.sort(key=lambda e: (e[0], e[1]))
+
+        for _, _, kind, payload in events:
+            if kind == "region":
+                reg = payload
+                reg_rec = {
+                    "page_num": pnum,
+                    "page_width": pw,
+                    "page_height": ph,
+                    "region_type": reg["type"],
+                    "bbox": reg["bbox"],
+                    "caption": reg.get("caption", ""),
+                    "clause_no": current["clause_no"] if current else "",
+                    "clause_index": None,
+                }
+                if current is not None:
+                    if reg["type"] == "table":
+                        current["has_table"] = True
+                        placeholder = "[Table: see page image]"
+                    else:
+                        current["has_figure"] = True
+                        placeholder = "[Figure: see page image]"
+                    if not current["paragraphs"] or current["paragraphs"][-1] != placeholder:
+                        current["paragraphs"].append(placeholder)
+                    current["region_refs"].append(len(linked_regions))
+                linked_regions.append(reg_rec)
+                continue
+
+            # Text block: inspect lines for clause starts, wrap the rest into paragraphs
+            blk = payload
+            blk_lines = blk["lines"]
+            pending_lines: list[tuple[list[float], str]] = []
+
+            def flush_pending():
+                if not pending_lines or current is None:
+                    return
+                paras = _unwrap_block_paragraphs(pending_lines)
+                for ptxt in paras:
+                    if not current["heading"] and not current["paragraphs"] and len(ptxt) <= 100 and not ptxt.endswith("."):
+                        current["heading"] = ptxt
+                    else:
+                        current["paragraphs"].append(ptxt)
+                for lb, _ in pending_lines:
+                    add_bbox(pnum, pw, ph, lb)
+                pending_lines.clear()
+
+            for lbox, ltxt in blk_lines:
+                m = CLAUSE_LINE_RE.match(ltxt)
+                if m:
+                    cno = m.group("num")
+                    rest = (m.group("rest") or "").strip()
+                    first_seg = cno.split(".")[0].lstrip("A-Z-")
+                    looks_like_unit = bool(re.match(r"^(m|mm|cm|m2|m3|kg|kN|Pa|lux|dB|%|min|hr)\b", rest, re.I))
+                    is_valid_clause_num = (
+                        not looks_like_unit
+                        and len(cno) <= 16
+                        and (first_seg.isdigit() and int(first_seg) <= 40)
+                        and not (cno.count(".") == 1 and rest == "" and len(cno) <= 5)
+                    )
+                    if is_valid_clause_num and (rest or cno.count(".") >= 2):
+                        flush_pending()
+                        flush()
+                        is_heading = bool(rest) and len(rest) <= 100 and not rest.endswith((".", ";", ":"))
+                        current = {
+                            "clause_no": cno,
+                            "heading": rest if is_heading else "",
+                            "paragraphs": [] if is_heading else ([rest] if rest else []),
+                            "page_num": pnum,
+                            "volume": vol,
+                            "part": part,
+                            "section": sec,
+                            "section_path": sec_path,
+                            "page_bboxes": {pnum: {"pw": pw, "ph": ph, "bbox": list(lbox)}},
+                            "has_table": False,
+                            "has_figure": False,
+                            "region_refs": [],
+                        }
+                        continue
+                pending_lines.append((lbox, ltxt))
+
+            flush_pending()
 
     flush()
-    return clauses
+
+    # Backfill clause_index -> clause_id mapping index for linked_regions
+    for idx, cl in enumerate(clauses):
+        for r_idx in cl["region_refs"]:
+            linked_regions[r_idx]["clause_index"] = idx
+            linked_regions[r_idx]["clause_no"] = cl["clause_no"]
+
+    return clauses, linked_regions
