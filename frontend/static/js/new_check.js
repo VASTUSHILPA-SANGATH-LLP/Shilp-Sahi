@@ -50,7 +50,6 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
         throw new Error(data.detail || data.error || "Failed to parse drawing upload.");
       }
       ncState.parsed = data;
-      (data.suggested_packs || []).forEach((pid) => ncState.selectedPacks.add(pid));
       ncState.step = 2;
       showToast("Drawing parsed. Review extracted parameters before running check.");
     } catch (err) {
@@ -273,7 +272,10 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
 
       <div class="card compact-banner">
         <div class="ingest-row">
-          <span class="card-desc">Active Packs: <strong>${Array.from(ncState.selectedPacks).length}</strong> selected &middot; Sheet: <strong>${escapeHtml(p.sheet_size)}</strong> (${p.page_count} page)</span>
+          <span class="card-desc">
+            Active Packs: <strong>${Array.from(ncState.selectedPacks).map((id) => escapeHtml(ncState.packs.find((pk) => pk.id === id)?.name || id)).join(", ")}</strong>
+            &middot; Sheet: <strong>${escapeHtml(p.sheet_size)}</strong> (${p.page_count} page)
+          </span>
           <button type="button" class="btn btn-primary" id="nc-run-check" ${ncState.running ? "disabled" : ""}>
             ${ncState.running ? "Evaluating Rules..." : "Run Compliance Check"}
           </button>
