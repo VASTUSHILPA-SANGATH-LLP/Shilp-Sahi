@@ -345,7 +345,10 @@ MULTI_PACK_DRAFT_RULES: list[dict[str, Any]] = [
 
 
 def seed_guideline_packs_and_rules(conn: sqlite3.Connection) -> dict[str, int]:
-    """Idempotently seed multi-pack DRAFT rules with pre-filled suggested thresholds for review."""
+    """Idempotently seed multi-pack baseline rules as APPROVED by default (subtractive model).
+
+    Users can revoke or disable any rule in Rule Library if not needed for a project.
+    """
     now = _utc_now_iso()
     created = 0
     skipped = 0
@@ -382,7 +385,7 @@ def seed_guideline_packs_and_rules(conn: sqlite3.Connection) -> dict[str, int]:
                 pack_id, rule_code, source_type, clause_id, source_page,
                 occupancy_filter, min_height_m, max_height_m,
                 threshold_min, threshold_max, visual_table_required, remediation_note
-            ) VALUES (?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, 'numeric', 1, 'DRAFT', NULL, NULL, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, 'numeric', 0, 'APPROVED', 'Default Baseline', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 rid,
@@ -394,7 +397,8 @@ def seed_guideline_packs_and_rules(conn: sqlite3.Connection) -> dict[str, int]:
                 json.dumps(threshold_val) if threshold_val is not None else None,
                 spec["unit"],
                 spec["severity"],
-                f"Suggested threshold from {spec['rule_code']} (verify and approve before running).",
+                f"Default baseline rule from {spec['rule_code']} (revoke/disable in Rule Library to exclude).",
+                now,
                 now,
                 now,
                 spec["pack_id"],
