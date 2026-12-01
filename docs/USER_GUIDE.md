@@ -6,11 +6,13 @@
 - Everything runs locally and offline on your computer. No NBC text is ever sent to any external server.
 
 ## 2. Workspace Screens
+- **New Check (Default Screen):** Upload a drawing PDF and/or DWG/DXF, confirm the prefilled **Sheet Type** (`Master Plan`, `Floor Plan`, `Elevation`, `Section`, `Road Section`, `Schedule`) and **Building Details** (occupancy group, floors, height, sprinklers, occupants), and run sheet-appropriate checks.
+- **Results:** View findings in plain wording (`Meets rule`, `Does not meet rule`, `Check manually`, and the 5 missing-data reasons: `Not drawn`, `Needs input`, `Could not read`, `Needs measuring`, and collapsed `Not expected on this sheet`), filter by missing-data reason, and click any SP 7 clause/page link to jump straight to **Source Viewer**.
+- **Reports:** Download completed Excel issue workbooks (`.xlsx`) and red-box marked-up drawing PDFs (`.pdf`).
 - **Source Viewer:** Search all 2,999 pages of NBC 2026 (SP 7) by clause number (e.g. `4.4.2.4.3`) or keywords (`travel distance`, `water closet`). Filter by **Part** or tick **Tables and figures only** to find clauses that reference tables or diagrams.
-- **Checklist:** View the firm's **23-item architectural checklist** (13 internal building checks + 10 external site checks), see which items map to `NBC_2026` vs. `LOCAL_RULES` / `CONSULTANT_INPUT`, and click any clause pill to jump straight to that page in the Source Viewer.
-- **Parser Debug:** Upload a drawing PDF (such as `A1_1_Master_Plan.pdf`) to immediately see every extracted fact drawn in color-coded boxes (`ROOM`, `ROAD`, `PASSAGE`, `STAIR`, `LIFT`, `PARKING`, `LEVEL`, `TITLE_BLOCK`), dashed grey boxes for text left **not recognised**, and red numbered markers (`F-01`, `F-02`...) for findings. Click any item in the grouped side list to center the pan/zoom canvas on it, hover for details, toggle overlay layers, and click **Download marked PDF** or **Download Excel**.
-- **New Check / Results / Rule Library / Reports / Settings:** Upload drawings, manage rule packs & approvals, inspect findings, and download historical reports.
+- **Settings:** Configure your **Reviewer Name** and default **Guideline Pack**.
 - **Help:** In-app quick reference mirroring this guide.
+- **Admin / Senior Mode (Sidebar Toggle):** Prompts for a reviewer name and reveals **Rule Library**, **Parser Debug**, **Checklist**, **Create Rule from Clause**, and technical CAD/ODA settings.
 
 ## 3. Reading Source Viewer Overlays
 When you select a clause in the **Source Viewer**, the rendered PDF page on the right shows border-only outlines (so drawings and numbers underneath stay 100% readable):
@@ -24,12 +26,17 @@ If a clause carries a `Table` or `Figure` badge, its text includes `[Table: see 
 - Clicking **Create Rule from Clause** saves an unapproved `DRAFT` rule linked to that clause and PDF page with its threshold left empty (`null`).
 - No threshold is ever invented or pre-approved by software. In Phase 3, an architect enters and approves every threshold in the Rule Library after reading the source page image.
 
-## 5. Compliance Status Definitions (Used in Checking)
-- **PASS:** Checked value meets the approved rule threshold with high confidence.
-- **FAIL:** Checked value violates the approved rule threshold with high confidence.
-- **REVIEW_REQUIRED:** Low-confidence extraction (e.g. vector PDF beta, ambiguous CAD layer) or a visual/table item requiring human sign-off.
-- **INSUFFICIENT_DATA:** Required measurement or attribute is missing from the uploaded file.
-- **NOT_APPLICABLE:** Rule applicability conditions (e.g. building height or occupancy group) do not match the project.
+## 5. Compliance Status Definitions (Plain Wording)
+- **Meets rule (`PASS`):** Checked value meets the approved rule threshold with high confidence.
+- **Does not meet rule (`FAIL`):** Checked value violates the approved rule threshold with high confidence.
+- **Check manually (`REVIEW_REQUIRED`):** Low-confidence extraction or a visual/table item requiring human sign-off.
+- **Missing data (`INSUFFICIENT_DATA`):** Grouped into 5 specific reasons:
+  - `Missing: not drawn here` (`NOT_DRAWN`)
+  - `Missing: needs your input` (`NEEDS_INPUT`)
+  - `Missing: could not read` (`COULD_NOT_READ`)
+  - `Missing: needs measuring` (`NEEDS_MEASURING`)
+  - `Not expected on this sheet` (`NOT_EXPECTED_ON_SHEET`, greyed and collapsed by default)
+- **Not applicable (`NOT_APPLICABLE`):** Rule applicability conditions (e.g. building height or occupancy group) do not match the project.
 
 ## 6. Known Scope Gaps in SP 7 2026
 Per the SP 7 2026 Foreword (p. 6), **FAR, ground coverage, setbacks, parking norms, landscape norms, and Part 3 habitable room sizes** are governed by state/municipal Development Control Rules (DCR / GDCR) and are not inside SP 7 2026. These are tagged `LOCAL_RULES` or `CONSULTANT_INPUT` in the Checklist.

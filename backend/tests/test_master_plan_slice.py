@@ -62,14 +62,16 @@ def test_master_plan_vertical_slice(tmp_path: Path, monkeypatch):
         assert len(located) == len(findings)
 
         # Verify all 5 master-plan checks are represented
-        road_findings = [f for f in findings if "external access road width" in f["checklist_item"].lower()]
+        road_findings = [f for f in findings if "width of road" in f["checklist_item"].lower()]
         assert len(road_findings) == 9
         assert all(f["status"] == "REVIEW_REQUIRED" for f in road_findings)
+        assert all(f["status_label"] == "Check manually" for f in road_findings)
         assert all("no approved rule yet" in f["what_missing"].lower() for f in road_findings)
 
-        parking_2w = [f for f in findings if "two-wheeler" in f["checklist_item"].lower()]
+        parking_2w = [f for f in findings if "two-wheeler parking provision" in f["checklist_item"].lower()]
         assert len(parking_2w) == 1
         assert parking_2w[0]["status"] == "INSUFFICIENT_DATA"
+        assert parking_2w[0]["missing_reason"] == "NOT_DRAWN"
 
         legend_vs_plan = [f for f in findings if "legend numbers" in f["checklist_item"].lower()]
         assert len(legend_vs_plan) == 1
@@ -79,9 +81,10 @@ def test_master_plan_vertical_slice(tmp_path: Path, monkeypatch):
         assert len(fire_tender) == 1
         assert fire_tender[0]["status"] == "REVIEW_REQUIRED"
 
-        ugwt = [f for f in findings if "ugwt" in f["checklist_item"].lower()]
+        ugwt = [f for f in findings if "water tank" in f["checklist_item"].lower()]
         assert len(ugwt) == 1
         assert ugwt[0]["status"] == "INSUFFICIENT_DATA"
+        assert ugwt[0]["page_number_nbc"] == 2823
 
         # Page 1 PNG renders
         img_resp = client.get(data["image_url"])
@@ -103,8 +106,8 @@ def test_master_plan_vertical_slice(tmp_path: Path, monkeypatch):
         wb = openpyxl.load_workbook(io.BytesIO(xlsx_resp.content))
         assert "Findings" in wb.sheetnames
         ws = wb["Findings"]
-        headers = [ws.cell(row=1, column=c).value for c in range(1, 7)]
-        assert headers == ["Finding #", "Status", "Checklist Item", "What Was Found", "What Is Missing", "Location"]
+        headers = [ws.cell(row=1, column=c).value for c in range(1, 8)]
+        assert headers == ["Finding #", "Status", "Checklist Item", "Source (Clause & Page)", "What Was Found", "What Is Missing", "Location"]
         assert ws.max_row == 1 + len(findings)
 
         # Static Parser Debug view script is served
@@ -114,3 +117,42 @@ def test_master_plan_vertical_slice(tmp_path: Path, monkeypatch):
 
     after_hash = _sha256(SAMPLE_PDF)
     assert after_hash == before_hash, "Original sample PDF was modified!"
+
+
+def test_a2_1_floor_plan_no_site_findings(tmp_path: Path, monkeypatch):
+    a21_pdf = Path(__file__).resolve().parents[2] / "samples" / "A2_1_Ground_Floor_Plan.pdf"
+    assert a21_pdf.exists(), f"Missing A2.1 sample PDF: {a21_pdf}"
+    monkeypatch.setattr(debug_api, "OUTPUTS_DIR", tmp_path / "outputs")
+
+    with TestClient(app) as client:
+        with a21_pdf.open("rb") as f:
+            pr = client.post("/api/debug/prefill", files={"file": ("A2_1_Ground_Floor_Plan.pdf", f, "application/pdf")})
+        assert pr.status_code == 200, pr.text
+        meta = pr.json()
+        assert meta["sheet_type"] == "floor_plan"
+        assert meta["package_building"] == "06 - Kitchen and Dining"
+        assert meta["floor_or_level"] == "Ground Floor"
+        assert meta["occupants_prefill"] == 106
+
+        with a21_pdf.open("rb") as f:
+            resp = client.post(
+                "/api/debug/analyze",
+                files={"file": ("A2_1_Ground_Floor_Plan.pdf", f, "application/pdf")},
+                data={"sheet_type": "floor_plan", "occupancy_group": "Group D - Assembly", "occupants": "106"},
+            )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        print(f"\n[A2.1] sheet_type={data['sheet_type']} counts={data['counts_by_type']}")
+        print(f"[A2.1] findings={[(x['finding_no'], x['status_label'], x['checklist_item'], x['source_ref']) for x in data['findings']]}")
+
+        assert data["sheet_type"] == "floor_plan"
+        for fnd in data["findings"]:
+            item_low = fnd["checklist_item"].lower()
+            assert "road" not in item_low
+            assert "parking" not in item_low
+            assert "ugwt" not in item_low
+            assert "water tank" not in item_low
+            assert "percolation" not in item_low
+            assert "buffer" not in item_low
+            assert fnd["status_label"]
+            assert fnd["source_ref"]

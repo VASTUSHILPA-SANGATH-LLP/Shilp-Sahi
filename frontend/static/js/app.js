@@ -12,64 +12,75 @@ import { createParserDebugView } from "./parser_debug.js?v=6";
 
 const NAV_ITEMS = [
   {
-    key: "source",
-    label: "Source Viewer",
-    subtitle: "Search SP 7 clauses, inspect Table and Figure regions, and verify PDF pages.",
-    icon: ICONS.source,
-  },
-  {
-    key: "checklist",
-    label: "Checklist",
-    subtitle: "23-item architectural compliance checklist (13 internal, 10 external) with completion tracking.",
-    icon: ICONS.checklist,
-  },
-  {
     key: "new-check",
     label: "New Check",
-    subtitle: "Upload drawing PDF and/or CAD DWG, select national and state packs, confirm parameters, and run check.",
+    subtitle: "Upload drawing PDF and/or CAD DWG, confirm sheet type & building details, and run check.",
     icon: ICONS.newCheck,
+    adminOnly: false,
   },
   {
     key: "results",
     label: "Results",
-    subtitle: "Inspect Pass, Fail, Review Required, and Insufficient Data findings on the annotated drawing.",
+    subtitle: "Inspect findings, filter missing-data reasons, jump to SP 7 clauses, and download reports.",
     icon: ICONS.results,
-  },
-  {
-    key: "rules",
-    label: "Rule Library",
-    subtitle: "Manage National, Gujarat, Maharashtra, MP, and Firm rules; approve thresholds and add manual rules.",
-    icon: ICONS.rules,
+    adminOnly: false,
   },
   {
     key: "reports",
     label: "Reports",
     subtitle: "Download synchronized Excel issue workbooks (.xlsx) and red-box marked-up drawing PDFs (.pdf).",
     icon: ICONS.reports,
+    adminOnly: false,
+  },
+  {
+    key: "source",
+    label: "Source Viewer",
+    subtitle: "Search SP 7 clauses, inspect Table and Figure regions, and verify PDF pages.",
+    icon: ICONS.source,
+    adminOnly: false,
   },
   {
     key: "settings",
     label: "Settings",
-    subtitle: "Configure reviewer identity, ODA File Converter path, source document, and optional AI assistant.",
+    subtitle: "Configure Reviewer Name and default Guideline Pack (technical options in Admin / Senior mode).",
     icon: ICONS.settings,
-  },
-  {
-    key: "debug",
-    label: "Parser Debug",
-    subtitle: "Upload a drawing PDF to inspect extracted facts, unrecognised text, red-line findings, and Excel export.",
-    icon: ICONS.debug,
+    adminOnly: false,
   },
   {
     key: "help",
     label: "Help",
     subtitle: "User guide, border-only highlight legend, compliance statuses, and SP 7 2026 scope notes.",
     icon: ICONS.help,
+    adminOnly: false,
+  },
+  {
+    key: "checklist",
+    label: "Checklist",
+    subtitle: "23-item architectural compliance checklist (13 internal, 10 external) with completion tracking.",
+    icon: ICONS.checklist,
+    adminOnly: true,
+  },
+  {
+    key: "rules",
+    label: "Rule Library",
+    subtitle: "Manage National, Gujarat, Maharashtra, MP, and Firm rules; approve thresholds and add manual rules.",
+    icon: ICONS.rules,
+    adminOnly: true,
+  },
+  {
+    key: "debug",
+    label: "Parser Debug",
+    subtitle: "Upload a drawing PDF to inspect extracted facts, unrecognised text, red-line findings, and Excel export.",
+    icon: ICONS.debug,
+    adminOnly: true,
   },
 ];
 
 const state = {
-  activeView: "source",
+  activeView: "new-check",
   health: null,
+  adminMode: false,
+  reviewerName: "",
 };
 
 let sourceViewer = null;
@@ -84,21 +95,58 @@ let parserDebugView = null;
 
 function renderNav() {
   const nav = document.getElementById("nav-list");
-  nav.innerHTML = NAV_ITEMS.map((item) => {
-    const activeClass = state.activeView === item.key ? "is-active" : "";
-    return `
+  const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || state.adminMode);
+  nav.innerHTML =
+    visibleItems
+      .map((item) => {
+        const activeClass = state.activeView === item.key ? "is-active" : "";
+        return `
       <button type="button" class="nav-btn ${activeClass}" data-nav="${item.key}">
         ${item.icon}
         <span class="nav-label">${item.label}</span>
       </button>
     `;
-  }).join("");
+      })
+      .join("") +
+    `
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
+        <button type="button" class="btn btn-sm" id="btn-admin-mode" style="width:100%;justify-content:center;">
+          ${state.adminMode ? `Admin / Senior: ON (${state.reviewerName || "Senior"})` : "Admin / Senior mode"}
+        </button>
+      </div>
+    `;
 
   nav.querySelectorAll("[data-nav]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.activeView = btn.dataset.nav;
       render();
     });
+  });
+
+  nav.querySelector("#btn-admin-mode")?.addEventListener("click", async () => {
+    if (!state.adminMode) {
+      const name = window.prompt("Enter Senior / Reviewer Name to enable Admin / Senior mode:", state.reviewerName || "");
+      if (!name || !name.trim()) {
+        showToast("Reviewer name is required for Admin / Senior mode.", true);
+        return;
+      }
+      state.reviewerName = name.trim();
+      state.adminMode = true;
+      try {
+        await apiFetch("/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reviewer_name: state.reviewerName }),
+        });
+      } catch (_) {}
+      showToast(`Admin / Senior mode enabled for ${state.reviewerName}.`);
+    } else {
+      state.adminMode = false;
+      const cur = NAV_ITEMS.find((n) => n.key === state.activeView);
+      if (cur?.adminOnly) state.activeView = "new-check";
+      showToast("Switched back to standard architect mode.");
+    }
+    render();
   });
 }
 
@@ -175,9 +223,9 @@ document.addEventListener("DOMContentLoaded", () => {
     render();
   };
 
-  sourceViewer = createSourceViewer(refreshHealth);
+  sourceViewer = createSourceViewer(refreshHealth, () => state.adminMode);
   checklistView = createChecklistView(openClauseInSource);
-  resultsView = createResultsView();
+  resultsView = createResultsView(openClauseInSource);
   ruleLibraryView = createRuleLibraryView(refreshHealth, openClauseInSource);
   newCheckView = createNewCheckView(
     (runId) => {
@@ -195,8 +243,8 @@ document.addEventListener("DOMContentLoaded", () => {
     state.activeView = "results";
     render();
   });
-  settingsView = createSettingsView(() => state.health, refreshHealth);
-  parserDebugView = createParserDebugView();
+  settingsView = createSettingsView(() => state.health, refreshHealth, () => state.adminMode);
+  parserDebugView = createParserDebugView(openClauseInSource);
   helpView = createHelpView();
 
   render();

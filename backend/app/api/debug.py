@@ -7,11 +7,15 @@ from pathlib import Path
 import uuid
 
 import fitz
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from ..config import DATA_DIR
-from ..ingest.master_plan_slice import extract_master_plan_slice
+from ..ingest.master_plan_slice import (
+    extract_master_plan_slice,
+    prefill_sheet_metadata,
+    reconstruct_labels_relative,
+)
 from ..reports.exporter import export_slice_annotated_pdf, export_slice_excel
 
 router = APIRouter(prefix="/api/debug", tags=["debug"])
@@ -19,8 +23,39 @@ router = APIRouter(prefix="/api/debug", tags=["debug"])
 OUTPUTS_DIR = DATA_DIR / "outputs"
 
 
+@router.post("/prefill")
+async def prefill_debug_pdf(file: UploadFile = File(...)):
+    filename = Path(file.filename or "drawing.pdf").name
+    if not filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Please upload a .pdf drawing.")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Uploaded PDF file is empty.")
+    doc = fitz.open(stream=raw, filetype="pdf")
+    try:
+        labels = reconstruct_labels_relative(doc[0])
+        meta = prefill_sheet_metadata(labels, filename)
+        meta["filename"] = filename
+        return meta
+    finally:
+        doc.close()
+
+
 @router.post("/analyze")
-async def analyze_debug_pdf(file: UploadFile = File(...)):
+async def analyze_debug_pdf(
+    file: UploadFile = File(...),
+    sheet_type: str | None = Form(None),
+    package_building: str | None = Form(None),
+    floor_or_level: str | None = Form(None),
+    occupancy_group: str | None = Form(None),
+    num_floors: str | None = Form(None),
+    height_m: str | None = Form(None),
+    sprinklered: str | None = Form(None),
+    occupants: str | None = Form(None),
+    construction_type: str | None = Form(None),
+    plot_area: str | None = Form(None),
+    road_width: str | None = Form(None),
+):
     filename = Path(file.filename or "drawing.pdf").name
     if not filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Please upload a .pdf drawing.")
@@ -36,8 +71,25 @@ async def analyze_debug_pdf(file: UploadFile = File(...)):
     copy_pdf = run_dir / f"source_{filename}"
     copy_pdf.write_bytes(raw)
 
+    building_details = {
+        "package_building": package_building or "",
+        "floor_or_level": floor_or_level or "",
+        "occupancy_group": occupancy_group or "",
+        "num_floors": num_floors or "",
+        "height_m": height_m or "",
+        "sprinklered": sprinklered or "not_known",
+        "occupants": occupants or "",
+        "construction_type": construction_type or "",
+        "plot_area": plot_area or "",
+        "road_width": road_width or "",
+    }
+
     try:
-        slice_res = extract_master_plan_slice(copy_pdf)
+        slice_res = extract_master_plan_slice(
+            copy_pdf,
+            sheet_type=sheet_type,
+            building_details=building_details,
+        )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not parse PDF '{filename}': {exc}") from exc
 
@@ -58,10 +110,14 @@ async def analyze_debug_pdf(file: UploadFile = File(...)):
         "filename": filename,
         "page_width": slice_res["page_width"],
         "page_height": slice_res["page_height"],
+        "sheet_type": slice_res["sheet_type"],
+        "sheet_meta": slice_res["sheet_meta"],
+        "building_details": slice_res["building_details"],
         "facts": slice_res["facts"],
         "counts_by_type": slice_res["counts_by_type"],
         "not_recognised": slice_res["not_recognised"],
         "findings": slice_res["findings"],
+        "missing_reason_counts": slice_res["missing_reason_counts"],
         "parking_total_cars": slice_res["parking_total_cars"],
         "legend_only_tags": slice_res["legend_only_tags"],
         "plan_only_tags": slice_res["plan_only_tags"],

@@ -15,7 +15,7 @@ function fileBasename(fullPath) {
   return parts[parts.length - 1] || clean;
 }
 
-export function createSettingsView(getHealthFn, onRefreshHealth) {
+export function createSettingsView(getHealthFn, onRefreshHealth, isAdminFn = () => false) {
   const sState = {
     settings: null,
     odaTestResult: null,
@@ -86,12 +86,13 @@ export function createSettingsView(getHealthFn, onRefreshHealth) {
     const health = getHealthFn?.();
     const activePdfPath = st.source_pdf_path || health?.pdf_path || "";
     const odaDetected = Boolean(st.oda_detected_path);
+    const isAdmin = Boolean(isAdminFn?.());
 
     root.innerHTML = `
       <div class="grid-2">
         <div class="card">
-          <h2 class="card-title">Reviewer Configuration</h2>
-          <p class="card-desc">Recorded automatically on rule approvals and compliance finding sign-offs.</p>
+          <h2 class="card-title">Reviewer &amp; Guideline Pack</h2>
+          <p class="card-desc">Recorded automatically on compliance reports and finding sign-offs.</p>
           <div class="form-grid" style="margin-top:12px;">
             <label class="field">
               <span class="field-label">Reviewer Name</span>
@@ -99,7 +100,7 @@ export function createSettingsView(getHealthFn, onRefreshHealth) {
             </label>
             <label class="field">
               <span class="field-label">Role / Designation</span>
-              <input type="text" id="set-reviewer-role" class="input" placeholder="e.g. Senior Architect" value="${escapeHtml(st.reviewer_role)}" />
+              <input type="text" id="set-reviewer-role" class="input" placeholder="e.g. Project Architect" value="${escapeHtml(st.reviewer_role)}" />
             </label>
           </div>
           <div class="form-actions">
@@ -107,6 +108,13 @@ export function createSettingsView(getHealthFn, onRefreshHealth) {
           </div>
         </div>
 
+        ${
+          !isAdmin
+            ? `<div class="card">
+                 <h2 class="card-title">Advanced Technical Settings</h2>
+                 <p class="card-desc">CAD / ODA File Converter test, confidence cutoff, and rule management are hidden in standard mode. Enable <strong>Admin / Senior mode</strong> in the sidebar to view them.</p>
+               </div>`
+            : `
         <div class="card">
           <h2 class="card-title">AI Assistant (Optional)</h2>
           <p class="card-desc">Off by default. Used only for optional plain-language notes; deterministic Python always decides compliance.</p>
@@ -212,6 +220,8 @@ export function createSettingsView(getHealthFn, onRefreshHealth) {
             <button type="button" class="btn btn-sm" id="btn-save-pdf-path">Update Source Path</button>
           </details>
         </div>
+        `
+        }
       </div>
     `;
 

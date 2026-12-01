@@ -19,12 +19,106 @@ _STAIR_WIDTH_RE = re.compile(r"\bWIDTH\s*[-:=]\s*(\d{3,4})\b", re.I)
 _STAIR_TREAD_RE = re.compile(r"\bTREAD\s*[-:=]\s*(\d{2,4})\b", re.I)
 _STAIR_RISER_RE = re.compile(r"\bRISER\s*[-:=]\s*(\d{2,4})\b", re.I)
 
+_PAX_RE = re.compile(r"\((\d{1,5})\s*PAX\)", re.I)
+
 _ROOM_WORDS = (
     "room", "bedroom", "dining", "hall", "kitchen", "pantry", "toilet", "toi.",
     "bath", "balcony", "store", "storage", "gym", "yoga", "miniplex", "foyer",
     "projector", "locker", "electrical", "janitor", "handwash", "reception",
     "waiting", "clothes", "linen", "wiw", "lobby", "indoor games", "badminton",
+    "seating", "dish wash", "wash area", "service counter", "service entry", "ramp",
 )
+
+MISSING_REASON_LABELS = {
+    "NOT_EXPECTED_ON_SHEET": "Not expected on this sheet",
+    "NOT_DRAWN": "Missing: not drawn here",
+    "NEEDS_INPUT": "Missing: needs your input",
+    "COULD_NOT_READ": "Missing: could not read",
+    "NEEDS_MEASURING": "Missing: needs measuring",
+}
+
+
+def plain_status_label(status: str, missing_reason: str | None = None) -> str:
+    st = (status or "").upper()
+    if st == "PASS":
+        return "Meets rule"
+    if st == "FAIL":
+        return "Does not meet rule"
+    if st == "REVIEW_REQUIRED":
+        return "Check manually"
+    if st == "NOT_APPLICABLE":
+        return "Not applicable"
+    if st == "INSUFFICIENT_DATA":
+        if missing_reason and missing_reason in MISSING_REASON_LABELS:
+            return MISSING_REASON_LABELS[missing_reason]
+        return "Missing: needs your input"
+    return st
+
+
+def prefill_sheet_metadata(labels: list[dict[str, Any]], filename: str) -> dict[str, Any]:
+    """Prefill sheet_type, package/building, floor/level, and PAX occupant count from sheet text."""
+    joined = " | ".join(l["text"] for l in labels)
+    low = f"{filename} | {joined}".lower()
+
+    if "road section" in low or "a1.2" in low:
+        sheet_type = "road_section"
+    elif "master plan" in low or "a1.1" in low or "a1_1" in low:
+        sheet_type = "master_plan"
+    elif "floor plan" in low or "ground floor" in low or re.search(r"\ba2[._\-\d]", low):
+        sheet_type = "floor_plan"
+    elif "elevation" in low or re.search(r"\ba3[._\-\d]", low):
+        sheet_type = "elevation"
+    elif "section" in low or re.search(r"\ba4[._\-\d]", low):
+        sheet_type = "section"
+    elif "schedule" in low:
+        sheet_type = "schedule"
+    else:
+        sheet_type = "other"
+
+    package_building = ""
+    if "kitchen" in low and "dining" in low or "ta-dk-" in low:
+        package_building = "06 - Kitchen and Dining"
+    elif "master plan" in low or "a1.1" in low or "a1_1" in low:
+        package_building = "01 - Master Plan"
+    elif "hostel" in low:
+        package_building = "04 - Hostel Block"
+    elif "guest house" in low:
+        package_building = "05 - Guest House"
+    elif "office" in low:
+        package_building = "07 - Office Block"
+    elif "2bhk" in low:
+        package_building = "02 - 2BHK Tower"
+    elif "3bhk" in low:
+        package_building = "03 - 3BHK Tower"
+    elif "miniplex" in low:
+        package_building = "14 - Miniplex"
+
+    floor_or_level = "Site" if sheet_type in ("master_plan", "road_section") else ""
+    if "ground floor" in low:
+        floor_or_level = "Ground Floor"
+    elif "first floor" in low:
+        floor_or_level = "First Floor"
+    elif "second" in low and "third" in low:
+        floor_or_level = "Second & Third Floor"
+    elif "terrace" in low:
+        floor_or_level = "Terrace"
+
+    occupants_prefill: int | None = None
+    occupants_source: str | None = None
+    for l in labels:
+        m = _PAX_RE.search(l["text"])
+        if m:
+            occupants_prefill = int(m.group(1))
+            occupants_source = l["text"]
+            break
+
+    return {
+        "sheet_type": sheet_type,
+        "package_building": package_building,
+        "floor_or_level": floor_or_level,
+        "occupants_prefill": occupants_prefill,
+        "occupants_source": occupants_source,
+    }
 
 
 def normalize_cad_text(raw: str) -> str:
@@ -97,14 +191,21 @@ def _center(bbox: list[float]) -> tuple[float, float]:
     return ((bbox[0] + bbox[2]) * 0.5, (bbox[1] + bbox[3]) * 0.5)
 
 
-def extract_master_plan_slice(pdf_path: Path) -> dict[str, Any]:
-    """Extract typed facts, unclassified text, and run 5 Master Plan checks on page 1."""
+def extract_master_plan_slice(
+    pdf_path: Path,
+    sheet_type: str | None = None,
+    building_details: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Extract typed facts, unclassified text, and run sheet-appropriate checks on page 1."""
     t0 = time.perf_counter()
     doc = fitz.open(str(pdf_path))
     try:
         page = doc[0]
         pw, ph = float(page.rect.width), float(page.rect.height)
         labels = reconstruct_labels_relative(page)
+        sheet_meta = prefill_sheet_metadata(labels, pdf_path.name)
+        effective_sheet_type = (sheet_type or sheet_meta["sheet_type"] or "other").strip().lower()
+        details = dict(building_details or {})
 
         facts: list[dict[str, Any]] = []
         used_indices: set[int] = set()
@@ -288,7 +389,7 @@ def extract_master_plan_slice(pdf_path: Path) -> dict[str, Any]:
                 }
             )
 
-        # --- Five Master Plan Checks (all deterministic, zero invented thresholds) ---
+        # --- Sheet-Type Gated Checks (deterministic, zero invented thresholds) ---
         findings: list[dict[str, Any]] = []
 
         def _add_finding(
@@ -298,12 +399,28 @@ def extract_master_plan_slice(pdf_path: Path) -> dict[str, Any]:
             what_missing: str,
             location: str,
             bbox: list[float] | None,
+            missing_reason: str | None = None,
+            source_tag: str = "SP 7 2026",
+            clause_id: str | None = None,
+            page_number_nbc: int | None = None,
         ) -> None:
+            if clause_id and page_number_nbc:
+                source_ref = f"{source_tag} {clause_id} (p. {page_number_nbc})"
+            elif clause_id:
+                source_ref = f"{source_tag} {clause_id}"
+            else:
+                source_ref = source_tag
             findings.append(
                 {
                     "finding_no": f"F-{len(findings) + 1:02d}",
                     "status": status,
+                    "status_label": plain_status_label(status, missing_reason),
+                    "missing_reason": missing_reason,
                     "checklist_item": checklist_item,
+                    "source_tag": source_tag,
+                    "clause_id": clause_id,
+                    "page_number_nbc": page_number_nbc,
+                    "source_ref": source_ref,
                     "what_found": what_found,
                     "what_missing": what_missing,
                     "location": location,
@@ -312,121 +429,308 @@ def extract_master_plan_slice(pdf_path: Path) -> dict[str, Any]:
                 }
             )
 
-        # Check 1: Road widths found (one finding per road label or grouped? "list each with its location")
-        road_facts = [f for f in facts if f["fact_type"] == "ROAD"]
-        if road_facts:
-            for rf in road_facts:
+        total_cars = 0
+        in_legend_only: list[str] = []
+        on_plan_only: list[str] = []
+
+        if effective_sheet_type in ("master_plan", "road_section"):
+            # Check 1: Road widths found
+            road_facts = [f for f in facts if f["fact_type"] == "ROAD"]
+            if road_facts:
+                for rf in road_facts:
+                    _add_finding(
+                        status="REVIEW_REQUIRED",
+                        checklist_item="EXT-04 / EXT-07: Width of road & fire truck movement",
+                        what_found=f"{rf['source_text']} ({rf['value']} m)",
+                        what_missing="no approved rule yet",
+                        location=f"Master Plan ({rf['source_text']})",
+                        bbox=rf["bbox"],
+                        source_tag="Local rule",
+                    )
+            else:
                 _add_finding(
-                    status="REVIEW_REQUIRED",
-                    checklist_item="EXT-04: Fire tender movement & external access road width",
-                    what_found=f"{rf['source_text']} ({rf['value']} m)",
-                    what_missing="no approved rule yet",
-                    location=f"Master Plan ({rf['source_text']})",
-                    bbox=rf["bbox"],
+                    status="INSUFFICIENT_DATA",
+                    checklist_item="EXT-04 / EXT-07: Width of road & fire truck movement",
+                    what_found="None",
+                    what_missing="No road width labels found on sheet",
+                    location="Master Plan",
+                    bbox=None,
+                    missing_reason="NOT_DRAWN",
+                    source_tag="Local rule",
                 )
-        else:
+
+            # Check 2: Parking
+            parking_facts = [f for f in facts if f["fact_type"] == "PARKING"]
+            legend_block_box: list[float] | None = None
+            for lbl in labels:
+                if lbl["bbox"][0] < pw * 0.25 and lbl["bbox"][1] < ph * 0.65:
+                    if _LEGEND_NUM_RE.match(lbl["text"]) or lbl["text"].strip().upper() == "LEGEND":
+                        legend_block_box = _union_bbox(legend_block_box, lbl["bbox"])
+
+            total_cars = sum(int(pf["value"]) for pf in parking_facts)
+            _add_finding(
+                status="REVIEW_REQUIRED",
+                checklist_item="EXT-03: No. of parking, car / two-wheeler",
+                what_found=f"{total_cars} CARS across {len(parking_facts)} legend lots",
+                what_missing="no approved rule yet (and two-wheeler parking not shown)",
+                location="Legend (Parking items 3, 14A-14D, 15, 24)",
+                bbox=legend_block_box,
+                source_tag="Local rule",
+            )
             _add_finding(
                 status="INSUFFICIENT_DATA",
-                checklist_item="EXT-04: Fire tender movement & external access road width",
-                what_found="None",
-                what_missing="No road width labels found on sheet",
-                location="Master Plan",
-                bbox=None,
+                checklist_item="EXT-03: Two-wheeler parking provision",
+                what_found="0 two-wheeler spaces listed",
+                what_missing="Two-wheeler parking count missing from Legend / Master Plan",
+                location="Legend block",
+                bbox=legend_block_box,
+                missing_reason="NOT_DRAWN",
+                source_tag="Local rule",
             )
 
-        # Check 2: Parking (cars summed from legend + two-wheeler INSUFFICIENT_DATA pointing at legend block)
-        parking_facts = [f for f in facts if f["fact_type"] == "PARKING"]
-        legend_block_box: list[float] | None = None
-        for lbl in labels:
-            if lbl["bbox"][0] < pw * 0.25 and lbl["bbox"][1] < ph * 0.65:
-                if _LEGEND_NUM_RE.match(lbl["text"]) or lbl["text"].strip().upper() == "LEGEND":
-                    legend_block_box = _union_bbox(legend_block_box, lbl["bbox"])
-
-        total_cars = sum(int(pf["value"]) for pf in parking_facts)
-        _add_finding(
-            status="REVIEW_REQUIRED",
-            checklist_item="EXT-03: Vehicular parking & mechanical parking systems",
-            what_found=f"{total_cars} CARS across {len(parking_facts)} legend lots",
-            what_missing="no approved rule yet (and two-wheeler parking not shown)",
-            location="Legend (Parking items 3, 14A-14D, 15, 24)",
-            bbox=legend_block_box,
-        )
-        _add_finding(
-            status="INSUFFICIENT_DATA",
-            checklist_item="EXT-03: Two-wheeler parking provision",
-            what_found="0 two-wheeler spaces listed",
-            what_missing="Two-wheeler parking count missing from Legend / Master Plan",
-            location="Legend block",
-            bbox=legend_block_box,
-        )
-
-        # Check 3: Legend numbers vs tags on the plan
-        legend_nums: set[str] = set()
-        for lbl in labels:
-            if lbl["bbox"][0] < pw * 0.25 and lbl["bbox"][1] < ph * 0.65:
-                mln = _LEGEND_NUM_RE.match(lbl["text"])
-                if mln:
-                    legend_nums.add(mln.group(1).upper())
-
-        plan_tags: set[str] = set()
-        ugwt_plan_box: list[float] | None = None
-        for lbl in labels:
-            bx = lbl["bbox"]
-            if bx[0] < pw * 0.25 and bx[1] < ph * 0.65:
-                continue  # inside legend
-            if bx[0] > pw * 0.85:
-                continue  # inside title block
-            t_clean = lbl["text"].strip().upper()
-            if re.fullmatch(r"\d{1,2}[A-Z]?", t_clean) and re.sub(r"[A-Z]", "", t_clean).isdigit():
-                num_part = int(re.sub(r"[A-Z]", "", t_clean))
-                if 1 <= num_part <= 40:
-                    plan_tags.add(t_clean)
-                    if t_clean == "32":
-                        ugwt_plan_box = bx
-
-        in_legend_only = sorted(legend_nums - plan_tags)
-        on_plan_only = sorted(plan_tags - legend_nums)
-        _add_finding(
-            status="REVIEW_REQUIRED",
-            checklist_item="Site Keying: Legend numbers vs. plan callout tags",
-            what_found=f"Legend items: {len(legend_nums)}; Plan tags matched: {len(plan_tags)}",
-            what_missing=(
-                f"In Legend only: {', '.join(in_legend_only) or 'None'}; "
-                f"On Plan only: {', '.join(on_plan_only) or 'None'}"
-            ),
-            location="Legend & Site Plan tags",
-            bbox=legend_block_box,
-        )
-
-        # Check 4: Fire tender path / turning radius not shown -> REVIEW_REQUIRED next to main road label
-        main_road = next((r for r in road_facts if float(r["value"]) >= 12.0), road_facts[0] if road_facts else None)
-        fire_box = None
-        if main_road:
-            mb = main_road["bbox"]
-            fire_box = [mb[2] + 6.0, mb[1], mb[2] + 90.0, mb[3]]
-        _add_finding(
-            status="REVIEW_REQUIRED",
-            checklist_item="EXT-04: Fire tender path & turning radius",
-            what_found="Main road labeled without fire-tender swept path / turning radius",
-            what_missing="Fire tender route & 9 m / 12 m turning radius diagram",
-            location=f"Next to {main_road['source_text']}" if main_road else "Site Road",
-            bbox=fire_box,
-        )
-
-        # Check 5: Water tank (UGWT) capacity not shown -> INSUFFICIENT_DATA at UGWT tag
-        if ugwt_plan_box is None:
+            # Check 3: Legend numbers vs tags on the plan
+            legend_nums: set[str] = set()
             for lbl in labels:
-                if "ugwt" in lbl["text"].lower():
-                    ugwt_plan_box = lbl["bbox"]
-                    break
-        _add_finding(
-            status="INSUFFICIENT_DATA",
-            checklist_item="EXT-06 / EXT-07: Underground water tank (UGWT) capacity",
-            what_found="UGWT tag (32) located on sheet without litre/kL volume",
-            what_missing="Fire & domestic water storage capacity (litres / kL)",
-            location="UGWT tag (32)",
-            bbox=ugwt_plan_box,
-        )
+                if lbl["bbox"][0] < pw * 0.25 and lbl["bbox"][1] < ph * 0.65:
+                    mln = _LEGEND_NUM_RE.match(lbl["text"])
+                    if mln:
+                        legend_nums.add(mln.group(1).upper())
+
+            plan_tags: set[str] = set()
+            ugwt_plan_box: list[float] | None = None
+            for lbl in labels:
+                bx = lbl["bbox"]
+                if bx[0] < pw * 0.25 and bx[1] < ph * 0.65:
+                    continue
+                if bx[0] > pw * 0.85:
+                    continue
+                t_clean = lbl["text"].strip().upper()
+                if re.fullmatch(r"\d{1,2}[A-Z]?", t_clean) and re.sub(r"[A-Z]", "", t_clean).isdigit():
+                    num_part = int(re.sub(r"[A-Z]", "", t_clean))
+                    if 1 <= num_part <= 40:
+                        plan_tags.add(t_clean)
+                        if t_clean == "32":
+                            ugwt_plan_box = bx
+
+            in_legend_only = sorted(legend_nums - plan_tags)
+            on_plan_only = sorted(plan_tags - legend_nums)
+            _add_finding(
+                status="REVIEW_REQUIRED",
+                checklist_item="Site Keying: Legend numbers vs. plan callout tags",
+                what_found=f"Legend items: {len(legend_nums)}; Plan tags matched: {len(plan_tags)}",
+                what_missing=(
+                    f"In Legend only: {', '.join(in_legend_only) or 'None'}; "
+                    f"On Plan only: {', '.join(on_plan_only) or 'None'}"
+                ),
+                location="Legend & Site Plan tags",
+                bbox=legend_block_box,
+                source_tag="Firm standard",
+            )
+
+            # Check 4: Turning radius / fire truck movement
+            main_road = next((r for r in road_facts if float(r["value"]) >= 12.0), road_facts[0] if road_facts else None)
+            fire_box = None
+            if main_road:
+                mb = main_road["bbox"]
+                fire_box = [mb[2] + 6.0, mb[1], mb[2] + 90.0, mb[3]]
+            _add_finding(
+                status="REVIEW_REQUIRED",
+                checklist_item="EXT-02 / EXT-07: Turning radius of road & fire truck movement",
+                what_found="Main road labeled without fire-tender swept path / turning radius",
+                what_missing="Fire tender route & turning radius diagram",
+                location=f"Next to {main_road['source_text']}" if main_road else "Site Road",
+                bbox=fire_box,
+                source_tag="Local rule",
+            )
+
+            # Check 5: UGWT capacity
+            if ugwt_plan_box is None:
+                for lbl in labels:
+                    if "ugwt" in lbl["text"].lower():
+                        ugwt_plan_box = lbl["bbox"]
+                        break
+            _add_finding(
+                status="INSUFFICIENT_DATA",
+                checklist_item="EXT-10: Capacity of water tank, all services (as per consultant)",
+                what_found="UGWT tag (32) located on sheet without litre/kL volume",
+                what_missing="Fire & domestic water storage capacity (litres / kL)",
+                location="UGWT tag (32)",
+                bbox=ugwt_plan_box,
+                missing_reason="NOT_DRAWN",
+                source_tag="SP 7 2026",
+                clause_id="Part F 5.1.2 / Part E-1 4.2",
+                page_number_nbc=2823,
+            )
+
+        elif effective_sheet_type == "floor_plan":
+            # Floor-plan checks ONLY (never road, parking, buffer, percolation, or UGWT)
+            occ = str(details.get("occupancy_group") or "").strip()
+            if not occ or "not sure" in occ.lower():
+                _add_finding(
+                    status="INSUFFICIENT_DATA",
+                    checklist_item="Occupancy classification & building details",
+                    what_found=f"Detected {len([f for f in facts if f['fact_type'] == 'ROOM'])} room(s)"
+                    + (f"; {sheet_meta['occupants_prefill']} PAX noted" if sheet_meta.get("occupants_prefill") else ""),
+                    what_missing="Occupancy group not confirmed (ask senior architect before running pass/fail checks)",
+                    location="Building Details Form",
+                    bbox=None,
+                    missing_reason="NEEDS_INPUT",
+                    source_tag="SP 7 2026",
+                    clause_id="Part F 3.1",
+                    page_number_nbc=2739,
+                )
+
+            room_facts = [f for f in facts if f["fact_type"] == "ROOM"]
+            stair_facts = [f for f in facts if f["fact_type"] == "STAIR"]
+            passage_facts = [f for f in facts if f["fact_type"] == "PASSAGE"]
+            lift_facts = [f for f in facts if f["fact_type"] == "LIFT"]
+            toilet_facts = [f for f in room_facts if "toilet" in f["source_text"].lower()]
+            ramp_labels = [l for l in labels if "ramp" in l["text"].lower()]
+
+            # Staircases
+            if stair_facts:
+                for sf in stair_facts:
+                    _add_finding(
+                        status="REVIEW_REQUIRED",
+                        checklist_item="INT-01 / INT-02: No. of staircases & staircase width",
+                        what_found=sf["source_text"],
+                        what_missing="Verify staircase width and landings against occupancy group",
+                        location=sf["source_text"],
+                        bbox=sf["bbox"],
+                        source_tag="SP 7 2026",
+                        clause_id="Part F 4.4.2.4.3.1",
+                        page_number_nbc=2777,
+                    )
+            else:
+                _add_finding(
+                    status="INSUFFICIENT_DATA",
+                    checklist_item="INT-01 / INT-02: No. of staircases & staircase width",
+                    what_found="No staircase width label found on this floor plan",
+                    what_missing="Staircase not expected on single-storey ground floor, or width not labelled",
+                    location="Floor Plan",
+                    bbox=None,
+                    missing_reason="NOT_EXPECTED_ON_SHEET",
+                    source_tag="SP 7 2026",
+                    clause_id="Part F 4.4.2.4.3.1",
+                    page_number_nbc=2777,
+                )
+
+            # Corridor width
+            if passage_facts:
+                for pf in passage_facts:
+                    _add_finding(
+                        status="REVIEW_REQUIRED",
+                        checklist_item="INT-04: Width of corridor",
+                        what_found=f"{pf['source_text']} ({pf['value']} m)",
+                        what_missing="Verify corridor clear width against occupancy group",
+                        location=pf["source_text"],
+                        bbox=pf["bbox"],
+                        source_tag="SP 7 2026",
+                        clause_id="Part F 4.4.2.4.2",
+                        page_number_nbc=2777,
+                    )
+            else:
+                _add_finding(
+                    status="INSUFFICIENT_DATA",
+                    checklist_item="INT-04: Width of corridor",
+                    what_found="No inline corridor width label parsed",
+                    what_missing="Corridor / circulation clear width needs measuring on sheet",
+                    location="Circulation zone",
+                    bbox=None,
+                    missing_reason="NEEDS_MEASURING",
+                    source_tag="SP 7 2026",
+                    clause_id="Part F 4.4.2.4.2",
+                    page_number_nbc=2777,
+                )
+
+            # Door widths & Fire doors
+            door_sched = next((l for l in labels if "door schedule" in l["text"].lower()), None)
+            _add_finding(
+                status="INSUFFICIENT_DATA",
+                checklist_item="INT-06 / INT-08: Width of door & fire doors",
+                what_found="Door schedule header present on sheet" if door_sched else "Door tags drawn without parsed clear widths",
+                what_missing="Door widths and fire-door ratings could not be read from floor plan geometry",
+                location="Door Schedule / Exit doors",
+                bbox=door_sched["bbox"] if door_sched else None,
+                missing_reason="COULD_NOT_READ" if door_sched else "NEEDS_MEASURING",
+                source_tag="SP 7 2026",
+                clause_id="Part F 4.4.2.4.1",
+                page_number_nbc=2774,
+            )
+
+            # Toilets
+            if toilet_facts:
+                pax_note = f" (Occupant load noted: {sheet_meta['occupants_prefill']} PAX)" if sheet_meta.get("occupants_prefill") else ""
+                _add_finding(
+                    status="REVIEW_REQUIRED",
+                    checklist_item="INT-07: Toilets: WC/urinals, basin, drinking water point",
+                    what_found=f"{len(toilet_facts)} toilet room(s) located{pax_note}",
+                    what_missing="Verify WC, urinal, wash basin, and drinking water point counts against Part E-2 tables",
+                    location=", ".join(tf["source_text"] for tf in toilet_facts[:3]),
+                    bbox=toilet_facts[0]["bbox"],
+                    source_tag="SP 7 2026",
+                    clause_id="Part E-2 4.2.2",
+                    page_number_nbc=2590,
+                )
+
+            # Ramp (if present on sheet)
+            if ramp_labels:
+                _add_finding(
+                    status="REVIEW_REQUIRED",
+                    checklist_item="Egress / Accessibility Ramp",
+                    what_found=f"Ramp label located ({ramp_labels[0]['text']})",
+                    what_missing="Confirm ramp slope, width, and handrails on sheet",
+                    location=ramp_labels[0]["text"],
+                    bbox=ramp_labels[0]["bbox"],
+                    source_tag="SP 7 2026",
+                    clause_id="Part F 4.4.2.4.3.5",
+                    page_number_nbc=2779,
+                )
+
+            # Lifts
+            if lift_facts:
+                for lf in lift_facts:
+                    _add_finding(
+                        status="REVIEW_REQUIRED",
+                        checklist_item="INT-10: No. of lifts",
+                        what_found=lf["source_text"],
+                        what_missing="Verify lift car size and fireman's lift requirement",
+                        location=lf["source_text"],
+                        bbox=lf["bbox"],
+                        source_tag="SP 7 2026",
+                        clause_id="Part D-5A 3.4 / 11.8",
+                        page_number_nbc=2222,
+                    )
+            else:
+                _add_finding(
+                    status="INSUFFICIENT_DATA",
+                    checklist_item="INT-10: No. of lifts",
+                    what_found="No lift shafts shown on sheet",
+                    what_missing="Not expected on single-storey ground floor",
+                    location="Floor Plan",
+                    bbox=None,
+                    missing_reason="NOT_EXPECTED_ON_SHEET",
+                    source_tag="SP 7 2026",
+                    clause_id="Part D-5A 3.4",
+                    page_number_nbc=2222,
+                )
+
+        else:
+            _add_finding(
+                status="REVIEW_REQUIRED",
+                checklist_item=f"Sheet Review ({effective_sheet_type.replace('_', ' ').title()})",
+                what_found=f"Extracted {len(facts)} labeled facts on {effective_sheet_type}",
+                what_missing="Manual check required for this sheet type",
+                location="Sheet",
+                bbox=None,
+                source_tag="SP 7 2026",
+            )
+
+        missing_reason_counts: dict[str, int] = {}
+        for f in findings:
+            mr = f.get("missing_reason")
+            if mr:
+                missing_reason_counts[mr] = missing_reason_counts.get(mr, 0) + 1
 
         counts_by_type: dict[str, int] = {}
         for f in facts:
@@ -436,10 +740,14 @@ def extract_master_plan_slice(pdf_path: Path) -> dict[str, Any]:
         return {
             "page_width": pw,
             "page_height": ph,
+            "sheet_type": effective_sheet_type,
+            "sheet_meta": sheet_meta,
+            "building_details": details,
             "facts": facts,
             "counts_by_type": counts_by_type,
             "not_recognised": not_recognised,
             "findings": findings,
+            "missing_reason_counts": missing_reason_counts,
             "parking_total_cars": total_cars,
             "legend_only_tags": in_legend_only,
             "plan_only_tags": on_plan_only,

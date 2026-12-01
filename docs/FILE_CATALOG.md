@@ -108,7 +108,10 @@
 | [docs/USER_GUIDE.md](USER_GUIDE.md) | Plain-language architect quick-start and UI guide. |
 | [docs/ASSUMPTIONS.md](ASSUMPTIONS.md) | Logged architectural decisions (directory placement, NBC 2026 scope, Python 3.13 wheels, Static Web UI, DWG/PDF degradation). |
 | [docs/ARCHITECT_REVIEW.md](ARCHITECT_REVIEW.md) | Three-architect panel review (Principal, Project, Junior) of the running app on `A1_1_Master_Plan.pdf` and `A2.1 Ground Floor Plan.pdf`. |
-| [docs/OCCUPANCY_MATRIX.md](OCCUPANCY_MATRIX.md) | 23-item checklist dependency matrix (9 building/site parameters) with verified SP 7 2026 page references. |
+| [docs/OCCUPANCY_MATRIX.md](OCCUPANCY_MATRIX.md) | Seniors' 23-item checklist dependency matrix (9 building/site parameters) with verified SP 7 2026 page references. |
+| [docs/CHECKLIST.md](CHECKLIST.md) | Restored senior architects' 23-item pre-check checklist (13 internal, 10 external) plus separated Suggested additions. |
+| [docs/RULE_AUDIT.md](RULE_AUDIT.md) | Audit of pre-seeded approved rules reverting 16 `Default Baseline` rules to `DRAFT`. |
+| [docs/REVIEW_CORRECTIONS.md](REVIEW_CORRECTIONS.md) | Corrections to earlier review claims against actual labels on `A2_1_Ground_Floor_Plan.pdf`. |
 
 ---
 
@@ -123,7 +126,7 @@
 | `data/reports/` *(runtime)* | Generated Excel compliance reports (`.xlsx`). |
 | `data/outputs/` *(runtime)* | Generated full annotated PDF (`annotated_nbc_full.pdf`). |
 | `logs/app.log` *(runtime)* | Structured JSON rotating application logs. |
-| `samples/` | Synthetic fixtures (`sample_compliant.xlsx`, `sample_violations.xlsx`, `sample_compliant.dxf`, `sample_violations.dxf`, `sample_vector_beta.pdf`, `A1_1_Master_Plan.pdf`). |
+| `samples/` | Synthetic fixtures (`sample_compliant.xlsx`, `sample_violations.xlsx`, `sample_compliant.dxf`, `sample_violations.dxf`, `sample_vector_beta.pdf`, `A1_1_Master_Plan.pdf`, `A2_1_Ground_Floor_Plan.pdf`). |
 | [scripts/generate_samples.py](../scripts/generate_samples.py) | Reproducible generator creating synthetic Excel, DXF, and vector PDF compliance test fixtures in `samples/`. |
 | [scripts/audit_master_plan.py](../scripts/audit_master_plan.py) | End-to-end audit script running `A1.1 Master Plan.pdf` + `.dwg` through parsing, evaluation, and Excel/PDF export. |
 | [scripts/export_annotated_pdf.py](../scripts/export_annotated_pdf.py) | Standalone CLI script drawing dashed table/figure overlays onto `data/outputs/annotated_nbc_full.pdf`. |

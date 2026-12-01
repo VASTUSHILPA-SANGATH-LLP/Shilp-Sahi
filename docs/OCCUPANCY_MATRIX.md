@@ -1,31 +1,49 @@
-# Occupancy & Parameter Dependency Matrix (23 Checklist Items)
+# Occupancy & Parameter Dependency Matrix (Seniors' 23 Checklist Items)
 
-> **Policy:** No numeric limits or thresholds are copied into this matrix. Every page number below is taken from the ingested SP 7 2026 text via Source Viewer search (`docs/CHECKLIST_CLAUSE_MAP.md`). Items governed by local Development Control Rules (DCR / GDCR) rather than SP 7 2026 are marked accordingly.
+> **Policy:** Uses the exact 23 items from the senior architects' checklist (`docs/CHECKLIST.md`). No numeric thresholds or values are copied into this document; only verified SP 7 2026 page references (or Local DCR / Firm / Consultant source tags) are listed.
 
-## Dependency Matrix
+## Internal (13 Items)
 
-| ID | Checklist Item | Occupancy Group | Building Height | Number of Floors | Floor Area | Sprinklered or Not | Number of Occupants | Construction Type | Plot or Road Width | None | Verified SP 7 2026 Page Reference (for "Yes" items) |
+| ID | Checklist Item | Occupancy Group | Height | Floors | Floor Area | Sprinklered | Occupants | Construction Type | Plot or Road Width | None | Page Reference (SP 7 2026 / Source) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `INT-01` | Occupancy classification & building height | Yes | Yes | Yes | No | No | No | Yes | No | No | p. 2739-2749 |
-| `INT-02` | Number of fire exits & exit arrangement | Yes | Yes | Yes | Yes | Yes | Yes | No | No | No | p. 2766-2774 |
-| `INT-03` | Maximum travel distance & dead-end corridor | Yes | No | No | No | Yes | No | Yes | No | No | p. 2772, p. 2775-2776 |
-| `INT-04` | Internal & external staircase widths, treads, risers & headroom | Yes | Yes | Yes | No | No | Yes | No | No | No | p. 2768, p. 2777-2779 |
-| `INT-05` | Corridor & exit passageway clear width and height | Yes | No | No | No | No | Yes | No | No | No | p. 2767, p. 2771, p. 2777 |
-| `INT-06` | Exit doorway clear width, height, swing & fire-door rating | Yes | No | No | No | No | Yes | Yes | No | No | p. 2766-2767, p. 2774 |
-| `INT-07` | Egress ramps (slope, landings, handrails) | Yes | No | No | No | No | No | No | No | No | p. 2767-2768, p. 2779 |
-| `INT-08` | Fire compartmentation, pressurized staircases & refuge areas | Yes | Yes | Yes | Yes | Yes | No | Yes | No | No | p. 2782-2785, p. 2789 |
-| `INT-09` | Basement exits & clear ceiling height | Yes | No | Yes | Yes | Yes | Yes | No | No | No | p. 2768-2769 |
-| `INT-10` | Natural lighting & daylighting in habitable spaces | Yes | No | No | Yes | No | No | No | No | No | p. 1540, p. 1569-1570 |
-| `INT-11` | Natural ventilation & operable openings | Yes | No | No | Yes | No | Yes | No | No | No | p. 1600-1602 |
-| `INT-12` | Sanitary fixture counts (WCs, urinals, wash basins) | Yes | No | No | No | No | Yes | No | No | No | p. 2590-2607 |
-| `INT-13` | Lift provision, accessibility & fireman's lift | Yes | Yes | Yes | No | No | Yes | No | No | No | p. 2222, p. 2225, p. 2319, p. 2329 |
-| `EXT-01` | Floor Area Ratio (FAR / FSI) | Yes | Yes | No | Yes | No | No | No | Yes | No | Excluded from SP 7 2026 (p. 6; staircase note p. 2777); Local DCR |
-| `EXT-02` | Ground coverage & open spaces / setbacks | Yes | Yes | No | Yes | No | No | No | Yes | No | Excluded from SP 7 2026 (p. 6); Local DCR |
-| `EXT-03` | Vehicular parking & basement/puzzle parking geometry | Yes | No | No | Yes | No | Yes | No | No | No | Norms excluded (p. 6); mechanical parking p. 2428-2432 |
-| `EXT-04` | Fire tender movement / external access road width & turning | Yes | Yes | No | No | No | No | No | Yes | No | General ref p. 49; Local Fire NOC / DCR |
-| `EXT-05` | External staircases & facade opening separation | Yes | Yes | No | No | No | No | Yes | No | No | p. 2779, p. 2781 |
-| `EXT-06` | Firefighting water storage tanks & pump room access | Yes | Yes | No | Yes | Yes | No | No | No | No | p. 2791-2821, p. 2823 |
-| `EXT-07` | Domestic water demand & storage / water conservation | Yes | No | No | No | No | Yes | No | No | No | p. 2522, p. 2524-2525 |
-| `EXT-08` | Solid waste collection room & refuse chute space | Yes | No | Yes | Yes | No | Yes | No | No | No | p. 2693-2695 |
-| `EXT-09` | Landscape / green cover / tree plantation | Not sure | No | No | Yes | No | No | No | Yes | No | Excluded from SP 7 2026 (p. 6-7); Local DCR / Firm Standard |
-| `EXT-10` | Rainwater harvesting & percolation wells | No | No | No | Yes | No | No | No | Yes | No | Overview p. 2645, p. 2655; Local DCR / MEP input |
+| `INT-01` | No. of staircases | Yes | Yes | Yes | Yes | Yes | Yes | No | No | No | p. 2766-2774 |
+| `INT-02` | Staircase width | Yes | Yes | Yes | No | No | Yes | No | No | No | p. 2777-2778 |
+| `INT-03` | Width of staircase landing | Yes | No | No | No | No | Yes | No | No | No | p. 2767, p. 2777-2778 |
+| `INT-04` | Width of corridor | Yes | No | No | No | No | Yes | No | No | No | p. 2767, p. 2771, p. 2777 |
+| `INT-05` | No. of window openings | Yes | No | No | Yes | No | Yes | No | No | No | p. 1540, p. 1569-1570, p. 1600-1602 |
+| `INT-06` | Width of door | Yes | No | No | No | No | Yes | No | No | No | p. 2766-2767, p. 2774 |
+| `INT-07` | Toilets: WC/urinals, basin, drinking water point | Yes | No | No | No | No | Yes | No | No | No | p. 2590-2607 |
+| `INT-08` | No. and location of fire doors | Yes | Yes | Yes | Yes | Yes | No | Yes | No | No | p. 2766, p. 2774, p. 2782-2785 |
+| `INT-09` | No. of expansion joints | No | No | No | Yes | No | No | Yes | No | No | Structural / Firm standard |
+| `INT-10` | No. of lifts | Yes | Yes | Yes | No | No | Yes | No | No | No | p. 2222, p. 2225, p. 2319, p. 2329 |
+| `INT-11` | Duct size for services | Yes | Yes | Yes | Yes | No | Yes | No | No | No | MEP / Consultant input (Part E / Part F shafts) |
+| `INT-12` | No. of waiting chairs | Yes | No | No | Yes | No | Yes | No | No | No | Firm / Project brief |
+| `INT-13` | No. of floors / height of building | Yes | Yes | Yes | No | No | No | Yes | Yes | No | p. 2739-2749, p. 2750; Local DCR |
+
+## External (10 Items)
+
+| ID | Checklist Item | Occupancy Group | Height | Floors | Floor Area | Sprinklered | Occupants | Construction Type | Plot or Road Width | None | Page Reference (SP 7 2026 / Source) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `EXT-01` | Width of road | Yes | Yes | No | No | No | No | No | Yes | No | p. 49; Local DCR / Fire NOC |
+| `EXT-02` | Turning radius of road | No | Yes | No | No | No | No | No | Yes | No | p. 49; Local Fire NOC |
+| `EXT-03` | No. of parking, car / two-wheeler | Yes | No | No | Yes | No | Yes | No | No | No | Excluded from SP 7 2026 (p. 6); Local DCR |
+| `EXT-04` | FAR | Yes | No | No | Yes | No | No | No | Yes | No | Excluded from SP 7 2026 (p. 6); Local DCR |
+| `EXT-05` | Area of dense landscape | Not sure | No | No | Yes | No | No | No | Yes | No | Excluded from SP 7 2026 (p. 6-7); Local DCR / Firm standard |
+| `EXT-06` | No. of percolation wells | No | No | No | Yes | No | No | No | Yes | No | p. 2645, p. 2655; Local DCR / MEP input |
+| `EXT-07` | Fire truck movement | Yes | Yes | No | No | No | No | No | Yes | No | p. 49; Local Fire NOC |
+| `EXT-08` | Distance between two buildings | Yes | Yes | No | No | No | No | Yes | Yes | No | Excluded from SP 7 2026 (p. 6); Local DCR |
+| `EXT-09` | Building height | Yes | Yes | Yes | No | No | No | Yes | Yes | No | p. 2739-2750; Local DCR |
+| `EXT-10` | Capacity of water tank, all services (as per consultant) | Yes | Yes | No | Yes | Yes | Yes | No | No | No | p. 2522, p. 2524-2525, p. 2791-2823 |
+
+---
+
+## Suggested additions (for senior review — accept or reject)
+
+| Item | Occupancy Group | Height | Floors | Floor Area | Sprinklered | Occupants | Construction Type | Plot or Road Width | None | Page Reference (SP 7 2026) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Maximum travel distance & dead-end corridor | Yes | No | No | No | Yes | No | Yes | No | No | p. 2772, p. 2775-2776 |
+| Egress ramps (slope, landings, handrails) | Yes | No | No | No | No | No | No | No | No | p. 2767-2768, p. 2779 |
+| Fire compartmentation, pressurized staircases & refuge areas | Yes | Yes | Yes | Yes | Yes | No | Yes | No | No | p. 2782-2785, p. 2789 |
+| Basement exits & clear ceiling height | Yes | No | Yes | Yes | Yes | Yes | No | No | No | p. 2768-2769 |
+| External staircases & facade opening separation | Yes | Yes | No | No | No | No | Yes | No | No | p. 2779, p. 2781 |
+| Solid waste collection room & refuse chute space | Yes | No | Yes | Yes | No | Yes | No | No | No | p. 2693-2695 |

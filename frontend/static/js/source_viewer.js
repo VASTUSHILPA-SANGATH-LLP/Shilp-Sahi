@@ -20,7 +20,7 @@ const PRIORITY_JUMPS = [
 
 const ZOOM_STEPS = ["fit", 100, 125, 140, 175];
 
-export function createSourceViewer(onRulesChanged) {
+export function createSourceViewer(onRulesChanged, isAdminFn = () => false) {
   const svState = {
     query: "",
     partFilter: "",
@@ -400,7 +400,7 @@ export function createSourceViewer(onRulesChanged) {
         </div>
         <div class="page-nav">
           ${sel ? `<button type="button" class="btn btn-sm" id="btn-toggle-prose">${svState.showProse ? "Hide Prose" : "Show Prose"}</button>` : ""}
-          ${sel ? `<button type="button" class="btn btn-primary btn-sm" id="btn-create-draft">Create Rule from Clause</button>` : ""}
+          ${sel && isAdminFn?.() ? `<button type="button" class="btn btn-primary btn-sm" id="btn-create-draft">Create Rule from Clause</button>` : ""}
         </div>
       </div>
 

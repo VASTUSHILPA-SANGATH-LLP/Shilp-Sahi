@@ -18,7 +18,20 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
     analyzing: false,
     running: false,
     parsed: null,
-    occupancyGroup: "Residential",
+    occupancyGroup: "Not sure: ask senior",
+    prefill: null,
+    gate: {
+      sheet_type: "other",
+      package_building: "",
+      floor_or_level: "",
+      num_floors: "",
+      height_m: "",
+      sprinklered: "not_known",
+      occupants: "",
+      construction_type: "",
+      plot_area: "",
+      road_width: "",
+    },
   };
 
   async function loadPacks(root) {
@@ -166,8 +179,23 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
       </div>
     `;
 
-    root.querySelector("#nc-pdf-input")?.addEventListener("change", (e) => {
+    root.querySelector("#nc-pdf-input")?.addEventListener("change", async (e) => {
       ncState.pdfFile = e.target.files?.[0] || null;
+      if (ncState.pdfFile) {
+        try {
+          const fd = new FormData();
+          fd.append("file", ncState.pdfFile);
+          const pr = await fetch("/api/debug/prefill", { method: "POST", body: fd });
+          if (pr.ok) {
+            const meta = await pr.json();
+            ncState.prefill = meta;
+            ncState.gate.sheet_type = meta.sheet_type || "other";
+            ncState.gate.package_building = meta.package_building || "";
+            ncState.gate.floor_or_level = meta.floor_or_level || "";
+            ncState.gate.occupants = meta.occupants_prefill ? String(meta.occupants_prefill) : "";
+          }
+        } catch (_) {}
+      }
       render(root);
     });
     root.querySelector("#nc-dwg-input")?.addEventListener("change", (e) => {
@@ -207,24 +235,68 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
 
         <div class="form-grid">
           <label class="field">
-            <span class="field-label">Project Name</span>
-            <input type="text" id="nc-project-name" class="input" value="${escapeHtml(p.project_name || "")}" />
+            <span class="field-label">Sheet Type</span>
+            <select id="nc-sheet-type" class="input">
+              <option value="master_plan" ${ncState.gate.sheet_type === "master_plan" ? "selected" : ""}>Master Plan</option>
+              <option value="floor_plan" ${ncState.gate.sheet_type === "floor_plan" ? "selected" : ""}>Floor Plan</option>
+              <option value="elevation" ${ncState.gate.sheet_type === "elevation" ? "selected" : ""}>Elevation</option>
+              <option value="section" ${ncState.gate.sheet_type === "section" ? "selected" : ""}>Section</option>
+              <option value="road_section" ${ncState.gate.sheet_type === "road_section" ? "selected" : ""}>Road Section</option>
+              <option value="schedule" ${ncState.gate.sheet_type === "schedule" ? "selected" : ""}>Schedule</option>
+              <option value="other" ${ncState.gate.sheet_type === "other" ? "selected" : ""}>Other</option>
+            </select>
           </label>
           <label class="field">
-            <span class="field-label">Drawing No.</span>
-            <input type="text" id="nc-drawing-no" class="input" value="${escapeHtml(p.drawing_no || "")}" />
+            <span class="field-label">Package &amp; Building</span>
+            <input type="text" id="nc-pkg-building" class="input" value="${escapeHtml(ncState.gate.package_building || p.project_name || "")}" placeholder="e.g. 06 - Kitchen and Dining" />
           </label>
           <label class="field">
-            <span class="field-label">Sheet Title</span>
-            <input type="text" id="nc-sheet-title" class="input" value="${escapeHtml(p.sheet_title || "")}" />
+            <span class="field-label">Floor or Level</span>
+            <input type="text" id="nc-floor-level" class="input" value="${escapeHtml(ncState.gate.floor_or_level || "")}" placeholder="e.g. Ground Floor" />
           </label>
           <label class="field">
             <span class="field-label">Occupancy Group</span>
             <select id="nc-occupancy" class="input">
-              ${["Residential", "Mercantile", "Assembly", "Business", "Industrial"]
+              ${["Not sure: ask senior", "Residential", "Mercantile", "Assembly", "Business", "Industrial"]
                 .map((o) => `<option value="${o}" ${ncState.occupancyGroup === o ? "selected" : ""}>${o}</option>`)
                 .join("")}
             </select>
+          </label>
+          <label class="field">
+            <span class="field-label">Number of Floors</span>
+            <input type="text" id="nc-num-floors" class="input" value="${escapeHtml(ncState.gate.num_floors)}" placeholder="Leave blank if unknown" />
+          </label>
+          <label class="field">
+            <span class="field-label">Building Height (m)</span>
+            <input type="text" id="nc-height-m" class="input" value="${escapeHtml(ncState.gate.height_m)}" placeholder="Leave blank if unknown" />
+          </label>
+          <label class="field">
+            <span class="field-label">Sprinklered</span>
+            <select id="nc-sprinklered" class="input">
+              <option value="not_known" ${ncState.gate.sprinklered === "not_known" ? "selected" : ""}>Not known</option>
+              <option value="yes" ${ncState.gate.sprinklered === "yes" ? "selected" : ""}>Yes</option>
+              <option value="no" ${ncState.gate.sprinklered === "no" ? "selected" : ""}>No</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">Occupants ${ncState.prefill?.occupants_source ? `(read from "${escapeHtml(ncState.prefill.occupants_source)}")` : ""}</span>
+            <input type="text" id="nc-occupants" class="input" value="${escapeHtml(ncState.gate.occupants)}" placeholder="Leave blank if unknown" />
+          </label>
+          <label class="field">
+            <span class="field-label">Construction Type</span>
+            <input type="text" id="nc-construction-type" class="input" value="${escapeHtml(ncState.gate.construction_type)}" placeholder="Leave blank if unknown" />
+          </label>
+          <label class="field">
+            <span class="field-label">Plot Area / Road Width</span>
+            <input type="text" id="nc-plot-road" class="input" value="${escapeHtml(ncState.gate.plot_area)}" placeholder="Leave blank if unknown" />
+          </label>
+          <label class="field">
+            <span class="field-label">Project Name</span>
+            <input type="text" id="nc-project-name" class="input" value="${escapeHtml(p.project_name || "")}" />
+          </label>
+          <label class="field">
+            <span class="field-label">Drawing No. / Sheet Title</span>
+            <input type="text" id="nc-drawing-no" class="input" value="${escapeHtml(p.drawing_no || "")}" />
           </label>
         </div>
       </div>
