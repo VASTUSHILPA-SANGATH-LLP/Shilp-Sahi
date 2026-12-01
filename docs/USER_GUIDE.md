@@ -8,7 +8,8 @@
 ## 2. Workspace Screens
 - **Source Viewer:** Search all 2,999 pages of NBC 2026 (SP 7) by clause number (e.g. `4.4.2.4.3`) or keywords (`travel distance`, `water closet`). Filter by **Part** or tick **Tables and figures only** to find clauses that reference tables or diagrams.
 - **Checklist:** View the firm's **23-item architectural checklist** (13 internal building checks + 10 external site checks), see which items map to `NBC_2026` vs. `LOCAL_RULES` / `CONSULTANT_INPUT`, and click any clause pill to jump straight to that page in the Source Viewer.
-- **New Check / Results / Rule Library / Reports / Settings:** Stubbed in the sidebar and scheduled for Phases 3–6 (DWG/DXF/Excel upload, layer mapping, rule approval, deterministic check run, and 6-sheet Excel report export).
+- **Parser Debug:** Upload a drawing PDF (such as `A1_1_Master_Plan.pdf`) to immediately see every extracted fact drawn in color-coded boxes (`ROOM`, `ROAD`, `PASSAGE`, `STAIR`, `LIFT`, `PARKING`, `LEVEL`, `TITLE_BLOCK`), dashed grey boxes for text left **not recognised**, and red numbered markers (`F-01`, `F-02`...) for findings. Click any item in the grouped side list to center the pan/zoom canvas on it, hover for details, toggle overlay layers, and click **Download marked PDF** or **Download Excel**.
+- **New Check / Results / Rule Library / Reports / Settings:** Upload drawings, manage rule packs & approvals, inspect findings, and download historical reports.
 - **Help:** In-app quick reference mirroring this guide.
 
 ## 3. Reading Source Viewer Overlays

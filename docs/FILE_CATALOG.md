@@ -35,10 +35,12 @@
 | [backend/app/api/checks.py](../backend/app/api/checks.py) | Staged PDF/DWG parse-upload, Phase 3/4 check runner & finding sign-off | `POST /api/checks/parse-upload`, `POST /api/checks/run`, `GET /api/checks/runs/{run_id}`, `POST /api/checks/findings/{id}/signoff` |
 | [backend/app/api/reports.py](../backend/app/api/reports.py) | Completed run history and paired `.xlsx` / annotated `.pdf` downloads | `GET /api/reports/runs`, `GET /api/reports/{id}/excel`, `GET /api/reports/{id}/pdf`, `GET /api/reports/{id}/page/{n}/image` |
 | [backend/app/api/settings.py](../backend/app/api/settings.py) | Runtime settings (reviewer, confidence cutoff, ODA test, masked AI assistant) | `GET /api/settings`, `PUT /api/settings`, `POST /api/settings/test-oda` |
+| [backend/app/api/debug.py](../backend/app/api/debug.py) | Parser Debug vertical slice endpoints (analyze, page PNG, marked PDF, Excel) | `POST /api/debug/analyze`, `GET /api/debug/{run_id}/page/{page_num}/image`, `GET /api/debug/{run_id}/pdf`, `GET /api/debug/{run_id}/excel` |
 | [backend/app/ingest/__init__.py](../backend/app/ingest/__init__.py) | PDF ingestion & FTS5 indexing package | — |
 | [backend/app/ingest/extractor.py](../backend/app/ingest/extractor.py) | Figure-first detection, 5-point table validation (no cell storage), PII/header stripping & prose unwrapping | `extract_page_chunk()`, `_is_valid_table()`, `sanitize_line()`, `build_toc_sections()`, `parse_clauses_and_regions()` |
 | [backend/app/ingest/service.py](../backend/app/ingest/service.py) | Hash-cached SQLite FTS5 ingest, clause/bbox search, on-demand PNG rendering & job manager | `ingest_pdf()`, `search_clauses()`, `get_clause_detail()`, `render_page_image()`, `ingest_manager` |
 | [backend/app/ingest/drawing_parser.py](../backend/app/ingest/drawing_parser.py) | PDF/DWG drawing parser with span line reconstruction, title block, levels & bbox extraction | `parse_drawing_upload()`, `reconstruct_pdf_lines()`, `detect_sheet_size()`, `CANONICAL_PARAMETERS` |
+| [backend/app/ingest/master_plan_slice.py](../backend/app/ingest/master_plan_slice.py) | Font-relative text cleaning, master-plan fact extraction, not-recognised layer & 5 deterministic checks | `normalize_cad_text()`, `reconstruct_labels_relative()`, `extract_master_plan_slice()` |
 | [backend/app/rules/__init__.py](../backend/app/rules/__init__.py) | Rule schema, drafting & YAML/SQLite store package | — |
 | [backend/app/rules/models.py](../backend/app/rules/models.py) | Pydantic v2 models for deterministic rules, applicability, targets & human approval | `RuleModel`, `RuleSource`, `AppliesIfCondition`, `RuleTarget`, `RuleApproveRequest`, `RuleCreateRequest`, `RuleUpdateRequest` |
 | [backend/app/rules/store.py](../backend/app/rules/store.py) | SQLite rule store, version audit log, strict approval validation & YAML import/export | `list_rules()`, `create_rule()`, `update_rule()`, `approve_rule()`, `disable_rule()`, `export_rules_yaml()`, `import_rules_yaml()` |
@@ -55,7 +57,7 @@
 | [backend/app/engine/__init__.py](../backend/app/engine/__init__.py) | Deterministic compliance rule evaluator package | — |
 | [backend/app/engine/evaluator.py](../backend/app/engine/evaluator.py) | Deterministic rule engine (`PASS`/`FAIL`/`REVIEW_REQUIRED`/`INSUFFICIENT_DATA`/`NOT_APPLICABLE`) + rule coverage | `evaluate_project()` |
 | [backend/app/reports/__init__.py](../backend/app/reports/__init__.py) | Dual Excel & annotated PDF report package | — |
-| [backend/app/reports/exporter.py](../backend/app/reports/exporter.py) | Styled 2-sheet Excel workbook + red-box `ISS-XXX` annotated PDF generator | `export_run_excel()`, `export_run_annotated_pdf()` |
+| [backend/app/reports/exporter.py](../backend/app/reports/exporter.py) | Styled 2-sheet Excel workbook + red-box `ISS-XXX` & slice `F-XX` annotated PDF generator | `export_run_excel()`, `export_run_annotated_pdf()`, `export_slice_excel()`, `export_slice_annotated_pdf()` |
 | [backend/app/report/__init__.py](../backend/app/report/__init__.py) | Legacy report package placeholder | — |
 | [backend/app/llm/__init__.py](../backend/app/llm/__init__.py) | Optional LLM adapter package (Phase 6) | — |
 
@@ -68,6 +70,7 @@
 | [backend/tests/test_rules_engine.py](../backend/tests/test_rules_engine.py) | Tests 35+ seeded DRAFT rules, approval guards, version history, YAML round-trip, all operators/statuses & secret masking. |
 | [backend/tests/test_parsers.py](../backend/tests/test_parsers.py) | Tests Excel/DXF compliant & violation runs (<10s / <60s), missing ODA `.dwg` handling, corrupt files & vector PDF confidence cap. |
 | [backend/tests/test_phase4_workflow.py](../backend/tests/test_phase4_workflow.py) | End-to-end Phase 4/5 test: packs, manual rules, elevation/schedule bbox extraction, approval gating, Excel & red-box PDF exports. |
+| [backend/tests/test_master_plan_slice.py](../backend/tests/test_master_plan_slice.py) | Verifies Parser Debug vertical slice on `samples/A1_1_Master_Plan.pdf`: fact counts, parking total, 5 checks, marked PDF annotations & Excel. |
 
 ---
 
@@ -89,6 +92,7 @@
 | [frontend/static/js/reports.js](../frontend/static/js/reports.js) | Reports deliverables history UI | `createReportsView()`, completed check runs table with `.xlsx` and marked `.pdf` downloads. |
 | [frontend/static/js/settings.js](../frontend/static/js/settings.js) | Settings & system configuration screen | `createSettingsView()`, reviewer config, AI assistant toggle, ODA test, expandable source path. |
 | [frontend/static/js/help.js](../frontend/static/js/help.js) | Offline Help & User Guide UI screen | `createHelpView()`, synchronized border-only legend, status action table, SP 7 scope card. |
+| [frontend/static/js/parser_debug.js](../frontend/static/js/parser_debug.js) | Parser Debug vertical slice screen | `createParserDebugView()`, pan/zoom canvas, color-coded fact boxes, dashed grey not-recognised layer, `F-XX` markers, PDF/Excel downloads. |
 
 ---
 
@@ -117,7 +121,7 @@
 | `data/reports/` *(runtime)* | Generated Excel compliance reports (`.xlsx`). |
 | `data/outputs/` *(runtime)* | Generated full annotated PDF (`annotated_nbc_full.pdf`). |
 | `logs/app.log` *(runtime)* | Structured JSON rotating application logs. |
-| `samples/` | Synthetic fixtures (`sample_compliant.xlsx`, `sample_violations.xlsx`, `sample_compliant.dxf`, `sample_violations.dxf`, `sample_vector_beta.pdf`). |
+| `samples/` | Synthetic fixtures (`sample_compliant.xlsx`, `sample_violations.xlsx`, `sample_compliant.dxf`, `sample_violations.dxf`, `sample_vector_beta.pdf`, `A1_1_Master_Plan.pdf`). |
 | [scripts/generate_samples.py](../scripts/generate_samples.py) | Reproducible generator creating synthetic Excel, DXF, and vector PDF compliance test fixtures in `samples/`. |
 | [scripts/audit_master_plan.py](../scripts/audit_master_plan.py) | End-to-end audit script running `A1.1 Master Plan.pdf` + `.dwg` through parsing, evaluation, and Excel/PDF export. |
 | [scripts/export_annotated_pdf.py](../scripts/export_annotated_pdf.py) | Standalone CLI script drawing dashed table/figure overlays onto `data/outputs/annotated_nbc_full.pdf`. |

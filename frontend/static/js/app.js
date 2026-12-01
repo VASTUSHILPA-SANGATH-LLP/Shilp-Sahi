@@ -1,13 +1,14 @@
-import { ICONS } from "./icons.js?v=5";
-import { apiFetch, showToast } from "./api.js?v=5";
-import { createSourceViewer } from "./source_viewer.js?v=5";
-import { createChecklistView } from "./checklist.js?v=5";
-import { createNewCheckView } from "./new_check.js?v=5";
-import { createResultsView } from "./results.js?v=5";
-import { createRuleLibraryView } from "./rule_library.js?v=5";
-import { createReportsView } from "./reports.js?v=5";
-import { createSettingsView } from "./settings.js?v=5";
-import { createHelpView } from "./help.js?v=5";
+import { ICONS } from "./icons.js?v=6";
+import { apiFetch, showToast } from "./api.js?v=6";
+import { createSourceViewer } from "./source_viewer.js?v=6";
+import { createChecklistView } from "./checklist.js?v=6";
+import { createNewCheckView } from "./new_check.js?v=6";
+import { createResultsView } from "./results.js?v=6";
+import { createRuleLibraryView } from "./rule_library.js?v=6";
+import { createReportsView } from "./reports.js?v=6";
+import { createSettingsView } from "./settings.js?v=6";
+import { createHelpView } from "./help.js?v=6";
+import { createParserDebugView } from "./parser_debug.js?v=6";
 
 const NAV_ITEMS = [
   {
@@ -53,6 +54,12 @@ const NAV_ITEMS = [
     icon: ICONS.settings,
   },
   {
+    key: "debug",
+    label: "Parser Debug",
+    subtitle: "Upload a drawing PDF to inspect extracted facts, unrecognised text, red-line findings, and Excel export.",
+    icon: ICONS.debug,
+  },
+  {
     key: "help",
     label: "Help",
     subtitle: "User guide, border-only highlight legend, compliance statuses, and SP 7 2026 scope notes.",
@@ -73,6 +80,7 @@ let ruleLibraryView = null;
 let reportsView = null;
 let settingsView = null;
 let helpView = null;
+let parserDebugView = null;
 
 function renderNav() {
   const nav = document.getElementById("nav-list");
@@ -135,6 +143,8 @@ function renderView() {
     reportsView.mount(root);
   } else if (state.activeView === "settings") {
     settingsView.mount(root);
+  } else if (state.activeView === "debug") {
+    parserDebugView.mount(root);
   } else if (state.activeView === "help") {
     helpView.mount(root);
   }
@@ -186,6 +196,7 @@ document.addEventListener("DOMContentLoaded", () => {
     render();
   });
   settingsView = createSettingsView(() => state.health, refreshHealth);
+  parserDebugView = createParserDebugView();
   helpView = createHelpView();
 
   render();
