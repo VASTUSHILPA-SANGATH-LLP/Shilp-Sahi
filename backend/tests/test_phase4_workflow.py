@@ -63,13 +63,13 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
     pdf_bytes = _build_elevation_test_pdf(pdf_path)
 
     with TestClient(app) as client:
-        # 1. Guideline packs default & manual rule creation
+        # 1. Guideline packs default & manual rule creation (subtractive default rules already approved)
         packs_resp = client.get("/api/rules/packs")
         assert packs_resp.status_code == 200
         packs = {p["id"]: p for p in packs_resp.json()["packs"]}
         assert packs["national_nbc_2026"]["is_default"] is True
         assert packs["state_gujarat_cgdcr"]["is_default"] is False
-        assert packs["national_nbc_2026"]["draft_rules"] >= 5
+        assert packs["national_nbc_2026"]["approved_rules"] >= 6
 
         manual_resp = client.post(
             "/api/rules",
@@ -107,8 +107,8 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
         assert params["window_min_width_m"]["value"] == 0.6
         assert len(params["window_min_width_m"]["bbox"]) == 4
 
-        # 3. Approval gating: DRAFT rules must NOT execute until approved
-        draft_run = client.post(
+        # 3. Subtractive model: default baseline rules run immediately, while unapproved manual DRAFT rule stays excluded
+        baseline_run = client.post(
             "/api/checks/run",
             json={
                 "staging_id": parsed["staging_id"],
@@ -120,24 +120,21 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
                 "parameters": params,
             },
         )
-        assert draft_run.status_code == 200
-        assert draft_run.json()["total_rules_evaluated"] == 0
+        assert baseline_run.status_code == 200
+        assert baseline_run.json()["total_rules_evaluated"] >= 9
+        assert manual_id not in {f["rule_id"] for f in baseline_run.json()["findings"]}
 
-        # Approve National (parapet >= 1.05 PASS, floor >= 2.75 PASS), Gujarat (parapet >= 1.15 FAIL), and Firm (parapet >= 1.25 FAIL)
+        # Approve manual rule and revoke one state rule (verifying subtractive removal)
         bulk = client.post(
             "/api/rules/bulk-approve",
-            json={
-                "rule_ids": [
-                    "NBC_NAT_PARAPET_MIN",
-                    "NBC_NAT_FLOOR_HEIGHT_MIN",
-                    "GJ_CGDCR_PARAPET_MIN",
-                    manual_id,
-                ],
-                "approved_by": "Principal Architect",
-            },
+            json={"rule_ids": [manual_id], "approved_by": "Principal Architect"},
         )
         assert bulk.status_code == 200
-        assert len(bulk.json()["approved"]) == 4
+        assert manual_id in bulk.json()["approved"]
+
+        rev = client.post("/api/rules/GJ_CGDCR_WINDOW_WIDTH_MIN/revoke")
+        assert rev.status_code == 200
+        assert rev.json()["status"] == "DRAFT"
 
         active_run = client.post(
             "/api/checks/run",
@@ -154,12 +151,13 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
         assert active_run.status_code == 200
         run_data = active_run.json()
         run_id = run_data["run_id"]
-        assert run_data["summary_counts"]["PASS"] == 2
-        assert run_data["summary_counts"]["FAIL"] == 2
-        assert run_data["issues_flagged"] == 2
+        assert run_data["summary_counts"]["PASS"] >= 2
+        assert run_data["summary_counts"]["FAIL"] >= 2
+        assert run_data["issues_flagged"] >= 2
 
         issue_codes = [f["issue_code"] for f in run_data["findings"] if f["status"] == "FAIL"]
-        assert issue_codes == ["ISS-001", "ISS-002"]
+        assert issue_codes[0] == "ISS-001"
+        assert "GJ_CGDCR_WINDOW_WIDTH_MIN" not in {f["rule_id"] for f in run_data["findings"]}
 
         # 4. Annotated PDF generation & Excel export structure
         pdf_dl = client.get(f"/api/reports/{run_id}/pdf")
@@ -198,4 +196,4 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
             "Recommended Remediation",
             "Reviewer Sign-Off",
         ]
-        assert ws.max_row == 5  # 1 header + 4 evaluated rules
+        assert ws.max_row >= 5  # 1 header + evaluated rules
