@@ -6,6 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .api.ingest import router as ingest_router
+from .api.source import router as source_router
 from .config import DATA_DIR, FRONTEND_DIR, FRONTEND_STATIC_DIR, ensure_dirs, find_default_pdf
 from .db.database import init_db, db_session
 from .logging_config import logger
@@ -41,6 +43,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(ingest_router)
+app.include_router(source_router)
+
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
@@ -55,7 +60,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 def health_check():
     with db_session() as conn:
         ingest_row = conn.execute(
-            "SELECT file_hash, page_count, clause_count, ingested_at FROM ingest_meta WHERE id = 1"
+            "SELECT file_hash, page_count, clause_count, table_count, ingested_at FROM ingest_meta WHERE id = 1"
         ).fetchone()
         rule_count = conn.execute("SELECT COUNT(*) AS cnt FROM rules").fetchone()["cnt"]
         approved_count = conn.execute(

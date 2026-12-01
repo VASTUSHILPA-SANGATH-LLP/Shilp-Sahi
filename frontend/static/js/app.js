@@ -1,11 +1,12 @@
 import { ICONS } from "./icons.js";
 import { apiFetch, showToast } from "./api.js";
+import { createSourceViewer } from "./source_viewer.js";
 
 const NAV_ITEMS = [
   {
     key: "new-check",
     label: "New Check",
-    subtitle: "Upload Excel, DXF, or PDF drawings and run deterministic NBC 2026 compliance checks.",
+    subtitle: "Upload DXF/DWG, Excel, or vector PDF drawings and run deterministic NBC 2026 compliance checks.",
     icon: ICONS.newCheck,
   },
   {
@@ -41,9 +42,11 @@ const NAV_ITEMS = [
 ];
 
 const state = {
-  activeView: "new-check",
+  activeView: "source",
   health: null,
 };
+
+let sourceViewer = null;
 
 function renderNav() {
   const nav = document.getElementById("nav-list");
@@ -80,7 +83,9 @@ function renderHealth() {
 
   statusEl.textContent = state.health.status === "ok" ? "Online" : "Error";
   statusEl.className = `status-pill ${state.health.status === "ok" ? "status-ok" : "status-warn"}`;
-  ingestEl.textContent = state.health.ingested ? "Ready" : "Pending Ingest";
+  ingestEl.textContent = state.health.ingested
+    ? `${state.health.ingest_meta?.clause_count?.toLocaleString() || ""} clauses`
+    : "Pending Ingest";
   rulesEl.textContent = `${state.health.rules_approved} / ${state.health.rules_total}`;
 }
 
@@ -90,6 +95,11 @@ function renderView() {
   document.getElementById("page-subtitle").textContent = meta.subtitle;
 
   const root = document.getElementById("view-root");
+  if (state.activeView === "source") {
+    sourceViewer.mount(root);
+    return;
+  }
+
   const pdfLabel = state.health?.pdf_found
     ? `Detected: ${state.health.pdf_path}`
     : "Source PDF not detected yet";
@@ -102,17 +112,17 @@ function renderView() {
       </div>
       <div class="card">
         <h2 class="card-title">Ingestion Status</h2>
-        <p class="card-desc">${state.health?.ingested ? "Indexed in SQLite FTS5" : "Awaiting Phase 2 ingestion"}</p>
+        <p class="card-desc">${state.health?.ingested ? "Indexed in SQLite FTS5" : "Open Source Viewer to index NBC PDF"}</p>
       </div>
       <div class="card">
         <h2 class="card-title">Rule Engine</h2>
-        <p class="card-desc">Deterministic Python evaluator (${state.health?.rules_approved ?? 0} approved rules)</p>
+        <p class="card-desc">Deterministic Python evaluator (${state.health?.rules_approved ?? 0} approved / ${state.health?.rules_total ?? 0} total)</p>
       </div>
     </div>
     <div class="card">
       <h2 class="card-title">${meta.label} Module</h2>
       <p class="card-desc">
-        Phase 1 workspace shell is online. Select a section from the sidebar to explore modules as they are enabled.
+        Phase 2 provides PDF ingestion and the Source Viewer. Remaining check, rule library, report, and settings modules arrive in Phases 3–6.
       </p>
     </div>
   `;
@@ -132,11 +142,14 @@ async function refreshHealth() {
     showToast(err.message, true);
   }
   renderHealth();
-  renderView();
+  if (state.activeView !== "source") {
+    renderView();
+  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("brand-icon").innerHTML = ICONS.building;
+  sourceViewer = createSourceViewer(refreshHealth);
   render();
   refreshHealth();
 });
