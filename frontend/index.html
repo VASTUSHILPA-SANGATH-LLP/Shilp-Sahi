@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NBC 2026 Compliance Checker</title>
+    <link rel="stylesheet" href="/static/css/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Primary sidebar">
+        <div class="brand">
+          <div class="brand-mark" id="brand-icon"></div>
+          <div>
+            <div class="brand-title">NBC 2026 Checker</div>
+            <div class="brand-subtitle">SP 7 Pre-Check Studio</div>
+          </div>
+        </div>
+
+        <nav class="nav-list" id="nav-list" aria-label="Workspace modules"></nav>
+
+        <div class="sidebar-footer" id="sidebar-status">
+          <div class="status-row">
+            <span>System</span>
+            <span class="status-pill status-warn" id="health-status">Connecting...</span>
+          </div>
+          <div class="status-row">
+            <span>NBC Index</span>
+            <span class="status-val" id="health-ingest">—</span>
+          </div>
+          <div class="status-row">
+            <span>Approved Rules</span>
+            <span class="status-val" id="health-rules">—</span>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main-area">
+        <div class="main-container">
+          <header class="page-header">
+            <div>
+              <h1 class="page-title" id="page-title">New Check</h1>
+              <p class="page-subtitle" id="page-subtitle">
+                Deterministic compliance pre-check grounded in NBC 2026 (SP 7, Vol 1 &amp; 2).
+              </p>
+            </div>
+            <div class="header-actions" id="header-actions"></div>
+          </header>
+
+          <section id="view-root" class="view-root"></section>
+        </div>
+      </main>
+    </div>
+
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <script type="module" src="/static/js/app.js"></script>
+  </body>
+</html>
