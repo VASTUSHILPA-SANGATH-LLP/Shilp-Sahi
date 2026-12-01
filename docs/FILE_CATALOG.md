@@ -55,11 +55,11 @@
 | Path | Purpose | Key Exports / Responsibilities |
 |---|---|---|
 | [frontend/index.html](../frontend/index.html) | Single-page workspace shell | Sidebar navigation, status footer, main view root, toast container. |
-| [frontend/static/css/styles.css](../frontend/static/css/styles.css) | Self-contained light architectural design system | Layout grid, cards, buttons, badges, responsive rules (100% offline, no CDN). |
-| [frontend/static/js/icons.js](../frontend/static/js/icons.js) | Inline SVG icon set | `ICONS` (`building`, `newCheck`, `results`, `rules`, `source`, `reports`, `settings`). |
+| [frontend/static/css/styles.css](../frontend/static/css/styles.css) | Self-contained light architectural design system | Border-only overlay styles (`fill: none`), neutral grey `.prose-placeholder` chips, layout grid, cards, tables. |
+| [frontend/static/js/icons.js](../frontend/static/js/icons.js) | Inline SVG icon set | `ICONS` (`building`, `newCheck`, `results`, `rules`, `source`, `reports`, `settings`, `checklist`, `help`). |
 | [frontend/static/js/api.js](../frontend/static/js/api.js) | Fetch wrapper & toast notifications | `apiFetch()`, `showToast()`. |
 | [frontend/static/js/app.js](../frontend/static/js/app.js) | Navigation state, health polling, cross-view routing | `NAV_ITEMS`, `state`, `render()`, `refreshHealth()`. |
-| [frontend/static/js/source_viewer.js](../frontend/static/js/source_viewer.js) | Source Viewer & PDF ingestion progress UI | `createSourceViewer()`, paragraph prose, Table/Figure badges & filter, border-only SVG bbox highlights, draft rule button. |
+| [frontend/static/js/source_viewer.js](../frontend/static/js/source_viewer.js) | Source Viewer & PDF ingestion progress UI | `createSourceViewer()`, paragraph prose, Table/Figure badges & filter, border-only SVG bbox overlays (no fills/labels), draft rule button. |
 | [frontend/static/js/checklist.js](../frontend/static/js/checklist.js) | 23-item Checklist UI screen (13 internal, 10 external) | `createChecklistView()`, scope/source filters, clickable SP 7 clause pills. |
 | [frontend/static/js/help.js](../frontend/static/js/help.js) | Offline Help & User Guide UI screen | `createHelpView()`, highlight legend, status definitions, SP 7 scope notes. |
 

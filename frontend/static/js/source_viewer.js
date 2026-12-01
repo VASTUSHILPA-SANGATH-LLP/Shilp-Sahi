@@ -112,6 +112,7 @@ export function createSourceViewer(onRulesChanged) {
   async function loadPage(pageNum, renderFn) {
     const p = Math.max(1, Number(pageNum) || 1);
     svState.pageNum = p;
+    svState.pageDetail = null;
     svState.loadingPage = true;
     renderFn();
     try {
@@ -232,8 +233,11 @@ export function createSourceViewer(onRulesChanged) {
   }
 
   function renderOverlaySvg(pageInfo, regions, selectedClause) {
-    const pw = pageInfo?.page_width || 595.0;
-    const ph = pageInfo?.page_height || 842.0;
+    if (!pageInfo || Number(pageInfo.page_num) !== Number(svState.pageNum)) {
+      return "";
+    }
+    const pw = pageInfo.page_width || 595.0;
+    const ph = pageInfo.page_height || 842.0;
 
     const clauseBoxes = (selectedClause?.bboxes || []).filter(
       (b) => Number(b.page_num) === Number(svState.pageNum)
@@ -242,30 +246,30 @@ export function createSourceViewer(onRulesChanged) {
     const clauseRects = clauseBoxes
       .map((item) => {
         const [x0, y0, x1, y1] = item.bbox || [0, 0, 0, 0];
-        return `<rect x="${x0}" y="${y0}" width="${Math.max(1, x1 - x0)}" height="${Math.max(1, y1 - y0)}" class="hl-clause" rx="3" />`;
+        return `<rect x="${x0}" y="${y0}" width="${Math.max(1, x1 - x0)}" height="${Math.max(1, y1 - y0)}" fill="none" class="hl-clause" rx="2" />`;
       })
       .join("");
 
+    // Render strictly one border-only rect per unique table/figure bbox (no fills, no text labels)
+    const seen = new Set();
     const regionRects = (regions || [])
+      .filter((reg) => {
+        const b = reg.bbox || [];
+        if (b.length !== 4) return false;
+        const key = `${reg.region_type}:${b.map((v) => Math.round(v)).join(",")}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
       .map((reg) => {
-        const [x0, y0, x1, y1] = reg.bbox || [0, 0, 0, 0];
-        const isTable = reg.region_type === "table";
-        const cls = isTable ? "hl-table" : "hl-figure";
-        const bgCls = isTable ? "hl-tag-bg-table" : "hl-tag-bg-figure";
-        const labelCls = isTable ? "hl-table-label" : "hl-figure-label";
-        const label = isTable ? "Table" : "Figure";
-        const tagW = isTable ? 34 : 38;
-        const tagY = Math.max(2, y0 + 2);
-        return `
-          <rect x="${x0}" y="${y0}" width="${Math.max(1, x1 - x0)}" height="${Math.max(1, y1 - y0)}" class="${cls}" rx="2" />
-          <rect x="${x0 + 3}" y="${tagY}" width="${tagW}" height="13" class="${bgCls}" rx="2" />
-          <text x="${x0 + 7}" y="${tagY + 9.5}" class="${labelCls}">${label}</text>
-        `;
+        const [x0, y0, x1, y1] = reg.bbox;
+        const cls = reg.region_type === "table" ? "hl-table" : "hl-figure";
+        return `<rect x="${x0}" y="${y0}" width="${Math.max(1, x1 - x0)}" height="${Math.max(1, y1 - y0)}" fill="none" class="${cls}" rx="2" />`;
       })
       .join("");
 
     return `
-      <svg class="pdf-overlay" viewBox="0 0 ${pw} ${ph}" preserveAspectRatio="none" aria-hidden="true">
+      <svg class="pdf-overlay" viewBox="0 0 ${pw} ${ph}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
         ${clauseRects}
         ${regionRects}
       </svg>

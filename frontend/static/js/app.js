@@ -1,8 +1,8 @@
-import { ICONS } from "./icons.js";
-import { apiFetch, showToast } from "./api.js";
-import { createSourceViewer } from "./source_viewer.js";
-import { createChecklistView } from "./checklist.js";
-import { createHelpView } from "./help.js";
+import { ICONS } from "./icons.js?v=3";
+import { apiFetch, showToast } from "./api.js?v=3";
+import { createSourceViewer } from "./source_viewer.js?v=3";
+import { createChecklistView } from "./checklist.js?v=3";
+import { createHelpView } from "./help.js?v=3";
 
 const NAV_ITEMS = [
   {
