@@ -197,6 +197,7 @@ async def parse_upload_endpoint(
         sheet_lines=sheet_lines,
         stage1_meta=sheet_meta,
         stage1_params=parsed.get("parameters"),
+        pdf_path=wp,
     )
     if ai_ver.get("used"):
         for k in ("sheet_type", "package_building", "floor_or_level"):
@@ -210,7 +211,8 @@ async def parse_upload_endpoint(
         for pkey, upd in (ai_ver.get("parameter_updates") or {}).items():
             if pkey in (parsed.get("parameters") or {}) and isinstance(upd, dict) and upd.get("value") is not None:
                 parsed["parameters"][pkey]["value"] = upd["value"]
-                parsed["parameters"][pkey]["source"] = "AI Verified"
+                parsed["parameters"][pkey]["source"] = "AI Vision"
+                parsed["parameters"][pkey]["page_number"] = 1
                 if upd.get("evidence"):
                     parsed["parameters"][pkey]["location_label"] = str(upd["evidence"])
 
@@ -381,6 +383,7 @@ def _run_phase4_staged_check(payload: dict[str, Any]) -> dict[str, Any]:
     sheet_title = str(payload.get("sheet_title") or "").strip()
     occupancy_group = str(payload.get("occupancy_group") or "Not sure: ask senior").strip()
     sheet_type = str(payload.get("sheet_type") or "").strip() or None
+    ai_findings_raw = payload.get("ai_findings") or []
     selected_packs = payload.get("selected_packs") or staging_meta.get("selected_packs") or ["national_nbc_2026"]
     if "national_nbc_2026" not in selected_packs and not payload.get("allow_no_national"):
         pass
@@ -402,6 +405,46 @@ def _run_phase4_staged_check(payload: dict[str, Any]) -> dict[str, Any]:
             extracted_params=parameters,
             sheet_type=sheet_type,
         )
+        # Merge AI Vision compliance findings so architects see sheet-specific issues immediately
+        if isinstance(ai_findings_raw, list) and ai_findings_raw:
+            seq = eval_res["issues_flagged"]
+            for idx, af in enumerate(ai_findings_raw, start=1):
+                if not isinstance(af, dict) or not af.get("title"):
+                    continue
+                raw_st = str(af.get("status") or "REVIEW_REQUIRED").upper()
+                if raw_st not in ("PASS", "FAIL", "REVIEW_REQUIRED", "INSUFFICIENT_DATA", "NOT_APPLICABLE"):
+                    raw_st = "REVIEW_REQUIRED"
+                # Never allow AI alone to stamp PASS without an approved rule unless verified; route AI flags clearly
+                iss_code = None
+                if raw_st in ("FAIL", "REVIEW_REQUIRED"):
+                    seq += 1
+                    iss_code = f"ISS-{seq:03d}"
+                eval_res["summary_counts"][raw_st] = eval_res["summary_counts"].get(raw_st, 0) + 1
+                eval_res["findings"].append(
+                    {
+                        "id": f"FND-{uuid.uuid4().hex[:10].upper()}",
+                        "run_id": run_id,
+                        "issue_code": iss_code,
+                        "rule_id": f"AI-VISION-{idx:02d}",
+                        "pack_name": "AI Vision Review (Verify)",
+                        "rule_code": f"AI-{idx:02d}",
+                        "rule_title": str(af.get("title")),
+                        "severity": "Major",
+                        "status": raw_st,
+                        "missing_reason": af.get("missing_reason"),
+                        "clause_id": af.get("clause_id"),
+                        "source_page": af.get("source_page"),
+                        "measured_value": None,
+                        "required_text": str(af.get("required") or af.get("measured") or "Verify against SP 7 2026"),
+                        "unit": "",
+                        "page_number": 1,
+                        "bbox_json": None,
+                        "location_label": str(af.get("location") or "Drawing Sheet (AI Vision)"),
+                        "remediation_note": str(af.get("note") or af.get("measured") or ""),
+                        "reviewer_signoff_note": None,
+                    }
+                )
+            eval_res["issues_flagged"] = seq
         conn.execute(
             """
             INSERT INTO check_runs (

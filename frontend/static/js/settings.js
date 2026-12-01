@@ -236,13 +236,24 @@ export function createSettingsView(getHealthFn, onRefreshHealth, isAdminFn = () 
       );
     });
 
+    root.querySelector("#set-llm-provider")?.addEventListener("change", (e) => {
+      const chk = root.querySelector("#set-llm-enabled");
+      if (chk && e.target.value !== "none") chk.checked = true;
+    });
+    root.querySelector("#set-llm-key")?.addEventListener("input", (e) => {
+      const chk = root.querySelector("#set-llm-enabled");
+      if (chk && e.target.value.trim().length > 0) chk.checked = true;
+    });
     root.querySelector("#btn-save-llm")?.addEventListener("click", () => {
+      const prov = root.querySelector("#set-llm-provider").value;
+      const keyVal = root.querySelector("#set-llm-key").value;
+      const chkVal = root.querySelector("#set-llm-enabled").checked || (prov !== "none" && keyVal.trim().length > 0);
       savePartial(
         {
-          llm_enabled: root.querySelector("#set-llm-enabled").checked,
-          llm_provider: root.querySelector("#set-llm-provider").value,
+          llm_enabled: chkVal,
+          llm_provider: prov,
           llm_model: root.querySelector("#set-llm-model").value,
-          llm_api_key: root.querySelector("#set-llm-key").value,
+          llm_api_key: keyVal,
         },
         "AI assistant settings saved.",
         root

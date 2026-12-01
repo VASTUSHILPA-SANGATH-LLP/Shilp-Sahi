@@ -99,6 +99,7 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
         occupancy_group: root.querySelector("#nc-occupancy")?.value || ncState.occupancyGroup,
         selected_packs: Array.from(ncState.selectedPacks),
         parameters: ncState.parsed.parameters,
+        ai_findings: ncState.parsed.ai_verification?.ai_findings || [],
       };
       const result = await apiFetch("/api/checks/run", {
         method: "POST",
@@ -247,10 +248,15 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
         }
         ${
           p.ai_verification?.used
-            ? `<div class="alert-warn" style="background:#ecfdf5;border-color:#86efac;color:#166534;"><strong>AI Verified (${escapeHtml(p.ai_verification.provider)} / ${escapeHtml(p.ai_verification.model)}):</strong> ${escapeHtml(p.ai_verification.summary)}</div>`
-            : p.ai_verification?.message
-              ? `<div class="card-meta" style="margin-bottom:10px;">${escapeHtml(p.ai_verification.message)}</div>`
-              : ""
+            ? `<div class="alert-warn" style="background:#ecfdf5;border-color:#86efac;color:#166534;"><strong>AI Vision Verified (${escapeHtml(p.ai_verification.provider)} / ${escapeHtml(p.ai_verification.model)}):</strong> ${escapeHtml(p.ai_verification.summary)}</div>`
+            : p.ai_verification?.status === "disabled" && p.ai_verification?.key_saved
+              ? `<div class="alert-warn" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                   <span>Your <strong>${escapeHtml(p.ai_verification.provider)}</strong> API key is saved, but AI verification was left unchecked.</span>
+                   <button type="button" class="btn btn-primary btn-sm" id="nc-enable-ai-now">Enable AI &amp; Re-Verify Now</button>
+                 </div>`
+              : p.ai_verification?.message
+                ? `<div class="card-meta" style="margin-bottom:10px;">${escapeHtml(p.ai_verification.message)}</div>`
+                : ""
         }
 
         <div class="form-grid">
@@ -375,6 +381,19 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
       </div>
     `;
 
+    root.querySelector("#nc-enable-ai-now")?.addEventListener("click", async () => {
+      try {
+        await apiFetch("/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ llm_enabled: true }),
+        });
+        showToast("AI verification enabled. Re-analyzing drawing...");
+        await analyzeDrawing(root);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
     root.querySelector("#nc-back-step1")?.addEventListener("click", () => {
       ncState.step = 1;
       render(root);
