@@ -30,10 +30,10 @@
 | [backend/app/api/__init__.py](../backend/app/api/__init__.py) | API router package | — |
 | [backend/app/api/ingest.py](../backend/app/api/ingest.py) | PDF ingestion control & progress endpoints | `POST /api/ingest/start`, `GET /api/ingest/status` |
 | [backend/app/api/source.py](../backend/app/api/source.py) | Source Viewer search, clause/bbox lookup, page regions, PNG render & draft rule creation | `GET /api/source/sections`, `GET /api/source/search`, `GET /api/source/clause/{clause_id}`, `GET /api/source/page/{page_num}`, `GET /api/source/page/{page_num}/image`, `POST /api/source/create-rule-draft` |
-| [backend/app/api/checklist.py](../backend/app/api/checklist.py) | 23-item architectural pre-check checklist mapped to live SP 7 clauses | `CHECKLIST_ITEMS`, `GET /api/checklist` |
+| [backend/app/api/checklist.py](../backend/app/api/checklist.py) | 23-item architectural pre-check checklist + persistent completion status | `CHECKLIST_ITEMS`, `GET /api/checklist`, `PUT /api/checklist/{item_id}/status` |
 | [backend/app/api/rules.py](../backend/app/api/rules.py) | Rule Library CRUD, human approval guards, YAML import/export & draft seeding | `GET/POST /api/rules`, `POST /api/rules/seed`, `POST /api/rules/{rule_id}/approve`, `POST /api/rules/{rule_id}/disable`, `GET /api/rules/{rule_id}/versions`, `GET /api/rules/export-yaml`, `POST /api/rules/import-yaml` |
 | [backend/app/api/checks.py](../backend/app/api/checks.py) | File template download, CAD/Excel/PDF inspect & deterministic compliance check runner | `GET /api/checks/template`, `POST /api/checks/inspect`, `POST /api/checks/run`, `GET /api/checks/runs`, `GET /api/checks/runs/{run_id}`, `POST /api/checks/findings/{finding_id}/review`, `GET/POST /api/checks/mapping-templates` |
-| [backend/app/api/settings.py](../backend/app/api/settings.py) | Runtime settings (confidence threshold, ODA path, optional masked LLM config) | `GET /api/settings`, `PUT /api/settings` |
+| [backend/app/api/settings.py](../backend/app/api/settings.py) | Runtime settings (reviewer, confidence cutoff, ODA test, masked AI assistant) | `GET /api/settings`, `PUT /api/settings`, `POST /api/settings/test-oda` |
 | [backend/app/ingest/__init__.py](../backend/app/ingest/__init__.py) | PDF ingestion & FTS5 indexing package | — |
 | [backend/app/ingest/extractor.py](../backend/app/ingest/extractor.py) | Figure-first detection, 5-point table validation (no cell storage), PII/header stripping & prose unwrapping | `extract_page_chunk()`, `_is_valid_table()`, `sanitize_line()`, `build_toc_sections()`, `parse_clauses_and_regions()` |
 | [backend/app/ingest/service.py](../backend/app/ingest/service.py) | Hash-cached SQLite FTS5 ingest, clause/bbox search, on-demand PNG rendering & job manager | `ingest_pdf()`, `search_clauses()`, `get_clause_detail()`, `render_page_image()`, `ingest_manager` |
@@ -72,10 +72,12 @@
 | [frontend/static/css/styles.css](../frontend/static/css/styles.css) | Self-contained light architectural design system | Border-only overlay styles (`fill: none`), neutral grey `.prose-placeholder` chips, layout grid, cards, tables. |
 | [frontend/static/js/icons.js](../frontend/static/js/icons.js) | Inline SVG icon set | `ICONS` (`building`, `newCheck`, `results`, `rules`, `source`, `reports`, `settings`, `checklist`, `help`). |
 | [frontend/static/js/api.js](../frontend/static/js/api.js) | Fetch wrapper & toast notifications | `apiFetch()`, `showToast()`. |
-| [frontend/static/js/app.js](../frontend/static/js/app.js) | Navigation state, health polling, cross-view routing | `NAV_ITEMS`, `state`, `render()`, `refreshHealth()`. |
-| [frontend/static/js/source_viewer.js](../frontend/static/js/source_viewer.js) | Source Viewer & PDF ingestion progress UI | `createSourceViewer()`, paragraph prose, Table/Figure badges & filter, border-only SVG bbox overlays (no fills/labels), draft rule button. |
-| [frontend/static/js/checklist.js](../frontend/static/js/checklist.js) | 23-item Checklist UI screen (13 internal, 10 external) | `createChecklistView()`, scope/source filters, clickable SP 7 clause pills. |
-| [frontend/static/js/help.js](../frontend/static/js/help.js) | Offline Help & User Guide UI screen | `createHelpView()`, highlight legend, status definitions, SP 7 scope notes. |
+| [frontend/static/js/labels.js](../frontend/static/js/labels.js) | Unified human-readable status/source labels & word-boundary truncation | `formatStatus()`, `formatSource()`, `statusBadgeClass()`, `sourceBadgeClass()`, `truncateWords()`. |
+| [frontend/static/js/app.js](../frontend/static/js/app.js) | Navigation state, upcoming-module tags, health polling & cross-view routing | `NAV_ITEMS`, `state`, `render()`, `refreshHealth()`. |
+| [frontend/static/js/source_viewer.js](../frontend/static/js/source_viewer.js) | Consolidated Source Viewer UI | Single-row quick jumps, word-boundary snippets, border-only SVG overlays, Fit-Width/Zoom controls. |
+| [frontend/static/js/checklist.js](../frontend/static/js/checklist.js) | 23-item Checklist UI screen (13 internal, 10 external) | `createChecklistView()`, live completion progress bar, inline Pass/Fail/Review status controls, clause pills. |
+| [frontend/static/js/settings.js](../frontend/static/js/settings.js) | Settings & system configuration screen | `createSettingsView()`, reviewer config, AI assistant toggle, ODA test, expandable source path. |
+| [frontend/static/js/help.js](../frontend/static/js/help.js) | Offline Help & User Guide UI screen | `createHelpView()`, synchronized border-only legend, status action table, SP 7 scope card. |
 
 ---
 

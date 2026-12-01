@@ -14,6 +14,9 @@ router = APIRouter(prefix="/api/settings", tags=["settings"])
 DEFAULT_SETTINGS: dict[str, str] = {
     "confidence_threshold": "0.7",
     "oda_converter_path": "",
+    "reviewer_name": "",
+    "reviewer_role": "",
+    "source_pdf_path": "",
     "llm_enabled": "false",
     "llm_provider": "none",
     "llm_model": "",
@@ -46,6 +49,9 @@ def get_settings_endpoint():
         "confidence_threshold": float(stored.get("confidence_threshold", "0.7") or 0.7),
         "oda_converter_path": stored.get("oda_converter_path", ""),
         "oda_detected_path": oda_detected,
+        "reviewer_name": stored.get("reviewer_name", ""),
+        "reviewer_role": stored.get("reviewer_role", ""),
+        "source_pdf_path": stored.get("source_pdf_path", ""),
         "llm_enabled": stored.get("llm_enabled", "false").lower() == "true",
         "llm_provider": stored.get("llm_provider", "none"),
         "llm_model": stored.get("llm_model", ""),
@@ -54,12 +60,32 @@ def get_settings_endpoint():
     }
 
 
+@router.post("/test-oda")
+def test_oda_endpoint(payload: dict[str, Any] = Body(default={})):
+    candidate = str(payload.get("oda_converter_path") or "").strip()
+    if not candidate:
+        with db_session() as conn:
+            row = conn.execute("SELECT value FROM app_settings WHERE key = 'oda_converter_path'").fetchone()
+            candidate = row["value"] if row else ""
+    detected = find_oda_converter(candidate)
+    if detected:
+        return {"found": True, "path": detected, "message": f"ODA File Converter detected at {detected}"}
+    return {
+        "found": False,
+        "path": None,
+        "message": "ODAFileConverter.exe was not found. Use .dxf exports from AutoCAD or install ODA File Converter.",
+    }
+
+
 @router.put("")
 def update_settings_endpoint(payload: dict[str, Any] = Body(...)):
     allowed = set(DEFAULT_SETTINGS.keys())
+    clear_key = bool(payload.get("clear_llm_api_key"))
     with db_session() as conn:
         for key, value in payload.items():
             if key not in allowed:
+                continue
+            if key == "llm_api_key" and not clear_key and (value is None or not str(value).strip()):
                 continue
             if key == "confidence_threshold":
                 try:
