@@ -31,16 +31,20 @@
 | [backend/app/api/ingest.py](../backend/app/api/ingest.py) | PDF ingestion control & progress endpoints | `POST /api/ingest/start`, `GET /api/ingest/status` |
 | [backend/app/api/source.py](../backend/app/api/source.py) | Source Viewer search, clause/bbox lookup, page regions, PNG render & draft rule creation | `GET /api/source/sections`, `GET /api/source/search`, `GET /api/source/clause/{clause_id}`, `GET /api/source/page/{page_num}`, `GET /api/source/page/{page_num}/image`, `POST /api/source/create-rule-draft` |
 | [backend/app/api/checklist.py](../backend/app/api/checklist.py) | 23-item architectural pre-check checklist + persistent completion status | `CHECKLIST_ITEMS`, `GET /api/checklist`, `PUT /api/checklist/{item_id}/status` |
-| [backend/app/api/rules.py](../backend/app/api/rules.py) | Rule Library CRUD, human approval guards, YAML import/export & draft seeding | `GET/POST /api/rules`, `POST /api/rules/seed`, `POST /api/rules/{rule_id}/approve`, `POST /api/rules/{rule_id}/disable`, `GET /api/rules/{rule_id}/versions`, `GET /api/rules/export-yaml`, `POST /api/rules/import-yaml` |
-| [backend/app/api/checks.py](../backend/app/api/checks.py) | File template download, CAD/Excel/PDF inspect & deterministic compliance check runner | `GET /api/checks/template`, `POST /api/checks/inspect`, `POST /api/checks/run`, `GET /api/checks/runs`, `GET /api/checks/runs/{run_id}`, `POST /api/checks/findings/{finding_id}/review`, `GET/POST /api/checks/mapping-templates` |
+| [backend/app/api/rules.py](../backend/app/api/rules.py) | Multi-pack Rule Library CRUD, human approval, bulk-approve, revoke & YAML export | `GET /api/rules/packs`, `GET/POST /api/rules`, `POST /api/rules/{id}/approve`, `POST /api/rules/bulk-approve`, `POST /api/rules/{id}/revoke` |
+| [backend/app/api/checks.py](../backend/app/api/checks.py) | Staged PDF/DWG parse-upload, Phase 3/4 check runner & finding sign-off | `POST /api/checks/parse-upload`, `POST /api/checks/run`, `GET /api/checks/runs/{run_id}`, `POST /api/checks/findings/{id}/signoff` |
+| [backend/app/api/reports.py](../backend/app/api/reports.py) | Completed run history and paired `.xlsx` / annotated `.pdf` downloads | `GET /api/reports/runs`, `GET /api/reports/{id}/excel`, `GET /api/reports/{id}/pdf`, `GET /api/reports/{id}/page/{n}/image` |
 | [backend/app/api/settings.py](../backend/app/api/settings.py) | Runtime settings (reviewer, confidence cutoff, ODA test, masked AI assistant) | `GET /api/settings`, `PUT /api/settings`, `POST /api/settings/test-oda` |
 | [backend/app/ingest/__init__.py](../backend/app/ingest/__init__.py) | PDF ingestion & FTS5 indexing package | — |
 | [backend/app/ingest/extractor.py](../backend/app/ingest/extractor.py) | Figure-first detection, 5-point table validation (no cell storage), PII/header stripping & prose unwrapping | `extract_page_chunk()`, `_is_valid_table()`, `sanitize_line()`, `build_toc_sections()`, `parse_clauses_and_regions()` |
 | [backend/app/ingest/service.py](../backend/app/ingest/service.py) | Hash-cached SQLite FTS5 ingest, clause/bbox search, on-demand PNG rendering & job manager | `ingest_pdf()`, `search_clauses()`, `get_clause_detail()`, `render_page_image()`, `ingest_manager` |
+| [backend/app/ingest/drawing_parser.py](../backend/app/ingest/drawing_parser.py) | PDF/DWG drawing parser with span line reconstruction, title block, levels & bbox extraction | `parse_drawing_upload()`, `reconstruct_pdf_lines()`, `detect_sheet_size()`, `CANONICAL_PARAMETERS` |
 | [backend/app/rules/__init__.py](../backend/app/rules/__init__.py) | Rule schema, drafting & YAML/SQLite store package | — |
 | [backend/app/rules/models.py](../backend/app/rules/models.py) | Pydantic v2 models for deterministic rules, applicability, targets & human approval | `RuleModel`, `RuleSource`, `AppliesIfCondition`, `RuleTarget`, `RuleApproveRequest`, `RuleCreateRequest`, `RuleUpdateRequest` |
 | [backend/app/rules/store.py](../backend/app/rules/store.py) | SQLite rule store, version audit log, strict approval validation & YAML import/export | `list_rules()`, `create_rule()`, `update_rule()`, `approve_rule()`, `disable_rule()`, `export_rules_yaml()`, `import_rules_yaml()` |
 | [backend/app/rules/seeder.py](../backend/app/rules/seeder.py) | Idempotent seeder creating 39 unapproved `DRAFT` rules (`threshold=None`) linked to NBC & local checks | `DRAFT_RULE_SPECS`, `seed_draft_rules()` |
+| [backend/app/rules/seed_rules.py](../backend/app/rules/seed_rules.py) | Multi-pack seeder populating 13 architectural `DRAFT` rules across National, GJ, MH, MP packs | `MULTI_PACK_DRAFT_RULES`, `seed_guideline_packs_and_rules()` |
+| [backend/app/rules/evaluator.py](../backend/app/rules/evaluator.py) | Phase 4 multi-pack drawing parameter evaluator with sequential `ISS-XXX` assignment | `evaluate_drawing_run()` |
 | [backend/app/rules/drafter.py](../backend/app/rules/drafter.py) | Prose requirement cue extraction & safe DRAFT rule builder (no thresholds on table/figure clauses) | `PROSE_OPERATOR_PATTERNS`, `extract_prose_requirement_cue()`, `build_draft_rule_from_clause()` |
 | [backend/app/parsers/__init__.py](../backend/app/parsers/__init__.py) | Excel, DXF/DWG, and vector PDF parsers package | — |
 | [backend/app/parsers/models.py](../backend/app/parsers/models.py) | Normalized extracted project facts, findings, rule coverage & run output models | `FactValue`, `ProjectAttributes`, `ProjectFacts`, `Finding`, `RuleCoverageItem`, `CheckRunResult` |
@@ -50,17 +54,20 @@
 | [backend/app/parsers/pdf_parser.py](../backend/app/parsers/pdf_parser.py) | Beta vector-PDF extractor capping every fact at `confidence <= 0.5` | `PDF_MAX_CONFIDENCE`, `inspect_pdf_drawing()`, `parse_pdf_drawing()` |
 | [backend/app/engine/__init__.py](../backend/app/engine/__init__.py) | Deterministic compliance rule evaluator package | — |
 | [backend/app/engine/evaluator.py](../backend/app/engine/evaluator.py) | Deterministic rule engine (`PASS`/`FAIL`/`REVIEW_REQUIRED`/`INSUFFICIENT_DATA`/`NOT_APPLICABLE`) + rule coverage | `evaluate_project()` |
-| [backend/app/report/__init__.py](../backend/app/report/__init__.py) | Excel report generator (`openpyxl`) package (Phase 5) | — |
+| [backend/app/reports/__init__.py](../backend/app/reports/__init__.py) | Dual Excel & annotated PDF report package | — |
+| [backend/app/reports/exporter.py](../backend/app/reports/exporter.py) | Styled 2-sheet Excel workbook + red-box `ISS-XXX` annotated PDF generator | `export_run_excel()`, `export_run_annotated_pdf()` |
+| [backend/app/report/__init__.py](../backend/app/report/__init__.py) | Legacy report package placeholder | — |
 | [backend/app/llm/__init__.py](../backend/app/llm/__init__.py) | Optional LLM adapter package (Phase 6) | — |
 
 ### Tests (`backend/tests/`)
 
 | Path | Purpose |
 |---|---|
-| [backend/tests/test_health.py](../backend/tests/test_health.py) | Verifies `/api/health`, `/` HTML shell, and static CSS/JS serving. |
+| [backend/tests/test_health.py](../backend/tests/test_health.py) | Verifies `/api/health`, `/` HTML shell, static CSS/JS serving & checklist status API. |
 | [backend/tests/test_ingest_source.py](../backend/tests/test_ingest_source.py) | Tests table/figure exclusion, watermark/email/IP stripping, highlight bboxes, visual filter, and rule drafting. |
 | [backend/tests/test_rules_engine.py](../backend/tests/test_rules_engine.py) | Tests 35+ seeded DRAFT rules, approval guards, version history, YAML round-trip, all operators/statuses & secret masking. |
 | [backend/tests/test_parsers.py](../backend/tests/test_parsers.py) | Tests Excel/DXF compliant & violation runs (<10s / <60s), missing ODA `.dwg` handling, corrupt files & vector PDF confidence cap. |
+| [backend/tests/test_phase4_workflow.py](../backend/tests/test_phase4_workflow.py) | End-to-end Phase 4/5 test: packs, manual rules, elevation/schedule bbox extraction, approval gating, Excel & red-box PDF exports. |
 
 ---
 
@@ -76,6 +83,10 @@
 | [frontend/static/js/app.js](../frontend/static/js/app.js) | Navigation state, upcoming-module tags, health polling & cross-view routing | `NAV_ITEMS`, `state`, `render()`, `refreshHealth()`. |
 | [frontend/static/js/source_viewer.js](../frontend/static/js/source_viewer.js) | Consolidated Source Viewer UI | Single-row quick jumps, word-boundary snippets, border-only SVG overlays, Fit-Width/Zoom controls. |
 | [frontend/static/js/checklist.js](../frontend/static/js/checklist.js) | 23-item Checklist UI screen (13 internal, 10 external) | `createChecklistView()`, live completion progress bar, inline Pass/Fail/Review status controls, clause pills. |
+| [frontend/static/js/new_check.js](../frontend/static/js/new_check.js) | Two-step New Check workflow UI | `createNewCheckView()`, PDF/DWG upload, guideline pack selector, parameter confirmation table. |
+| [frontend/static/js/results.js](../frontend/static/js/results.js) | Interactive Results & drawing preview UI | `createResultsView()`, 5 status summary cards, filterable findings, annotated PDF preview & sign-off. |
+| [frontend/static/js/rule_library.js](../frontend/static/js/rule_library.js) | Multi-pack Rule Library UI | `createRuleLibraryView()`, pack tabs, manual rule modal, inline edit, approve/bulk-approve/revoke. |
+| [frontend/static/js/reports.js](../frontend/static/js/reports.js) | Reports deliverables history UI | `createReportsView()`, completed check runs table with `.xlsx` and marked `.pdf` downloads. |
 | [frontend/static/js/settings.js](../frontend/static/js/settings.js) | Settings & system configuration screen | `createSettingsView()`, reviewer config, AI assistant toggle, ODA test, expandable source path. |
 | [frontend/static/js/help.js](../frontend/static/js/help.js) | Offline Help & User Guide UI screen | `createHelpView()`, synchronized border-only legend, status action table, SP 7 scope card. |
 

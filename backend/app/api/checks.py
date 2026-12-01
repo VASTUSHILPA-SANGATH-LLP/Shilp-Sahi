@@ -4,18 +4,23 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 from typing import Any
+import uuid
 
-from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 
+from ..config import UPLOADS_DIR
 from ..db.database import db_session
 from ..engine.evaluator import evaluate_project
+from ..ingest.drawing_parser import parse_drawing_upload
 from ..parsers.dxf_parser import convert_dwg_to_dxf, inspect_dxf, parse_dxf
 from ..parsers.excel_parser import generate_template_bytes, inspect_excel, parse_excel
 from ..parsers.models import FindingReviewRequest, ProjectFacts
 from ..parsers.pdf_parser import inspect_pdf_drawing, parse_pdf_drawing
 from ..parsers.units import ParserError
+from ..rules.evaluator import evaluate_drawing_run
 from ..rules.store import list_rules
 
 router = APIRouter(prefix="/api/checks", tags=["checks"])
@@ -132,16 +137,74 @@ async def inspect_upload_endpoint(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail={"error": exc.message, "hint": exc.hint}) from exc
 
 
-@router.post("/run")
-async def run_compliance_check_endpoint(
-    file: UploadFile = File(...),
-    project_name: str | None = Form(None),
-    mapping_json: str | None = Form(None),
-    attributes_json: str | None = Form(None),
-    unit_override: str | None = Form(None),
+@router.post("/parse-upload")
+async def parse_upload_endpoint(
+    pdf_file: UploadFile | None = File(None),
+    dwg_file: UploadFile | None = File(None),
+    selected_packs: str | None = Form(None),
 ):
-    filename = file.filename or "upload"
+    pdf_bytes = await pdf_file.read() if pdf_file and pdf_file.filename else None
+    dwg_bytes = await dwg_file.read() if dwg_file and dwg_file.filename else None
+    if not pdf_bytes and not dwg_bytes:
+        raise HTTPException(
+            status_code=400,
+            detail="Please upload at least one .pdf or .dwg/.dxf drawing file.",
+        )
+
+    try:
+        packs = json.loads(selected_packs) if selected_packs and selected_packs.strip() else ["national_nbc_2026"]
+    except json.JSONDecodeError:
+        packs = ["national_nbc_2026"]
+
+    staging_id = f"STG-{uuid.uuid4().hex[:10].upper()}"
+    staging_dir = UPLOADS_DIR / staging_id
+    with db_session() as conn:
+        oda_path = _get_setting(conn, "oda_converter_path", "")
+
+    parsed = parse_drawing_upload(
+        staging_dir=staging_dir,
+        pdf_bytes=pdf_bytes,
+        pdf_filename=pdf_file.filename if pdf_file else None,
+        dwg_bytes=dwg_bytes,
+        dwg_filename=dwg_file.filename if dwg_file else None,
+        oda_converter_path=oda_path,
+    )
+
+    meta_to_save = {
+        "staging_id": staging_id,
+        "pdf_filename": pdf_file.filename if pdf_file and pdf_bytes else None,
+        "dwg_filename": dwg_file.filename if dwg_file and dwg_bytes else None,
+        "working_pdf_path": parsed["working_pdf_path"],
+        "selected_packs": packs,
+    }
+    (staging_dir / "staging_meta.json").write_text(json.dumps(meta_to_save), encoding="utf-8")
+
+    return {
+        "staging_id": staging_id,
+        "pdf_filename": meta_to_save["pdf_filename"],
+        "dwg_filename": meta_to_save["dwg_filename"],
+        "selected_packs": packs,
+        **parsed,
+    }
+
+
+@router.post("/run")
+async def run_compliance_check_endpoint(request: Request):
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "application/json" in content_type:
+        payload = await request.json()
+        return _run_phase4_staged_check(payload)
+
+    form = await request.form()
+    file = form.get("file")
+    if file is None or not hasattr(file, "read"):
+        raise HTTPException(status_code=400, detail="Missing uploaded file.")
+    filename = getattr(file, "filename", None) or "upload"
     raw = await file.read()
+    project_name = form.get("project_name")
+    mapping_json = form.get("mapping_json")
+    attributes_json = form.get("attributes_json")
+    unit_override = form.get("unit_override")
 
     try:
         mapping = json.loads(mapping_json) if mapping_json and mapping_json.strip() else None
@@ -259,12 +322,124 @@ async def run_compliance_check_endpoint(
     return payload
 
 
+def _run_phase4_staged_check(payload: dict[str, Any]) -> dict[str, Any]:
+    staging_id = str(payload.get("staging_id") or "").strip()
+    staging_meta: dict[str, Any] = {}
+    if staging_id:
+        meta_file = UPLOADS_DIR / staging_id / "staging_meta.json"
+        if meta_file.is_file():
+            staging_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+
+    project_name = str(payload.get("project_name") or "Untitled Drawing").strip()
+    drawing_no = str(payload.get("drawing_no") or "").strip()
+    sheet_title = str(payload.get("sheet_title") or "").strip()
+    occupancy_group = str(payload.get("occupancy_group") or "Residential").strip()
+    selected_packs = payload.get("selected_packs") or staging_meta.get("selected_packs") or ["national_nbc_2026"]
+    if "national_nbc_2026" not in selected_packs and not payload.get("allow_no_national"):
+        pass
+    parameters = payload.get("parameters") or {}
+    working_pdf_path = str(payload.get("working_pdf_path") or staging_meta.get("working_pdf_path") or "")
+    pdf_filename = payload.get("pdf_filename") or staging_meta.get("pdf_filename")
+    dwg_filename = payload.get("dwg_filename") or staging_meta.get("dwg_filename")
+
+    now = datetime.now(timezone.utc)
+    run_id = f"RUN-{now.strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+    created_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    with db_session() as conn:
+        eval_res = evaluate_drawing_run(
+            conn=conn,
+            run_id=run_id,
+            selected_packs=selected_packs,
+            occupancy_group=occupancy_group,
+            extracted_params=parameters,
+        )
+        conn.execute(
+            """
+            INSERT INTO check_runs (
+                run_id, project_name, file_name, file_type,
+                project_attrs_json, facts_json, summary_json,
+                report_path, duration_ms, created_at,
+                sheet_title, drawing_no, selected_packs_json,
+                pdf_filename, dwg_filename, working_pdf_path,
+                extracted_params_json, summary_counts_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run_id,
+                project_name,
+                pdf_filename or dwg_filename or "drawing",
+                "pdf+dwg" if (pdf_filename and dwg_filename) else ("pdf" if pdf_filename else "dwg"),
+                json.dumps({"occupancy_group": occupancy_group}),
+                json.dumps(parameters),
+                json.dumps({"summary": eval_res["summary_counts"]}),
+                created_at,
+                sheet_title,
+                drawing_no,
+                json.dumps(selected_packs),
+                pdf_filename,
+                dwg_filename,
+                working_pdf_path,
+                json.dumps(parameters),
+                json.dumps(eval_res["summary_counts"]),
+            ),
+        )
+        for f in eval_res["findings"]:
+            conn.execute(
+                """
+                INSERT INTO check_findings (
+                    id, run_id, issue_code, rule_id, pack_name, rule_code, rule_title,
+                    severity, status, measured_value, required_text, unit,
+                    page_number, bbox_json, location_label, remediation_note, reviewer_signoff_note
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    f["id"],
+                    f["run_id"],
+                    f["issue_code"],
+                    f["rule_id"],
+                    f["pack_name"],
+                    f["rule_code"],
+                    f["rule_title"],
+                    f["severity"],
+                    f["status"],
+                    f["measured_value"],
+                    f["required_text"],
+                    f["unit"],
+                    f["page_number"],
+                    f["bbox_json"],
+                    f["location_label"],
+                    f["remediation_note"],
+                    f["reviewer_signoff_note"],
+                ),
+            )
+
+    return {
+        "run_id": run_id,
+        "project_name": project_name,
+        "drawing_no": drawing_no,
+        "sheet_title": sheet_title,
+        "selected_packs": selected_packs,
+        "pdf_filename": pdf_filename,
+        "dwg_filename": dwg_filename,
+        "working_pdf_path": working_pdf_path,
+        "summary_counts": eval_res["summary_counts"],
+        "total_rules_evaluated": eval_res["total_rules_evaluated"],
+        "issues_flagged": eval_res["issues_flagged"],
+        "findings": eval_res["findings"],
+        "created_at": created_at,
+    }
+
+
 @router.get("/runs")
 def list_check_runs():
     with db_session() as conn:
         rows = conn.execute(
             """
-            SELECT run_id, project_name, file_name, file_type, summary_json, duration_ms, created_at
+            SELECT run_id, project_name, file_name, file_type, summary_json,
+                   duration_ms, created_at, sheet_title, drawing_no,
+                   selected_packs_json, pdf_filename, dwg_filename,
+                   working_pdf_path, summary_counts_json
             FROM check_runs ORDER BY created_at DESC LIMIT 100
             """
         ).fetchall()
@@ -272,13 +447,21 @@ def list_check_runs():
     for r in rows:
         meta = json.loads(r["summary_json"] or "{}")
         summary = meta["summary"] if "summary" in meta else meta
+        counts = json.loads(r["summary_counts_json"] or "{}") or summary
         items.append(
             {
                 "run_id": r["run_id"],
                 "project_name": r["project_name"],
                 "file_name": r["file_name"],
                 "file_type": r["file_type"],
+                "drawing_no": r["drawing_no"] or "",
+                "sheet_title": r["sheet_title"] or "",
+                "selected_packs": json.loads(r["selected_packs_json"] or "[]"),
+                "pdf_filename": r["pdf_filename"],
+                "dwg_filename": r["dwg_filename"],
+                "has_working_pdf": bool(r["working_pdf_path"] and Path(r["working_pdf_path"]).is_file()),
                 "summary": summary,
+                "summary_counts": counts,
                 "duration_ms": r["duration_ms"],
                 "created_at": r["created_at"],
             }
@@ -292,24 +475,55 @@ def get_check_run(run_id: str):
         run_row = conn.execute("SELECT * FROM check_runs WHERE run_id = ?", (run_id,)).fetchone()
         if run_row is None:
             raise HTTPException(status_code=404, detail=f"Check run '{run_id}' not found.")
-        finding_rows = conn.execute(
+        cf_rows = conn.execute(
+            "SELECT * FROM check_findings WHERE run_id = ? ORDER BY CASE WHEN issue_code IS NULL THEN 1 ELSE 0 END, issue_code ASC, rule_code ASC",
+            (run_id,),
+        ).fetchall()
+        finding_rows = cf_rows if cf_rows else conn.execute(
             "SELECT * FROM findings WHERE run_id = ? ORDER BY id ASC",
             (run_id,),
         ).fetchall()
     meta = json.loads(run_row["summary_json"] or "{}")
+    counts = json.loads(run_row["summary_counts_json"] or "{}") or meta.get("summary", meta)
     return {
         "run_id": run_row["run_id"],
         "project_name": run_row["project_name"],
         "file_name": run_row["file_name"],
         "file_type": run_row["file_type"],
+        "drawing_no": run_row["drawing_no"] or "",
+        "sheet_title": run_row["sheet_title"] or "",
+        "selected_packs": json.loads(run_row["selected_packs_json"] or "[]"),
+        "pdf_filename": run_row["pdf_filename"],
+        "dwg_filename": run_row["dwg_filename"],
+        "working_pdf_path": run_row["working_pdf_path"] or "",
         "attributes": json.loads(run_row["project_attrs_json"] or "{}"),
         "summary": meta.get("summary", meta),
+        "summary_counts": counts,
         "rule_coverage": meta.get("rule_coverage", []),
         "warnings": meta.get("warnings", []),
         "duration_ms": run_row["duration_ms"],
         "created_at": run_row["created_at"],
         "findings": [dict(fr) for fr in finding_rows],
     }
+
+
+@router.post("/findings/{finding_id}/signoff")
+def signoff_check_finding(finding_id: str, payload: dict[str, Any] = Body(...)):
+    note = str(payload.get("reviewer_signoff_note") or "").strip()
+    new_status = payload.get("status")
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM check_findings WHERE id = ?", (finding_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"Finding '{finding_id}' not found.")
+        eff_status = str(new_status or row["status"]).upper()
+        if eff_status not in ("PASS", "FAIL", "REVIEW_REQUIRED", "INSUFFICIENT_DATA", "NOT_APPLICABLE"):
+            eff_status = row["status"]
+        conn.execute(
+            "UPDATE check_findings SET reviewer_signoff_note = ?, status = ? WHERE id = ?",
+            (note, eff_status, finding_id),
+        )
+        updated = conn.execute("SELECT * FROM check_findings WHERE id = ?", (finding_id,)).fetchone()
+    return dict(updated)
 
 
 @router.post("/findings/{finding_id}/review")

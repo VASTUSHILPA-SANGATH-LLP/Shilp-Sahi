@@ -179,6 +179,38 @@ CREATE TABLE IF NOT EXISTS findings (
 
 CREATE INDEX IF NOT EXISTS idx_findings_run ON findings(run_id);
 
+CREATE TABLE IF NOT EXISTS guideline_packs (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    jurisdiction TEXT NOT NULL,
+    code_reference TEXT NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    description TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS check_findings (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    issue_code TEXT,
+    rule_id TEXT NOT NULL,
+    pack_name TEXT NOT NULL,
+    rule_code TEXT NOT NULL,
+    rule_title TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    status TEXT NOT NULL,
+    measured_value REAL,
+    required_text TEXT NOT NULL,
+    unit TEXT NOT NULL DEFAULT '',
+    page_number INTEGER NOT NULL DEFAULT 1,
+    bbox_json TEXT,
+    location_label TEXT,
+    remediation_note TEXT NOT NULL DEFAULT '',
+    reviewer_signoff_note TEXT,
+    FOREIGN KEY (run_id) REFERENCES check_runs(run_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_check_findings_run ON check_findings(run_id);
+
 CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -234,3 +266,89 @@ def init_db(db_path: Path | None = None) -> None:
                 """
             )
         conn.executescript(SCHEMA_SQL)
+
+        # Additive migrations for existing rules and check_runs tables
+        rule_cols = {r["name"] for r in conn.execute("PRAGMA table_info(rules)").fetchall()}
+        rule_migrations = [
+            ("pack_id", "TEXT NOT NULL DEFAULT 'national_nbc_2026'"),
+            ("rule_code", "TEXT NOT NULL DEFAULT ''"),
+            ("source_type", "TEXT NOT NULL DEFAULT 'nbc_clause'"),
+            ("clause_id", "TEXT"),
+            ("source_page", "INTEGER"),
+            ("occupancy_filter", "TEXT NOT NULL DEFAULT 'ALL'"),
+            ("min_height_m", "REAL"),
+            ("max_height_m", "REAL"),
+            ("threshold_min", "REAL"),
+            ("threshold_max", "REAL"),
+            ("visual_table_required", "INTEGER NOT NULL DEFAULT 0"),
+            ("remediation_note", "TEXT NOT NULL DEFAULT ''"),
+        ]
+        for col_name, col_def in rule_migrations:
+            if col_name not in rule_cols:
+                conn.execute(f"ALTER TABLE rules ADD COLUMN {col_name} {col_def}")
+
+        run_cols = {r["name"] for r in conn.execute("PRAGMA table_info(check_runs)").fetchall()}
+        run_migrations = [
+            ("sheet_title", "TEXT"),
+            ("drawing_no", "TEXT"),
+            ("selected_packs_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("pdf_filename", "TEXT"),
+            ("dwg_filename", "TEXT"),
+            ("working_pdf_path", "TEXT NOT NULL DEFAULT ''"),
+            ("extracted_params_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("summary_counts_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ]
+        for col_name, col_def in run_migrations:
+            if col_name not in run_cols:
+                conn.execute(f"ALTER TABLE check_runs ADD COLUMN {col_name} {col_def}")
+
+        # Seed default guideline packs idempotently
+        default_packs = [
+            (
+                "national_nbc_2026",
+                "National - NBC 2026 (SP 7)",
+                "National",
+                "SP 7 : 2026",
+                1,
+                "National Building Code of India 2026 baseline provisions (selected by default).",
+            ),
+            (
+                "state_gujarat_cgdcr",
+                "Gujarat - CGDCR",
+                "Gujarat",
+                "CGDCR 2017 / Amended",
+                0,
+                "Comprehensive General Development Control Regulations for Gujarat urban authorities.",
+            ),
+            (
+                "state_maharashtra_udcpr",
+                "Maharashtra - UDCPR",
+                "Maharashtra",
+                "UDCPR 2020",
+                0,
+                "Unified Development Control and Promotion Regulations for Maharashtra.",
+            ),
+            (
+                "state_mp_bvr",
+                "Madhya Pradesh - Bhumi Vikas Rules",
+                "Madhya Pradesh",
+                "MP Bhumi Vikas Rules 2012",
+                0,
+                "Madhya Pradesh Bhumi Vikas Niyam building height, parapet, and egress standards.",
+            ),
+            (
+                "custom_firm_rules",
+                "Custom Firm Rules",
+                "Firm",
+                "Firm Standard",
+                0,
+                "Studio-specific QA/QC rules added manually by architects and seniors.",
+            ),
+        ]
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO guideline_packs (id, name, jurisdiction, code_reference, is_default, description)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            default_packs,
+        )

@@ -1,9 +1,13 @@
-import { ICONS } from "./icons.js?v=4";
-import { apiFetch, showToast } from "./api.js?v=4";
-import { createSourceViewer } from "./source_viewer.js?v=4";
-import { createChecklistView } from "./checklist.js?v=4";
-import { createSettingsView } from "./settings.js?v=4";
-import { createHelpView } from "./help.js?v=4";
+import { ICONS } from "./icons.js?v=5";
+import { apiFetch, showToast } from "./api.js?v=5";
+import { createSourceViewer } from "./source_viewer.js?v=5";
+import { createChecklistView } from "./checklist.js?v=5";
+import { createNewCheckView } from "./new_check.js?v=5";
+import { createResultsView } from "./results.js?v=5";
+import { createRuleLibraryView } from "./rule_library.js?v=5";
+import { createReportsView } from "./reports.js?v=5";
+import { createSettingsView } from "./settings.js?v=5";
+import { createHelpView } from "./help.js?v=5";
 
 const NAV_ITEMS = [
   {
@@ -11,60 +15,48 @@ const NAV_ITEMS = [
     label: "Source Viewer",
     subtitle: "Search SP 7 clauses, inspect Table and Figure regions, and verify PDF pages.",
     icon: ICONS.source,
-    ready: true,
   },
   {
     key: "checklist",
     label: "Checklist",
     subtitle: "23-item architectural compliance checklist (13 internal, 10 external) with completion tracking.",
     icon: ICONS.checklist,
-    ready: true,
   },
   {
     key: "new-check",
     label: "New Check",
-    subtitle: "Upload DXF/DWG, Excel, or vector PDF drawings and run deterministic compliance checks.",
+    subtitle: "Upload drawing PDF and/or CAD DWG, select national and state packs, confirm parameters, and run check.",
     icon: ICONS.newCheck,
-    ready: false,
-    phaseHint: "Phase 4 UI (Backend API ready)",
   },
   {
     key: "results",
     label: "Results",
-    subtitle: "Inspect Pass, Fail, Review Required, and Insufficient Data findings with clause citations.",
+    subtitle: "Inspect Pass, Fail, Review Required, and Insufficient Data findings on the annotated drawing.",
     icon: ICONS.results,
-    ready: false,
-    phaseHint: "Phase 4 UI (Backend API ready)",
   },
   {
     key: "rules",
     label: "Rule Library",
-    subtitle: "Review, edit, and approve NBC 2026 rules derived from SP 7 text and page images.",
+    subtitle: "Manage National, Gujarat, Maharashtra, MP, and Firm rules; approve thresholds and add manual rules.",
     icon: ICONS.rules,
-    ready: false,
-    phaseHint: "Phase 4 UI (Backend API ready)",
   },
   {
     key: "reports",
     label: "Reports",
-    subtitle: "Browse past compliance runs and download formatted 6-sheet Excel workbooks.",
+    subtitle: "Download synchronized Excel issue workbooks (.xlsx) and red-box marked-up drawing PDFs (.pdf).",
     icon: ICONS.reports,
-    ready: false,
-    phaseHint: "Phase 5 UI",
   },
   {
     key: "settings",
     label: "Settings",
     subtitle: "Configure reviewer identity, ODA File Converter path, source document, and optional AI assistant.",
     icon: ICONS.settings,
-    ready: true,
   },
   {
     key: "help",
     label: "Help",
     subtitle: "User guide, border-only highlight legend, compliance statuses, and SP 7 2026 scope notes.",
     icon: ICONS.help,
-    ready: true,
   },
 ];
 
@@ -75,6 +67,10 @@ const state = {
 
 let sourceViewer = null;
 let checklistView = null;
+let newCheckView = null;
+let resultsView = null;
+let ruleLibraryView = null;
+let reportsView = null;
 let settingsView = null;
 let helpView = null;
 
@@ -82,13 +78,10 @@ function renderNav() {
   const nav = document.getElementById("nav-list");
   nav.innerHTML = NAV_ITEMS.map((item) => {
     const activeClass = state.activeView === item.key ? "is-active" : "";
-    const upcomingClass = item.ready ? "" : "is-upcoming";
-    const tag = item.ready ? "" : `<span class="nav-tag">Soon</span>`;
     return `
-      <button type="button" class="nav-btn ${activeClass} ${upcomingClass}" data-nav="${item.key}">
+      <button type="button" class="nav-btn ${activeClass}" data-nav="${item.key}">
         ${item.icon}
         <span class="nav-label">${item.label}</span>
-        ${tag}
       </button>
     `;
   }).join("");
@@ -122,36 +115,6 @@ function renderHealth() {
   rulesEl.textContent = `${state.health.rules_approved} / ${state.health.rules_total}`;
 }
 
-function renderUpcomingPlaceholder(root, meta) {
-  const draftCount = state.health?.rules_total ?? 0;
-  const approvedCount = state.health?.rules_approved ?? 0;
-
-  root.innerHTML = `
-    <div class="card">
-      <div class="pane-header" style="margin-bottom:8px;">
-        <h2 class="card-title" style="margin:0;">${meta.label} — Frontend Screen Planned (${meta.phaseHint})</h2>
-        <span class="badge badge-neutral">In Development</span>
-      </div>
-      <p class="card-desc">
-        ${meta.subtitle} Currently, <strong>${draftCount}</strong> draft rule templates are loaded
-        (<strong>${approvedCount}</strong> approved) and the Phase 3 backend parsers and deterministic engine APIs are active.
-      </p>
-      <div class="form-actions">
-        <button type="button" class="btn btn-primary" data-jump-view="source">Open Source Viewer</button>
-        <button type="button" class="btn" data-jump-view="checklist">Open 23-Item Checklist</button>
-        <button type="button" class="btn" data-jump-view="settings">Configure Settings</button>
-      </div>
-    </div>
-  `;
-
-  root.querySelectorAll("[data-jump-view]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.activeView = btn.dataset.jumpView;
-      render();
-    });
-  });
-}
-
 function renderView() {
   const meta = NAV_ITEMS.find((n) => n.key === state.activeView) || NAV_ITEMS[0];
   document.getElementById("page-title").textContent = meta.label;
@@ -160,21 +123,21 @@ function renderView() {
   const root = document.getElementById("view-root");
   if (state.activeView === "source") {
     sourceViewer.mount(root);
-    return;
-  }
-  if (state.activeView === "checklist") {
+  } else if (state.activeView === "checklist") {
     checklistView.mount(root);
-    return;
-  }
-  if (state.activeView === "settings") {
+  } else if (state.activeView === "new-check") {
+    newCheckView.mount(root);
+  } else if (state.activeView === "results") {
+    resultsView.mount(root);
+  } else if (state.activeView === "rules") {
+    ruleLibraryView.mount(root);
+  } else if (state.activeView === "reports") {
+    reportsView.mount(root);
+  } else if (state.activeView === "settings") {
     settingsView.mount(root);
-    return;
-  }
-  if (state.activeView === "help") {
+  } else if (state.activeView === "help") {
     helpView.mount(root);
-    return;
   }
-  renderUpcomingPlaceholder(root, meta);
 }
 
 function render() {
@@ -191,21 +154,40 @@ async function refreshHealth() {
     showToast(err.message, true);
   }
   renderHealth();
-  if (!["source", "checklist", "settings", "help"].includes(state.activeView)) {
-    renderView();
-  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("brand-icon").innerHTML = ICONS.building;
-  sourceViewer = createSourceViewer(refreshHealth);
-  checklistView = createChecklistView(async (pageNum, clauseId) => {
+
+  const openClauseInSource = async (pageNum, clauseId) => {
     await sourceViewer.openTarget(pageNum, clauseId);
     state.activeView = "source";
+    render();
+  };
+
+  sourceViewer = createSourceViewer(refreshHealth);
+  checklistView = createChecklistView(openClauseInSource);
+  resultsView = createResultsView();
+  ruleLibraryView = createRuleLibraryView(refreshHealth, openClauseInSource);
+  newCheckView = createNewCheckView(
+    (runId) => {
+      resultsView.openRun(runId);
+      state.activeView = "results";
+      render();
+    },
+    () => {
+      state.activeView = "rules";
+      render();
+    }
+  );
+  reportsView = createReportsView((runId) => {
+    resultsView.openRun(runId);
+    state.activeView = "results";
     render();
   });
   settingsView = createSettingsView(() => state.health, refreshHealth);
   helpView = createHelpView();
+
   render();
   refreshHealth();
 });

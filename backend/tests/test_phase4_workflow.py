@@ -1,0 +1,201 @@
+from io import BytesIO
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+import fitz
+from openpyxl import load_workbook
+
+from app import config as cfg_mod
+from app.db import database as db_mod
+from app.db.database import db_session, init_db
+from app.main import app
+from app.rules.seed_rules import seed_guideline_packs_and_rules
+
+
+def _build_elevation_test_pdf(out_path: Path) -> bytes:
+    """Create a synthetic A3 vector PDF mimicking AutoCAD split-span elevation & schedule text."""
+    doc = fitz.open()
+    page = doc.new_page(width=1191.0, height=842.0)  # A3 landscape
+
+    # Elevation level markers (testing line reconstruction & parapet/floor-to-floor deltas)
+    page.insert_text((180, 140), "Parapet Top UFL", fontsize=9)
+    page.insert_text((260, 140), "+30.675", fontsize=9)
+    page.insert_text((180, 185), "Terrace Floor UFL", fontsize=9)
+    page.insert_text((265, 185), "+29.625", fontsize=9)
+
+    page.insert_text((180, 320), "4th Floor FFL", fontsize=9)
+    page.insert_text((250, 320), "+13.200", fontsize=9)
+    page.insert_text((180, 390), "3rd Floor FFL", fontsize=9)
+    page.insert_text((250, 390), "+9.900", fontsize=9)
+
+    # Window Schedule (600 x 900 mm -> 0.6 m)
+    page.insert_text((520, 220), "Window Schedule", fontsize=10)
+    page.insert_text((520, 240), "W1", fontsize=9)
+    page.insert_text((545, 240), "600 x 900", fontsize=9)
+
+    # Title block in lower-right quadrant (>55% width, >60% height)
+    page.insert_text((760, 660), "Project: Elevation Test Tower", fontsize=9)
+    page.insert_text((760, 680), "Drawing No.: A3.1", fontsize=9)
+    page.insert_text((760, 700), "Title: Elevation 01 - Gujarat", fontsize=9)
+
+    buf = doc.tobytes()
+    out_path.write_bytes(buf)
+    doc.close()
+    return buf
+
+
+def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
+    db_file = tmp_path / "phase4_workflow.db"
+    uploads_dir = tmp_path / "uploads"
+    reports_dir = tmp_path / "reports"
+    uploads_dir.mkdir()
+    reports_dir.mkdir()
+
+    init_db(db_file)
+    with db_session(db_file) as conn:
+        seed_guideline_packs_and_rules(conn)
+
+    monkeypatch.setattr(db_mod, "DB_PATH", db_file)
+    monkeypatch.setattr("app.api.checks.UPLOADS_DIR", uploads_dir)
+    monkeypatch.setattr("app.reports.exporter.REPORTS_DIR", reports_dir)
+
+    pdf_path = tmp_path / "A3.1_Elevation_01.pdf"
+    pdf_bytes = _build_elevation_test_pdf(pdf_path)
+
+    with TestClient(app) as client:
+        # 1. Guideline packs default & manual rule creation
+        packs_resp = client.get("/api/rules/packs")
+        assert packs_resp.status_code == 200
+        packs = {p["id"]: p for p in packs_resp.json()["packs"]}
+        assert packs["national_nbc_2026"]["is_default"] is True
+        assert packs["state_gujarat_cgdcr"]["is_default"] is False
+        assert packs["national_nbc_2026"]["draft_rules"] >= 5
+
+        manual_resp = client.post(
+            "/api/rules",
+            json={
+                "pack_id": "custom_firm_rules",
+                "rule_code": "FIRM-001",
+                "title": "Firm minimum parapet height",
+                "parameter_key": "parapet_height_m",
+                "operator": ">=",
+                "threshold_min": 1.25,
+                "unit": "m",
+                "severity": "Major",
+                "remediation_note": "Raise parapet to 1.25 m per firm standard.",
+            },
+        )
+        assert manual_resp.status_code == 201
+        manual_id = manual_resp.json()["rule_id"]
+        assert manual_resp.json()["status"] == "DRAFT"
+
+        # 2. Elevation & schedule extraction + bbox tracking
+        parse_resp = client.post(
+            "/api/checks/parse-upload",
+            files={"pdf_file": ("A3.1_Elevation_01.pdf", pdf_bytes, "application/pdf")},
+        )
+        assert parse_resp.status_code == 200
+        parsed = parse_resp.json()
+        assert parsed["drawing_no"] == "A3.1"
+        assert "state_gujarat_cgdcr" in parsed["suggested_packs"]
+
+        params = parsed["parameters"]
+        assert params["parapet_height_m"]["value"] == 1.05
+        assert len(params["parapet_height_m"]["bbox"]) == 4
+        assert params["floor_to_floor_height_m"]["value"] == 3.3
+        assert len(params["floor_to_floor_height_m"]["bbox"]) == 4
+        assert params["window_min_width_m"]["value"] == 0.6
+        assert len(params["window_min_width_m"]["bbox"]) == 4
+
+        # 3. Approval gating: DRAFT rules must NOT execute until approved
+        draft_run = client.post(
+            "/api/checks/run",
+            json={
+                "staging_id": parsed["staging_id"],
+                "project_name": parsed["project_name"],
+                "drawing_no": parsed["drawing_no"],
+                "sheet_title": parsed["sheet_title"],
+                "occupancy_group": "Residential",
+                "selected_packs": ["national_nbc_2026", "state_gujarat_cgdcr", "custom_firm_rules"],
+                "parameters": params,
+            },
+        )
+        assert draft_run.status_code == 200
+        assert draft_run.json()["total_rules_evaluated"] == 0
+
+        # Approve National (parapet >= 1.05 PASS, floor >= 2.75 PASS), Gujarat (parapet >= 1.15 FAIL), and Firm (parapet >= 1.25 FAIL)
+        bulk = client.post(
+            "/api/rules/bulk-approve",
+            json={
+                "rule_ids": [
+                    "NBC_NAT_PARAPET_MIN",
+                    "NBC_NAT_FLOOR_HEIGHT_MIN",
+                    "GJ_CGDCR_PARAPET_MIN",
+                    manual_id,
+                ],
+                "approved_by": "Principal Architect",
+            },
+        )
+        assert bulk.status_code == 200
+        assert len(bulk.json()["approved"]) == 4
+
+        active_run = client.post(
+            "/api/checks/run",
+            json={
+                "staging_id": parsed["staging_id"],
+                "project_name": parsed["project_name"],
+                "drawing_no": parsed["drawing_no"],
+                "sheet_title": parsed["sheet_title"],
+                "occupancy_group": "Residential",
+                "selected_packs": ["national_nbc_2026", "state_gujarat_cgdcr", "custom_firm_rules"],
+                "parameters": params,
+            },
+        )
+        assert active_run.status_code == 200
+        run_data = active_run.json()
+        run_id = run_data["run_id"]
+        assert run_data["summary_counts"]["PASS"] == 2
+        assert run_data["summary_counts"]["FAIL"] == 2
+        assert run_data["issues_flagged"] == 2
+
+        issue_codes = [f["issue_code"] for f in run_data["findings"] if f["status"] == "FAIL"]
+        assert issue_codes == ["ISS-001", "ISS-002"]
+
+        # 4. Annotated PDF generation & Excel export structure
+        pdf_dl = client.get(f"/api/reports/{run_id}/pdf")
+        assert pdf_dl.status_code == 200
+        assert pdf_dl.headers["content-type"] == "application/pdf"
+        out_doc = fitz.open(stream=pdf_dl.content, filetype="pdf")
+        try:
+            assert len(out_doc) == 1
+            assert round(out_doc[0].rect.width) == 1191
+            assert round(out_doc[0].rect.height) == 842
+            p1_text = out_doc[0].get_text("text")
+            assert "ISS-001 | FAIL" in p1_text
+            assert "ISS-002 | FAIL" in p1_text
+            assert "NBC 2026 Checker" in p1_text
+        finally:
+            out_doc.close()
+
+        xlsx_dl = client.get(f"/api/reports/{run_id}/excel")
+        assert xlsx_dl.status_code == 200
+        wb = load_workbook(BytesIO(xlsx_dl.content))
+        assert wb.sheetnames == ["Summary", "Issues & Findings"]
+        ws = wb["Issues & Findings"]
+        headers = [ws.cell(row=1, column=i).value for i in range(1, 14)]
+        assert headers == [
+            "Issue ID",
+            "Status",
+            "Severity",
+            "Guideline Pack",
+            "Rule Code",
+            "Rule Title",
+            "Sheet / Page",
+            "Location / Element",
+            "Measured Value",
+            "Required Threshold",
+            "Unit",
+            "Recommended Remediation",
+            "Reviewer Sign-Off",
+        ]
+        assert ws.max_row == 5  # 1 header + 4 evaluated rules

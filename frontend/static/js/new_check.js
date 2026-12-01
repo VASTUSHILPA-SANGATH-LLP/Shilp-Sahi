@@ -1,0 +1,311 @@
+import { apiFetch, showToast } from "./api.js?v=5";
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
+  const ncState = {
+    step: 1,
+    packs: [],
+    selectedPacks: new Set(["national_nbc_2026"]),
+    pdfFile: null,
+    dwgFile: null,
+    analyzing: false,
+    running: false,
+    parsed: null,
+    occupancyGroup: "Residential",
+  };
+
+  async function loadPacks(root) {
+    try {
+      const res = await apiFetch("/api/rules/packs");
+      ncState.packs = res.packs || [];
+    } catch (err) {
+      showToast(err.message, true);
+    }
+    render(root);
+  }
+
+  async function analyzeDrawing(root) {
+    if (!ncState.pdfFile && !ncState.dwgFile) {
+      showToast("Upload at least one .pdf or .dwg/.dxf drawing.", true);
+      return;
+    }
+    ncState.analyzing = true;
+    render(root);
+    try {
+      const fd = new FormData();
+      if (ncState.pdfFile) fd.append("pdf_file", ncState.pdfFile);
+      if (ncState.dwgFile) fd.append("dwg_file", ncState.dwgFile);
+      fd.append("selected_packs", JSON.stringify(Array.from(ncState.selectedPacks)));
+
+      const res = await fetch("/api/checks/parse-upload", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || data.error || "Failed to parse drawing upload.");
+      }
+      ncState.parsed = data;
+      (data.suggested_packs || []).forEach((pid) => ncState.selectedPacks.add(pid));
+      ncState.step = 2;
+      showToast("Drawing parsed. Review extracted parameters before running check.");
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      ncState.analyzing = false;
+      render(root);
+    }
+  }
+
+  async function runComplianceCheck(root) {
+    if (!ncState.parsed) return;
+    ncState.running = true;
+    render(root);
+    try {
+      const payload = {
+        staging_id: ncState.parsed.staging_id,
+        project_name: root.querySelector("#nc-project-name")?.value.trim() || ncState.parsed.project_name,
+        drawing_no: root.querySelector("#nc-drawing-no")?.value.trim() || ncState.parsed.drawing_no,
+        sheet_title: root.querySelector("#nc-sheet-title")?.value.trim() || ncState.parsed.sheet_title,
+        occupancy_group: root.querySelector("#nc-occupancy")?.value || ncState.occupancyGroup,
+        selected_packs: Array.from(ncState.selectedPacks),
+        parameters: ncState.parsed.parameters,
+      };
+      const result = await apiFetch("/api/checks/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      showToast(`Check complete (${result.issues_flagged} issue(s) flagged).`);
+      ncState.step = 1;
+      onNavigateToResults?.(result.run_id);
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      ncState.running = false;
+      render(root);
+    }
+  }
+
+  function renderStep1(root) {
+    const zeroApprovedSelected = ncState.packs.filter(
+      (p) => ncState.selectedPacks.has(p.id) && p.approved_rules === 0
+    );
+
+    root.innerHTML = `
+      <div class="grid-2">
+        <div class="card">
+          <h2 class="card-title">1. Drawing PDF (.pdf)</h2>
+          <p class="card-desc">AutoCAD-exported vector PDF used for level/schedule extraction and red-box issue markup.</p>
+          <div class="dropzone" style="margin-top:12px;">
+            <input type="file" id="nc-pdf-input" accept=".pdf" />
+            <div class="card-meta" style="margin-top:6px;">
+              ${ncState.pdfFile ? `Selected: <strong>${escapeHtml(ncState.pdfFile.name)}</strong>` : "No PDF selected (optional if CAD drawing uploaded)"}
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">2. CAD Drawing (.dwg / .dxf)</h2>
+          <p class="card-desc">CAD drawing for layer &amp; geometry extraction. Converts .dwg via ODA File Converter when configured.</p>
+          <div class="dropzone" style="margin-top:12px;">
+            <input type="file" id="nc-dwg-input" accept=".dwg,.dxf" />
+            <div class="card-meta" style="margin-top:6px;">
+              ${ncState.dwgFile ? `Selected: <strong>${escapeHtml(ncState.dwgFile.name)}</strong>` : "No CAD drawing selected (optional if PDF uploaded)"}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="pane-header" style="margin-bottom:8px;">
+          <div>
+            <h2 class="card-title">3. Select Guideline Packs</h2>
+            <p class="card-desc">National NBC 2026 is selected by default. Enable applicable state or firm packs.</p>
+          </div>
+          <button type="button" class="btn btn-sm" id="nc-open-rules">Open Rule Library</button>
+        </div>
+
+        <div class="grid-2" style="margin-top:10px;">
+          ${ncState.packs
+            .map((p) => {
+              const checked = ncState.selectedPacks.has(p.id) ? "checked" : "";
+              return `
+                <label class="pack-option">
+                  <input type="checkbox" class="nc-pack-chk" value="${escapeHtml(p.id)}" ${checked} />
+                  <div style="flex:1;">
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <strong>${escapeHtml(p.name)}</strong>
+                      ${p.is_default ? `<span class="badge badge-pass">Default</span>` : ""}
+                      <span class="badge ${p.approved_rules > 0 ? "badge-info" : "badge-warn"}">${p.approved_rules} approved / ${p.total_rules}</span>
+                    </div>
+                    <div class="card-meta">${escapeHtml(p.code_reference)} &middot; ${escapeHtml(p.description)}</div>
+                  </div>
+                </label>
+              `;
+            })
+            .join("")}
+        </div>
+
+        ${
+          zeroApprovedSelected.length
+            ? `<div class="alert-warn" style="margin-top:12px;margin-bottom:0;">
+                Selected pack(s) with 0 approved rules (${zeroApprovedSelected.map((x) => escapeHtml(x.name)).join(", ")}) will not evaluate until rules are approved in Rule Library.
+              </div>`
+            : ""
+        }
+
+        <div class="form-actions">
+          <button type="button" class="btn btn-primary" id="nc-analyze-btn" ${ncState.analyzing || (!ncState.pdfFile && !ncState.dwgFile) ? "disabled" : ""}>
+            ${ncState.analyzing ? "Analyzing Drawing..." : "Analyze Drawing"}
+          </button>
+        </div>
+      </div>
+    `;
+
+    root.querySelector("#nc-pdf-input")?.addEventListener("change", (e) => {
+      ncState.pdfFile = e.target.files?.[0] || null;
+      render(root);
+    });
+    root.querySelector("#nc-dwg-input")?.addEventListener("change", (e) => {
+      ncState.dwgFile = e.target.files?.[0] || null;
+      render(root);
+    });
+    root.querySelectorAll(".nc-pack-chk").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        if (chk.checked) ncState.selectedPacks.add(chk.value);
+        else ncState.selectedPacks.delete(chk.value);
+        render(root);
+      });
+    });
+    root.querySelector("#nc-open-rules")?.addEventListener("click", () => onNavigateToRules?.());
+    root.querySelector("#nc-analyze-btn")?.addEventListener("click", () => analyzeDrawing(root));
+  }
+
+  function renderStep2(root) {
+    const p = ncState.parsed;
+    const paramEntries = Object.entries(p.parameters || {});
+
+    root.innerHTML = `
+      <div class="card">
+        <div class="pane-header" style="margin-bottom:10px;">
+          <div>
+            <h2 class="card-title">Step 2: Review Detected Parameters &amp; Metadata</h2>
+            <p class="card-desc">Confirm extracted dimensions or enter missing plan values before running approved rules.</p>
+          </div>
+          <button type="button" class="btn btn-sm" id="nc-back-step1">Back to Upload</button>
+        </div>
+
+        ${
+          p.oda_status === "not_configured"
+            ? `<div class="alert-warn">ODA File Converter is not configured in Settings, so the .dwg file was skipped. PDF extraction succeeded cleanly.</div>`
+            : ""
+        }
+
+        <div class="form-grid">
+          <label class="field">
+            <span class="field-label">Project Name</span>
+            <input type="text" id="nc-project-name" class="input" value="${escapeHtml(p.project_name || "")}" />
+          </label>
+          <label class="field">
+            <span class="field-label">Drawing No.</span>
+            <input type="text" id="nc-drawing-no" class="input" value="${escapeHtml(p.drawing_no || "")}" />
+          </label>
+          <label class="field">
+            <span class="field-label">Sheet Title</span>
+            <input type="text" id="nc-sheet-title" class="input" value="${escapeHtml(p.sheet_title || "")}" />
+          </label>
+          <label class="field">
+            <span class="field-label">Occupancy Group</span>
+            <select id="nc-occupancy" class="input">
+              ${["Residential", "Mercantile", "Assembly", "Business", "Industrial"]
+                .map((o) => `<option value="${o}" ${ncState.occupancyGroup === o ? "selected" : ""}>${o}</option>`)
+                .join("")}
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="card" style="padding:0;overflow:hidden;">
+        <div class="table-scroll-full">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Parameter</th>
+                <th style="width:130px">Source</th>
+                <th style="width:150px">PDF Coordinates</th>
+                <th>Detected Location</th>
+                <th style="width:165px">Confirmed Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${paramEntries
+                .map(([key, item]) => {
+                  const hasBox = Array.isArray(item.bbox) && item.bbox.length === 4;
+                  const valStr = item.value === null || item.value === undefined ? "" : String(item.value);
+                  return `
+                    <tr>
+                      <td>
+                        <div style="font-weight:500;">${escapeHtml(item.label || key)}</div>
+                        <code style="font-size:11.5px;">${escapeHtml(key)}</code>
+                      </td>
+                      <td><span class="badge ${item.source === "Not on Sheet" ? "badge-neutral" : "badge-info"}">${escapeHtml(item.source || "Manual")}</span></td>
+                      <td><span class="badge ${hasBox ? "badge-pass" : "badge-neutral"}">${hasBox ? "Located on Sheet" : "No Box"}</span></td>
+                      <td style="font-size:12px;color:var(--ink-muted);">${escapeHtml(item.location_label || "—")}</td>
+                      <td>
+                        <div style="display:flex;align-items:center;gap:6px;">
+                          <input type="number" step="any" class="input nc-param-val" data-param-key="${escapeHtml(key)}" value="${escapeHtml(valStr)}" style="width:105px;height:32px;" placeholder="Empty" />
+                          <span class="muted" style="font-size:12px;">${escapeHtml(item.unit || "")}</span>
+                        </div>
+                      </td>
+                    </tr>
+                  `;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card compact-banner">
+        <div class="ingest-row">
+          <span class="card-desc">Active Packs: <strong>${Array.from(ncState.selectedPacks).length}</strong> selected &middot; Sheet: <strong>${escapeHtml(p.sheet_size)}</strong> (${p.page_count} page)</span>
+          <button type="button" class="btn btn-primary" id="nc-run-check" ${ncState.running ? "disabled" : ""}>
+            ${ncState.running ? "Evaluating Rules..." : "Run Compliance Check"}
+          </button>
+        </div>
+      </div>
+    `;
+
+    root.querySelector("#nc-back-step1")?.addEventListener("click", () => {
+      ncState.step = 1;
+      render(root);
+    });
+    root.querySelectorAll(".nc-param-val").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const key = inp.dataset.paramKey;
+        const val = inp.value.trim();
+        ncState.parsed.parameters[key].value = val === "" ? null : Number(val);
+      });
+    });
+    root.querySelector("#nc-run-check")?.addEventListener("click", () => runComplianceCheck(root));
+  }
+
+  function render(root) {
+    if (ncState.step === 2 && ncState.parsed) {
+      renderStep2(root);
+    } else {
+      renderStep1(root);
+    }
+  }
+
+  return {
+    mount(root) {
+      loadPacks(root);
+    },
+  };
+}
