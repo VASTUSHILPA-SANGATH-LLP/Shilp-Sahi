@@ -31,13 +31,25 @@
 | [backend/app/api/ingest.py](../backend/app/api/ingest.py) | PDF ingestion control & progress endpoints | `POST /api/ingest/start`, `GET /api/ingest/status` |
 | [backend/app/api/source.py](../backend/app/api/source.py) | Source Viewer search, clause/bbox lookup, page regions, PNG render & draft rule creation | `GET /api/source/sections`, `GET /api/source/search`, `GET /api/source/clause/{clause_id}`, `GET /api/source/page/{page_num}`, `GET /api/source/page/{page_num}/image`, `POST /api/source/create-rule-draft` |
 | [backend/app/api/checklist.py](../backend/app/api/checklist.py) | 23-item architectural pre-check checklist mapped to live SP 7 clauses | `CHECKLIST_ITEMS`, `GET /api/checklist` |
+| [backend/app/api/rules.py](../backend/app/api/rules.py) | Rule Library CRUD, human approval guards, YAML import/export & draft seeding | `GET/POST /api/rules`, `POST /api/rules/seed`, `POST /api/rules/{rule_id}/approve`, `POST /api/rules/{rule_id}/disable`, `GET /api/rules/{rule_id}/versions`, `GET /api/rules/export-yaml`, `POST /api/rules/import-yaml` |
+| [backend/app/api/checks.py](../backend/app/api/checks.py) | File template download, CAD/Excel/PDF inspect & deterministic compliance check runner | `GET /api/checks/template`, `POST /api/checks/inspect`, `POST /api/checks/run`, `GET /api/checks/runs`, `GET /api/checks/runs/{run_id}`, `POST /api/checks/findings/{finding_id}/review`, `GET/POST /api/checks/mapping-templates` |
+| [backend/app/api/settings.py](../backend/app/api/settings.py) | Runtime settings (confidence threshold, ODA path, optional masked LLM config) | `GET /api/settings`, `PUT /api/settings` |
 | [backend/app/ingest/__init__.py](../backend/app/ingest/__init__.py) | PDF ingestion & FTS5 indexing package | — |
 | [backend/app/ingest/extractor.py](../backend/app/ingest/extractor.py) | Figure-first detection, 5-point table validation (no cell storage), PII/header stripping & prose unwrapping | `extract_page_chunk()`, `_is_valid_table()`, `sanitize_line()`, `build_toc_sections()`, `parse_clauses_and_regions()` |
 | [backend/app/ingest/service.py](../backend/app/ingest/service.py) | Hash-cached SQLite FTS5 ingest, clause/bbox search, on-demand PNG rendering & job manager | `ingest_pdf()`, `search_clauses()`, `get_clause_detail()`, `render_page_image()`, `ingest_manager` |
 | [backend/app/rules/__init__.py](../backend/app/rules/__init__.py) | Rule schema, drafting & YAML/SQLite store package | — |
+| [backend/app/rules/models.py](../backend/app/rules/models.py) | Pydantic v2 models for deterministic rules, applicability, targets & human approval | `RuleModel`, `RuleSource`, `AppliesIfCondition`, `RuleTarget`, `RuleApproveRequest`, `RuleCreateRequest`, `RuleUpdateRequest` |
+| [backend/app/rules/store.py](../backend/app/rules/store.py) | SQLite rule store, version audit log, strict approval validation & YAML import/export | `list_rules()`, `create_rule()`, `update_rule()`, `approve_rule()`, `disable_rule()`, `export_rules_yaml()`, `import_rules_yaml()` |
+| [backend/app/rules/seeder.py](../backend/app/rules/seeder.py) | Idempotent seeder creating 39 unapproved `DRAFT` rules (`threshold=None`) linked to NBC & local checks | `DRAFT_RULE_SPECS`, `seed_draft_rules()` |
 | [backend/app/rules/drafter.py](../backend/app/rules/drafter.py) | Prose requirement cue extraction & safe DRAFT rule builder (no thresholds on table/figure clauses) | `PROSE_OPERATOR_PATTERNS`, `extract_prose_requirement_cue()`, `build_draft_rule_from_clause()` |
-| [backend/app/parsers/__init__.py](../backend/app/parsers/__init__.py) | Excel, DXF/DWG, and vector PDF parsers package (Phase 3) | — |
-| [backend/app/engine/__init__.py](../backend/app/engine/__init__.py) | Deterministic compliance rule evaluator package (Phase 3) | — |
+| [backend/app/parsers/__init__.py](../backend/app/parsers/__init__.py) | Excel, DXF/DWG, and vector PDF parsers package | — |
+| [backend/app/parsers/models.py](../backend/app/parsers/models.py) | Normalized extracted project facts, findings, rule coverage & run output models | `FactValue`, `ProjectAttributes`, `ProjectFacts`, `Finding`, `RuleCoverageItem`, `CheckRunResult` |
+| [backend/app/parsers/units.py](../backend/app/parsers/units.py) | Deterministic unit normalizer (`mm/cm/m/ft/in`, `sqm/sqft`, `L/kL/m3`, `min/hr`) & `ParserError` | `ParserError`, `convert_value()`, `parse_numeric_with_unit()`, `parse_bool_value()` |
+| [backend/app/parsers/excel_parser.py](../backend/app/parsers/excel_parser.py) | Standardized `Input template.xlsx` generator, fuzzy inspector & multi-sheet parser | `generate_template_bytes()`, `inspect_excel()`, `parse_excel()` |
+| [backend/app/parsers/dxf_parser.py](../backend/app/parsers/dxf_parser.py) | `ezdxf` layer/polyline/block parser & optional ODA File Converter `.dwg` bridge | `find_oda_converter()`, `convert_dwg_to_dxf()`, `inspect_dxf()`, `parse_dxf()` |
+| [backend/app/parsers/pdf_parser.py](../backend/app/parsers/pdf_parser.py) | Beta vector-PDF extractor capping every fact at `confidence <= 0.5` | `PDF_MAX_CONFIDENCE`, `inspect_pdf_drawing()`, `parse_pdf_drawing()` |
+| [backend/app/engine/__init__.py](../backend/app/engine/__init__.py) | Deterministic compliance rule evaluator package | — |
+| [backend/app/engine/evaluator.py](../backend/app/engine/evaluator.py) | Deterministic rule engine (`PASS`/`FAIL`/`REVIEW_REQUIRED`/`INSUFFICIENT_DATA`/`NOT_APPLICABLE`) + rule coverage | `evaluate_project()` |
 | [backend/app/report/__init__.py](../backend/app/report/__init__.py) | Excel report generator (`openpyxl`) package (Phase 5) | — |
 | [backend/app/llm/__init__.py](../backend/app/llm/__init__.py) | Optional LLM adapter package (Phase 6) | — |
 
@@ -47,6 +59,8 @@
 |---|---|
 | [backend/tests/test_health.py](../backend/tests/test_health.py) | Verifies `/api/health`, `/` HTML shell, and static CSS/JS serving. |
 | [backend/tests/test_ingest_source.py](../backend/tests/test_ingest_source.py) | Tests table/figure exclusion, watermark/email/IP stripping, highlight bboxes, visual filter, and rule drafting. |
+| [backend/tests/test_rules_engine.py](../backend/tests/test_rules_engine.py) | Tests 35+ seeded DRAFT rules, approval guards, version history, YAML round-trip, all operators/statuses & secret masking. |
+| [backend/tests/test_parsers.py](../backend/tests/test_parsers.py) | Tests Excel/DXF compliant & violation runs (<10s / <60s), missing ODA `.dwg` handling, corrupt files & vector PDF confidence cap. |
 
 ---
 
@@ -90,6 +104,7 @@
 | `data/reports/` *(runtime)* | Generated Excel compliance reports (`.xlsx`). |
 | `data/outputs/` *(runtime)* | Generated full annotated PDF (`annotated_nbc_full.pdf`). |
 | `logs/app.log` *(runtime)* | Structured JSON rotating application logs. |
-| `samples/` | Synthetic Excel/DXF compliance test fixtures (Phase 3+). |
+| `samples/` | Synthetic fixtures (`sample_compliant.xlsx`, `sample_violations.xlsx`, `sample_compliant.dxf`, `sample_violations.dxf`, `sample_vector_beta.pdf`). |
+| [scripts/generate_samples.py](../scripts/generate_samples.py) | Reproducible generator creating synthetic Excel, DXF, and vector PDF compliance test fixtures in `samples/`. |
 | [scripts/export_annotated_pdf.py](../scripts/export_annotated_pdf.py) | Standalone CLI script drawing dashed table/figure overlays onto `data/outputs/annotated_nbc_full.pdf`. |
 | `../sp7_2026_nbc.pdf` *(external, not in git)* | Source BIS NBC 2026 (SP 7, Vol 1 & 2, 2,999 pages, 125.5 MB). |

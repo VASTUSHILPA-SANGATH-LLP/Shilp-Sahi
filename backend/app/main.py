@@ -7,7 +7,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api.checklist import router as checklist_router
+from .api.checks import router as checks_router
 from .api.ingest import router as ingest_router
+from .api.rules import router as rules_router
+from .api.settings import router as settings_router
 from .api.source import router as source_router
 from .config import DATA_DIR, FRONTEND_DIR, FRONTEND_STATIC_DIR, ensure_dirs, find_default_pdf
 from .db.database import init_db, db_session
@@ -47,6 +50,9 @@ app.add_middleware(
 app.include_router(ingest_router)
 app.include_router(source_router)
 app.include_router(checklist_router)
+app.include_router(rules_router)
+app.include_router(checks_router)
+app.include_router(settings_router)
 
 
 @app.exception_handler(Exception)
