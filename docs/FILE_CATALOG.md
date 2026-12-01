@@ -1,0 +1,79 @@
+# NBC 2026 Compliance Checker — Project File Catalog
+
+> **AI Navigation Index:** Read this file first to locate modules, endpoints, tests, docs, and frontend assets without scanning the whole directory tree. Update this catalog whenever files are added, moved, or deleted.
+
+---
+
+## Repository Root (`nbc-checker/`)
+
+| Path | Type | Purpose |
+|---|---|---|
+| [AGENTS.md](../AGENTS.md) | AI Rule | Workspace rule instructing AI agents to consult and maintain `docs/FILE_CATALOG.md` and follow project constraints. |
+| [Start.bat](../Start.bat) | Launcher | Windows 11 launcher: creates `.venv` on first run, installs `backend/requirements.txt`, starts Uvicorn on `127.0.0.1:8000`, opens browser. |
+| [Stop.bat](../Stop.bat) | Launcher | Stops the local server listening on port `8000`. |
+| [README.md](../README.md) | Docs | Quick-start guide for architects (non-programmers). |
+| [pyproject.toml](../pyproject.toml) | Config | Pytest configuration (`pythonpath = ["backend"]`, `testpaths = ["backend/tests"]`). |
+| [.gitignore](../.gitignore) | Git | Excludes `.venv`, `__pycache__`, SQLite runtime DBs, logs, uploads, reports, secrets, and `*.pdf`. |
+
+---
+
+## Backend (`backend/`)
+
+| Path | Purpose | Key Symbols / Endpoints |
+|---|---|---|
+| [backend/requirements.txt](../backend/requirements.txt) | Pinned Python 3.13 dependencies | `fastapi==0.136.1`, `uvicorn==0.47.0`, `pydantic==2.13.3`, `pymupdf==1.26.7`, `openpyxl==3.1.5`, `pandas==2.3.2`, `ezdxf==1.4.5`, `pyyaml==6.0.3`, `httpx==0.28.1`, `pytest==9.0.2` |
+| [backend/app/__init__.py](../backend/app/__init__.py) | Package marker | — |
+| [backend/app/config.py](../backend/app/config.py) | Path resolution & PDF auto-discovery | `ROOT_DIR`, `DB_PATH`, `TOC_PATH`, `LOG_PATH`, `FRONTEND_DIR`, `ensure_dirs()`, `find_default_pdf()` |
+| [backend/app/logging_config.py](../backend/app/logging_config.py) | Structured JSON rotating file logger (`logs/app.log`) + console logger | `JsonFormatter`, `setup_logging()`, `logger` |
+| [backend/app/main.py](../backend/app/main.py) | FastAPI entrypoint, static UI serving, global error handler | `app`, `lifespan`, `GET /api/health`, `GET /`, `GET /{full_path}` |
+| [backend/app/db/database.py](../backend/app/db/database.py) | SQLite + FTS5 schema and WAL session helper | `SCHEMA_SQL`, `get_connection()`, `db_session()`, `init_db()` |
+| [backend/app/api/__init__.py](../backend/app/api/__init__.py) | API router package (Phase 2+ routers) | — |
+| [backend/app/ingest/__init__.py](../backend/app/ingest/__init__.py) | PDF ingestion & FTS5 indexing package (Phase 2) | — |
+| [backend/app/rules/__init__.py](../backend/app/rules/__init__.py) | Rule schema, drafting & YAML/SQLite store package (Phase 3) | — |
+| [backend/app/parsers/__init__.py](../backend/app/parsers/__init__.py) | Excel, DXF/DWG, and vector PDF parsers package (Phase 3) | — |
+| [backend/app/engine/__init__.py](../backend/app/engine/__init__.py) | Deterministic compliance rule evaluator package (Phase 3) | — |
+| [backend/app/report/__init__.py](../backend/app/report/__init__.py) | Excel report generator (`openpyxl`) package (Phase 5) | — |
+| [backend/app/llm/__init__.py](../backend/app/llm/__init__.py) | Optional LLM adapter package (Phase 6) | — |
+
+### Tests (`backend/tests/`)
+
+| Path | Purpose |
+|---|---|
+| [backend/tests/test_health.py](../backend/tests/test_health.py) | Verifies `/api/health`, `/` HTML shell, and static CSS/JS serving. |
+
+---
+
+## Frontend (`frontend/` — Option B Zero-Build Static Web UI)
+
+| Path | Purpose | Key Exports / Responsibilities |
+|---|---|---|
+| [frontend/index.html](../frontend/index.html) | Single-page workspace shell | Sidebar navigation, status footer, main view root, toast container. |
+| [frontend/static/css/styles.css](../frontend/static/css/styles.css) | Self-contained light architectural design system | Layout grid, cards, buttons, badges, responsive rules (100% offline, no CDN). |
+| [frontend/static/js/icons.js](../frontend/static/js/icons.js) | Inline SVG icon set | `ICONS` (`building`, `newCheck`, `results`, `rules`, `source`, `reports`, `settings`). |
+| [frontend/static/js/api.js](../frontend/static/js/api.js) | Fetch wrapper & toast notifications | `apiFetch()`, `showToast()`. |
+| [frontend/static/js/app.js](../frontend/static/js/app.js) | Navigation state, health polling, view rendering | `NAV_ITEMS`, `state`, `render()`, `refreshHealth()`. |
+
+---
+
+## Documentation (`docs/`)
+
+| Path | Purpose |
+|---|---|
+| [docs/FILE_CATALOG.md](FILE_CATALOG.md) | This master file-system catalog for rapid navigation. |
+| [docs/PDF_FINDINGS.md](PDF_FINDINGS.md) | Phase 0 probe report on `sp7_2026_nbc.pdf` (UTF-8 checks, page ranges, topic audit, table counts, timings, ingestion strategy). |
+| [docs/ASSUMPTIONS.md](ASSUMPTIONS.md) | Logged architectural decisions (directory placement, NBC 2026 scope, Python 3.13 wheels, Option B UI, DWG/PDF degradation). |
+
+---
+
+## Data, Logs, Samples & External Inputs
+
+| Path | Purpose |
+|---|---|
+| [data/toc.json](../data/toc.json) | Extracted 2,254-entry bookmark hierarchy and page ranges from `sp7_2026_nbc.pdf`. |
+| `data/nbc_checker.db` *(runtime)* | SQLite database (pages, sections, clauses, `clauses_fts`, `pdf_tables`, `rules`, `check_runs`, `findings`, `app_settings`). |
+| `data/cache/pages/` *(runtime)* | On-demand rendered PNG cache of NBC PDF pages for Source Viewer. |
+| `data/uploads/` *(runtime)* | Uploaded project Excel / DXF / PDF files. |
+| `data/reports/` *(runtime)* | Generated Excel compliance reports (`.xlsx`). |
+| `logs/app.log` *(runtime)* | Structured JSON rotating application logs. |
+| `samples/` | Synthetic Excel/DXF compliance test fixtures (Phase 3+). |
+| `../sp7_2026_nbc.pdf` *(external, not in git)* | Source BIS NBC 2026 (SP 7, Vol 1 & 2, 2,999 pages, 125.5 MB). |
