@@ -12,10 +12,11 @@ What it does
           measurements, blocks and attributes, closed polylines (rooms) with areas,
           arcs, circles, hatches, per-layer extents. "Deep" mode adds every line and vertex.
 - It writes one JSON per drawing (same folder structure), plus:
-    manifest.json   one record per file (status, errors, counts)
-    catalog.json    sheets grouped by building, DWG paired with PDF
-    all_text.jsonl  every piece of text from every file (one JSON per line), searchable
-    full_dump.json  combined single JSON with manifest, catalog, and all extracted files
+    manifest.json        one record per file (status, errors, counts)
+    catalog.json         sheets grouped by building, DWG paired with PDF, views per sheet
+    all_text.jsonl       every piece of text from every file (one JSON per line), searchable
+    full_dump.json       combined single JSON with manifest, catalog, and all extracted files
+    TENDER_OVERVIEW.md   factual per-package inventory, DWG counts, schedules, keyword census
 - Everything stays on this computer. Nothing is sent anywhere.
 """
 
@@ -81,17 +82,61 @@ def hexcolor(c: Any) -> str | None:
         return None
 
 
-def find_oda(override: str | None = None) -> str | None:
+JUNK_NAMES = {".ds_store", "thumbs.db", "desktop.ini"}
+
+
+def is_junk_path(path: Path) -> bool:
+    """Return True for macOS/Windows metadata junk files and __MACOSX folders."""
+    if any(part == "__MACOSX" for part in path.parts):
+        return True
+    name = path.name
+    return name.startswith("._") or name.lower() in JUNK_NAMES
+
+
+def _valid_exe(path: Path | None) -> Path | None:
+    return path if (path is not None and path.is_file() and path.suffix.lower() == ".exe") else None
+
+
+def resolve_lnk(lnk_path: Path) -> Path | None:
+    """Resolve a Windows .lnk shortcut via PowerShell WScript.Shell TargetPath."""
+    if os.name != "nt" or not lnk_path.is_file():
+        return None
+    escaped = str(lnk_path).replace("'", "''")
+    cmd = [
+        "powershell", "-NoProfile", "-Command",
+        f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{escaped}'); if($s.TargetPath){{$s.TargetPath}}",
+    ]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False, creationflags=flags)
+        target = (proc.stdout or "").strip()
+        return Path(target) if target else None
+    except Exception:
+        return None
+
+
+def find_oda(override: str | None = None) -> tuple[str | None, str]:
+    ignored_note = ""
+    if override and override.strip():
+        raw = override.strip().strip('"')
+        cand = Path(raw)
+        if cand.suffix.lower() == ".lnk" and cand.is_file():
+            resolved = resolve_lnk(cand)
+            if resolved is not None:
+                cand = resolved
+        valid = _valid_exe(cand)
+        if valid:
+            return str(valid), f"Using specified ODA path: {valid}"
+        ignored_note = f"Ignored invalid/non-exe ODA path ({raw}). "
+
     cands: list[Path] = []
-    if override:
-        cands.append(Path(override.strip().strip('"')))
     if DB_PATH.is_file():
         try:
             conn = sqlite3.connect(str(DB_PATH))
             row = conn.execute("SELECT value FROM app_settings WHERE key='oda_converter_path'").fetchone()
             conn.close()
             if row and row[0]:
-                cands.append(Path(str(row[0]).strip()))
+                cands.append(Path(str(row[0]).strip().strip('"')))
         except Exception:
             pass
     for name in ("ODAFileConverter", "ODAFileConverter.exe"):
@@ -102,9 +147,10 @@ def find_oda(override: str | None = None) -> str | None:
         if base.exists():
             cands.extend(base.rglob("ODAFileConverter.exe"))
     for c in cands:
-        if c.is_file():
-            return str(c)
-    return None
+        valid = _valid_exe(c)
+        if valid:
+            return str(valid), f"{ignored_note}Auto-detected ODA path: {valid}"
+    return None, f"{ignored_note}ODAFileConverter.exe not found in Program Files."
 
 
 def dwg_to_dxf(dwg: Path, workdir: Path, oda: str) -> Path:
@@ -414,7 +460,88 @@ def extract_dxf(path: Path, deep: bool) -> tuple[dict[str, Any], list[dict[str, 
 # folder walking, classification, catalog
 # ----------------------------------------------------------------------------
 PKG_RE = re.compile(r"^\s*(\d{1,2})\s*[-\u2013.]\s*(.+?)\s*$")
-SHEET_RE = re.compile(r"\bA\d+\.\d+\b", re.I)
+SHEET_RE = re.compile(r"A\d+(?:\.\d+)+\b", re.I)
+
+_FLOOR_VIEW_RE = re.compile(
+    r"\b(?:(?:LOWER|UPPER)\s+GROUND|GROUND|FIRST|SECOND|THIRD|FOURTH|FIFTH|SIXTH|SEVENTH|EIGHTH|NINTH|TENTH|"
+    r"\d+(?:ST|ND|RD|TH)|TYPICAL|TERRACE|ROOF|STILT|MEZZANINE|PODIUM|BASEMENT(?:\s*\d+)?|PARKING|FOUNDATION|PLINTH)"
+    r"(?:\s*(?:&|AND|/)\s*(?:GROUND|FIRST|SECOND|THIRD|FOURTH|FIFTH|\d+(?:ST|ND|RD|TH)|TYPICAL|TERRACE|ROOF|BASEMENT(?:\s*\d+)?))*"
+    r"\s+FLOOR\s+PLAN\b|\b(?:TERRACE|ROOF)\s+PLAN\b",
+    re.I,
+)
+_ELEV_VIEW_RE = re.compile(
+    r"\bELEVATION\s*(?:[-:]\s*)?(?:\d{1,3}|[A-Z])\b|"
+    r"\b(?:FRONT|REAR|BACK|LEFT|RIGHT|SIDE|NORTH|SOUTH|EAST|WEST|NORTH[- ]?EAST|NORTH[- ]?WEST|SOUTH[- ]?EAST|SOUTH[- ]?WEST)\s+ELEVATION\b",
+    re.I,
+)
+_SECT_VIEW_RE = re.compile(
+    r"\bSECTION\s*(?:[-:]\s*)?(?:\d{1,3}|[A-Z]{1,2}\s*-\s*[A-Z]{1,2}|[A-Z]{2})\b|"
+    r"\b(?:CROSS|LONGITUDINAL)\s+SECTION\b",
+    re.I,
+)
+_SCHEDULE_RE = re.compile(
+    r"\b(?:[A-Z][A-Z0-9/& -]{1,32}\s+SCH?EDULE|SCH?EDULE\s+OF\s+[A-Z][A-Z0-9/& -]{1,32})\b",
+    re.I,
+)
+CENSUS_KEYWORDS: tuple[str, ...] = (
+    "STAIR", "STAIRCASE", "LIFT", "EXIT", "FIRE", "TOILET", "WC", "URINAL",
+    "BASIN", "CORRIDOR", "PASSAGE", "LOBBY", "RAMP", "REFUGE", "FIRE DOOR",
+)
+_CENSUS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    (kw, re.compile(r"\b" + (r"FIRE\s+DOOR" if kw == "FIRE DOOR" else re.escape(kw)) + r"\b", re.I))
+    for kw in CENSUS_KEYWORDS
+]
+
+
+def _norm_title(raw: str) -> str:
+    words = []
+    for tok in clean(raw).split():
+        if tok.isdigit() or re.fullmatch(r"[A-Za-z](?:-[A-Za-z])+", tok) or len(tok) == 1:
+            words.append(tok.upper())
+        else:
+            words.append(tok.capitalize())
+    return " ".join(words)
+
+
+def extract_views(texts: list[dict[str, Any]]) -> list[str]:
+    seen: dict[str, str] = {}
+    for item in texts:
+        t = clean(item.get("text", ""))
+        if not t or len(t) > 100:
+            continue
+        for pat in (_FLOOR_VIEW_RE, _ELEV_VIEW_RE, _SECT_VIEW_RE):
+            for m in pat.finditer(t):
+                v = _norm_title(m.group(0))
+                k = v.lower()
+                if k not in seen:
+                    seen[k] = v
+    return list(seen.values())
+
+
+def extract_schedules(texts: list[dict[str, Any]]) -> list[str]:
+    seen: dict[str, str] = {}
+    skip_words = (" ARE ", " SHALL ", " IN SCHEDULE", " AS PER ", " REFER ")
+    for item in texts:
+        t = clean(item.get("text", ""))
+        if not t or len(t) > 70 or any(sw in f" {t.upper()} " for sw in skip_words):
+            continue
+        for m in _SCHEDULE_RE.finditer(t):
+            s = _norm_title(m.group(0))
+            k = s.lower()
+            if k not in seen:
+                seen[k] = s
+    return list(seen.values())
+
+
+def count_keywords(texts: list[dict[str, Any]]) -> dict[str, int]:
+    blob = "\n".join(clean(t.get("text", "")) for t in texts if t.get("text"))
+    return {kw: len(pat.findall(blob)) for kw, pat in _CENSUS_PATTERNS}
+
+
+def pkg_label(package_no: str | None, package: str | None) -> str:
+    if package_no and package:
+        return f"{package_no} {package}"
+    return package or "(no package folder)"
 
 
 def classify(rel: Path, root_name: str) -> dict[str, Any]:
@@ -425,6 +552,9 @@ def classify(rel: Path, root_name: str) -> dict[str, Any]:
         m = PKG_RE.match(p)
         if m and package is None:
             package_no, package, pkg_index = m.group(1), m.group(2), i
+    if package is None:
+        package = root_name
+        pkg_index = 0
     for i, p in enumerate(parts):
         if i == pkg_index:
             continue
@@ -440,6 +570,14 @@ def classify(rel: Path, root_name: str) -> dict[str, Any]:
         elif u in ("PDF", "PDFS"):
             fmt = "pdf"
     stem = rel.stem
+    if category is None:
+        su = stem.upper()
+        if re.search(r"FLOOR\s*PLAN", su):
+            category = "floor_plans"
+        elif "ELEVATION" in su:
+            category = "elevations"
+        elif "SECTION" in su:
+            category = "sections"
     m = SHEET_RE.search(stem)
     return {"package_no": package_no, "package": package, "category": category, "folder_format": fmt,
             "sheet_no": m.group(0).upper() if m else None,
@@ -451,9 +589,11 @@ def discover(root: Path) -> list[Path]:
     files: list[Path] = []
     for dp, dns, fs in os.walk(root):
         dpath = Path(dp).resolve()
-        dns[:] = [d for d in dns if (dpath / d) != out_resolved]
+        dns[:] = [d for d in dns if d != "__MACOSX" and (dpath / d) != out_resolved]
         for f in fs:
-            files.append(Path(dp) / f)
+            p = Path(dp) / f
+            if not is_junk_path(p):
+                files.append(p)
     return sorted(files, key=lambda p: str(p).lower())
 
 
@@ -467,16 +607,110 @@ def summarize(kind: str, data: dict[str, Any]) -> str:
             f"{s['closed_polylines']} closed polylines, {s['inserts']} blocks")
 
 
+def write_tender_overview(out_dir: Path, root: Path, by_pkg: dict[str, list[dict[str, Any]]],
+                          details: dict[tuple, dict[str, Any]], oda_msg: str) -> None:
+    lines: list[str] = [
+        "# TENDER OVERVIEW",
+        "",
+        f"- Scanned Folder: `{root}`",
+        f"- Generated At: {datetime.now().isoformat(timespec='seconds')}",
+        f"- ODA Status: {oda_msg}",
+        "",
+    ]
+
+    for pname, plist in by_pkg.items():
+        lines.append(f"## Package: {pname}")
+        lines.append("")
+
+        lines.append("### Sheets Present and Missing")
+        lines.append("")
+        for cat_key, cat_title in (
+            ("floor_plans", "Floor Plans"),
+            ("elevations", "Elevations"),
+            ("sections", "Sections"),
+            (None, "Other / Uncategorized"),
+        ):
+            cat_sheets = [s for s in plist if s.get("category") == cat_key]
+            if cat_key is None and not cat_sheets:
+                continue
+            lines.append(f"#### {cat_title}")
+            if not cat_sheets:
+                lines.append("- None (0 sheets found; both DWG and PDF missing)")
+                lines.append("")
+                continue
+            dwg_present = sum(1 for s in cat_sheets if s.get("dwg"))
+            dwg_missing = len(cat_sheets) - dwg_present
+            pdf_present = sum(1 for s in cat_sheets if s.get("pdf"))
+            pdf_missing = len(cat_sheets) - pdf_present
+            lines.append(
+                f"- Count: {len(cat_sheets)} sheet(s) | DWG present: {dwg_present}, DWG missing: {dwg_missing} | "
+                f"PDF present: {pdf_present}, PDF missing: {pdf_missing}"
+            )
+            lines.append("")
+            lines.append("| Sheet | Title | DWG | PDF | Drawing Numbers | Scale | Views |")
+            lines.append("|---|---|---|---|---|---|---|")
+            for s in cat_sheets:
+                d = details[s["_key"]]
+                lines.append(
+                    f"| {s.get('sheet_no') or '-'} | {s.get('title_from_file') or '-'} | "
+                    f"{'Present (`' + s['dwg'] + '`)' if s.get('dwg') else 'MISSING'} | "
+                    f"{'Present (`' + s['pdf'] + '`)' if s.get('pdf') else 'MISSING'} | "
+                    f"{', '.join(d['drawing_numbers']) or '-'} | "
+                    f"{', '.join(d['scales']) or '-'} | "
+                    f"{', '.join(s.get('views') or []) or '-'} |"
+                )
+            lines.append("")
+
+        lines.append("### DWG Counts")
+        lines.append("")
+        dwg_rows = [row for s in plist for row in details[s["_key"]]["dwg_rows"]]
+        if not dwg_rows:
+            lines.append("- No DWG/DXF extracted in this package.")
+        else:
+            lines.append("| DWG/DXF File | Closed Polylines | Text Items | Dimensions | Layers |")
+            lines.append("|---|---:|---:|---:|---:|")
+            for row in dwg_rows:
+                lines.append(
+                    f"| `{row['file']}` | {row['closed_polylines']} | {row['text']} | "
+                    f"{row['dimensions']} | {row['layers']} |"
+                )
+        lines.append("")
+
+        lines.append("### Schedules by Sheet")
+        lines.append("")
+        lines.append("| Sheet | Schedules |")
+        lines.append("|---|---|")
+        for s in plist:
+            d = details[s["_key"]]
+            label = s.get("sheet_no") or s.get("title_from_file") or "-"
+            lines.append(f"| {label} ({s.get('title_from_file')}) | {', '.join(d['schedules']) or '-'} |")
+        lines.append("")
+
+        lines.append("### Keyword Census per Sheet")
+        lines.append("")
+        lines.append("| Sheet | " + " | ".join(CENSUS_KEYWORDS) + " |")
+        lines.append("|---|" + "|".join("---:" for _ in CENSUS_KEYWORDS) + "|")
+        for s in plist:
+            d = details[s["_key"]]
+            kc = count_keywords(d["texts"])
+            label = f"{s.get('sheet_no') or '-'} ({s.get('title_from_file')})"
+            lines.append("| " + label + " | " + " | ".join(str(kc[kw]) for kw in CENSUS_KEYWORDS) + " |")
+        lines.append("")
+
+    (out_dir / "TENDER_OVERVIEW.md").write_text("\n".join(lines), encoding="utf-8")
+
+
 def run_job(job_id: str, root: Path, deep: bool, oda_override: str | None, cleanup: Path | None) -> None:
     job = JOBS[job_id]
     out_dir: Path = job["out_dir"]
     try:
         files = discover(root)
         job["total"] = len(files)
-        oda = find_oda(oda_override)
-        job["oda"] = oda
+        oda, oda_msg = find_oda(oda_override)
+        job["oda"], job["oda_message"] = oda, oda_msg
         manifest: list[dict[str, Any]] = []
         sheets: dict[tuple, dict[str, Any]] = {}
+        details: dict[tuple, dict[str, Any]] = {}
         text_path = out_dir / "all_text.jsonl"
         text_count = 0
         with text_path.open("w", encoding="utf-8") as tf:
@@ -499,7 +733,7 @@ def run_job(job_id: str, root: Path, deep: bool, oda_override: str | None, clean
                             data, texts = extract_dxf(path, deep)
                         else:
                             if not oda:
-                                raise RuntimeError("ODA File Converter not found. Install it, or give its path, or save the drawing as DXF.")
+                                raise RuntimeError(oda_msg)
                             with tempfile.TemporaryDirectory() as tmp:
                                 dxf = dwg_to_dxf(path, Path(tmp), oda)
                                 data, texts = extract_dxf(dxf, deep)
@@ -524,19 +758,49 @@ def run_job(job_id: str, root: Path, deep: bool, oda_override: str | None, clean
                     key = (cls["package_no"], cls["package"], cls["category"], cls["pair_key"])
                     sh = sheets.setdefault(key, {"package_no": cls["package_no"], "package": cls["package"],
                                                  "category": cls["category"], "sheet_no": cls["sheet_no"],
-                                                 "title_from_file": path.stem, "dwg": None, "pdf": None})
+                                                 "title_from_file": path.stem, "dwg": None, "pdf": None, "views": []})
+                    d = details.setdefault(key, {"texts": [], "drawing_numbers": [], "scales": [],
+                                                 "schedules": [], "dwg_rows": []})
                     sh["dwg" if kind == "dwg" else "pdf"] = rec["path"]
+                    d["texts"].extend(texts)
+                    for v in extract_views(texts):
+                        if v.lower() not in {x.lower() for x in sh["views"]}:
+                            sh["views"].append(v)
+                    for sc in extract_schedules(texts):
+                        if sc.lower() not in {x.lower() for x in d["schedules"]}:
+                            d["schedules"].append(sc)
+                    blob = "\n".join(clean(t.get("text", "")) for t in texts)
+                    for dn in _DRAWNO.findall(blob):
+                        if dn not in d["drawing_numbers"]:
+                            d["drawing_numbers"].append(dn)
+                    for scl in (re.sub(r"\s", "", s) for s in _SCALE.findall(blob)):
+                        if scl not in d["scales"]:
+                            d["scales"].append(scl)
                     if kind == "pdf" and data:
                         sh["pdf_hints"] = data["hints"]
                     if kind == "dwg" and data:
                         sh["dwg_summary"] = data["summary"]
+                        sm = data["summary"]
+                        d["dwg_rows"].append({
+                            "file": rec["path"],
+                            "closed_polylines": sm["closed_polylines"],
+                            "text": sm["text"],
+                            "dimensions": sm["dimensions"],
+                            "layers": len(data["layers"]),
+                        })
                 job["done"] = idx + 1
-        for sh in sheets.values():
+        for key, sh in sheets.items():
             sh["status"] = "paired" if sh["dwg"] and sh["pdf"] else ("dwg_only" if sh["dwg"] else "pdf_only")
-        by_pkg: dict[str, Any] = {}
+            sh["_key"] = key
+        by_pkg: dict[str, list[dict[str, Any]]] = {}
         for sh in sheets.values():
-            k = f"{sh['package_no'] or '--'} {sh['package'] or '(no package folder)'}"
-            by_pkg.setdefault(k, []).append(sh)
+            by_pkg.setdefault(pkg_label(sh["package_no"], sh["package"]), []).append(sh)
+
+        write_tender_overview(out_dir, root, by_pkg, details, oda_msg)
+
+        for sh in sheets.values():
+            sh.pop("_key", None)
+
         (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
         (out_dir / "catalog.json").write_text(json.dumps(by_pkg, indent=1, ensure_ascii=False), encoding="utf-8")
 
@@ -569,7 +833,8 @@ def new_job(root: Path, deep: bool, oda: str | None, cleanup: Path | None = None
     out_dir = OUT_ROOT / f"{job_id}_{re.sub(r'[^A-Za-z0-9._-]+', '_', root.name)[:40]}"
     out_dir.mkdir(parents=True, exist_ok=True)
     JOBS[job_id] = {"id": job_id, "state": "running", "root": str(root), "out_dir": out_dir, "deep": deep,
-                    "total": 0, "done": 0, "errors": 0, "texts": 0, "current": "", "manifest": [], "oda": None}
+                    "total": 0, "done": 0, "errors": 0, "texts": 0, "current": "", "manifest": [],
+                    "oda": None, "oda_message": ""}
     threading.Thread(target=run_job, args=(job_id, root, deep, oda, cleanup), daemon=True).start()
     return job_id
 
@@ -627,7 +892,8 @@ async def scan_upload(request: Request) -> dict[str, Any]:
     top = None
     for up, rel in zip(files, paths):
         relp = Path(str(rel).replace("\\", "/"))
-        if not relp.parts or relp.is_absolute() or relp.drive or any(part in ("..", "") for part in relp.parts):
+        if (not relp.parts or relp.is_absolute() or relp.drive
+                or any(part in ("..", "") for part in relp.parts) or is_junk_path(relp)):
             await up.close()
             continue
         top = top or relp.parts[0]
@@ -645,7 +911,7 @@ async def scan_upload(request: Request) -> dict[str, Any]:
 @app.get("/api/status/{job_id}")
 def status(job_id: str) -> dict[str, Any]:
     j = get_job(job_id)
-    return {k: j.get(k) for k in ("id", "state", "root", "total", "done", "errors", "texts", "current", "oda", "fatal", "finished")} | {
+    return {k: j.get(k) for k in ("id", "state", "root", "total", "done", "errors", "texts", "current", "oda", "oda_message", "fatal", "finished")} | {
         "out_dir": str(j["out_dir"]), "manifest": j["manifest"] if j["state"] != "running" else []}
 
 
@@ -688,12 +954,13 @@ def search(job_id: str, q: str, limit: int = 300) -> dict[str, Any]:
 
 @app.get("/api/download/{job_id}/{name}")
 def download(job_id: str, name: str) -> FileResponse:
-    if name not in ("manifest.json", "catalog.json", "all_text.jsonl", "full_dump.json"):
+    if name not in ("manifest.json", "catalog.json", "all_text.jsonl", "full_dump.json", "TENDER_OVERVIEW.md"):
         raise HTTPException(404)
     p = get_job(job_id)["out_dir"] / name
     if not p.is_file():
         raise HTTPException(404, "Not ready yet")
-    return FileResponse(p, filename=name, media_type="application/json")
+    mtype = "text/markdown" if name.endswith(".md") else "application/json"
+    return FileResponse(p, filename=name, media_type=mtype)
 
 
 HTML = r"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Folder Extraction Sandbox</title>
@@ -725,11 +992,13 @@ pre{margin:0;padding:12px;background:#0f172a;color:#e2e8f0;border-radius:6px;ove
 <label style="display:block;margin-top:12px"><b>Option 2: pick a folder in the browser</b></label>
 <div class="row"><input id="pick" type="file" webkitdirectory multiple><button id="go2">Upload and scan</button></div>
 <div class="row"><label><input type="checkbox" id="deep"> Deep mode (every line, every vertex, every vector path: large files)</label>
-<input class="grow" id="oda" type="text" placeholder="Optional: full path to ODAFileConverter.exe"></div>
-<div class="row"><div class="grow bar"><div id="prog"></div></div><span id="msg" class="sub">Ready.</span></div></div>
+<input class="grow" id="oda" type="text" placeholder="Optional: full path to ODAFileConverter.exe or .lnk shortcut"></div>
+<div class="row"><div class="grow bar"><div id="prog"></div></div><span id="msg" class="sub">Ready.</span></div>
+<div id="odamsg" class="sub" style="margin:6px 0 0"></div></div>
 <div id="stats" class="stats"></div>
 <div class="card" id="dl" style="display:none"><div class="row" style="margin:0"><b>Saved to:</b> <code id="outdir"></code>
-<a id="a4" download="full_dump.json"><button>Download Full JSON (full_dump.json)</button></a>
+<a id="a5" download="TENDER_OVERVIEW.md"><button>TENDER_OVERVIEW.md</button></a>
+<a id="a4" download="full_dump.json"><button class="s">full_dump.json</button></a>
 <a id="a1" download="manifest.json"><button class="s">manifest.json</button></a>
 <a id="a2" download="catalog.json"><button class="s">catalog.json</button></a>
 <a id="a3" download="all_text.jsonl"><button class="s">all_text.jsonl</button></a></div></div>
@@ -741,17 +1010,18 @@ pre{margin:0;padding:12px;background:#0f172a;color:#e2e8f0;border-radius:6px;ove
 </div><script>
 const $=id=>document.getElementById(id);let job=null,timer=null,sel=null;
 const esc=s=>String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
-async function start(res){const j=await res.json();if(!res.ok){$("msg").textContent=j.detail||"Failed";return}job=j.job;$("dl").style.display="none";$("dlfile").style.display="none";poll();clearInterval(timer);timer=setInterval(poll,1000)}
+async function start(res){const j=await res.json();if(!res.ok){$("msg").textContent=j.detail||"Failed";return}job=j.job;$("dl").style.display="none";$("dlfile").style.display="none";$("odamsg").textContent="";poll();clearInterval(timer);timer=setInterval(poll,1000)}
 $("go1").onclick=async()=>{$("msg").textContent="Starting...";start(await fetch("/api/scan_path",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:$("path").value,deep:$("deep").checked,oda_path:$("oda").value})}))};
 $("go2").onclick=async()=>{const fl=[...$("pick").files];if(!fl.length){$("msg").textContent="Pick a folder first.";return}
 const fd=new FormData();fl.forEach(f=>{fd.append("files",f,f.name);fd.append("paths",f.webkitRelativePath||f.name)});fd.append("deep",$("deep").checked?"1":"0");fd.append("oda_path",$("oda").value);
 $("msg").textContent="Uploading "+fl.length+" files...";start(await fetch("/api/scan_upload",{method:"POST",body:fd}))};
 async function poll(){const s=await (await fetch("/api/status/"+job)).json();const pct=s.total?Math.round(100*s.done/s.total):0;$("prog").style.width=pct+"%";
 $("msg").textContent=s.state==="running"?`${s.done}/${s.total}  ${s.current}`:(s.state==="failed"?"Failed: "+s.fatal:"Done "+s.finished);
+if(s.oda_message){$("odamsg").textContent=s.oda_message}
 $("stats").innerHTML=[["Files",s.total],["Done",s.done],["Errors",s.errors],["Text items",s.texts],["ODA",s.oda?"found":"not found"]].map(([k,v])=>`<div class="stat"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("");
-if(s.state!=="running"){clearInterval(timer);if(s.state==="done"){$("dl").style.display="block";$("outdir").textContent=s.out_dir;["manifest.json","catalog.json","all_text.jsonl","full_dump.json"].forEach((n,i)=>$("a"+(i+1)).href=`/api/download/${job}/${n}`);
+if(s.state!=="running"){clearInterval(timer);if(s.state==="done"){$("dl").style.display="block";$("outdir").textContent=s.out_dir;["manifest.json","catalog.json","all_text.jsonl","full_dump.json","TENDER_OVERVIEW.md"].forEach((n,i)=>$("a"+(i+1)).href=`/api/download/${job}/${n}`);
 render(s.manifest);fetch(`/api/download/${job}/catalog.json`).then(r=>r.ok?r.text():"").then(t=>$("cat").textContent=t.slice(0,60000)||"")}}}
-function render(m){let h="",last=null;m.forEach(r=>{const g=(r.package_no||"--")+" "+(r.package||"(no package folder)");if(g!==last){h+=`<tr class="g"><td colspan="3">${esc(g)}</td></tr>`;last=g}
+function render(m){let h="",last=null;m.forEach(r=>{const g=r.package_no&&r.package?`${r.package_no} ${r.package}`:(r.package||"(no package folder)");if(g!==last){h+=`<tr class="g"><td colspan="3">${esc(g)}</td></tr>`;last=g}
 h+=`<tr class="f" data-i="${r.index}" data-p="${esc(r.path)}"><td><span class="tag ${esc(r.kind)}">${esc(r.kind)}</span> ${esc(r.path.split("/").slice(-1)[0])}<div class="sub">${esc(r.path)}</div></td><td class="${esc(r.status)}">${esc(r.status)}${r.error?`<div class="sub">${esc(r.error)}</div>`:""}</td><td>${esc(r.summary||"")}</td></tr>`});
 $("files").querySelector("tbody").innerHTML=h;$("files").querySelectorAll("tr.f").forEach(tr=>tr.onclick=()=>{sel=+tr.dataset.i;document.querySelectorAll("tr.sel").forEach(x=>x.classList.remove("sel"));tr.classList.add("sel");$("ft").textContent=tr.dataset.p;$("dlfile").href=`/api/file_raw/${job}?i=${sel}`;$("dlfile").style.display="inline-block";load()})}
 async function load(){if(sel===null)return;const r=await fetch(`/api/file/${job}?i=${sel}&q=${encodeURIComponent($("ff").value)}`);const j=await r.json();$("out").textContent=r.ok?JSON.stringify(j,null,2):(j.detail||"No data")}
