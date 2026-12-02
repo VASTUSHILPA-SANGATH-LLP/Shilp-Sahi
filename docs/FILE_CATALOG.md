@@ -10,6 +10,7 @@
 |---|---|---|
 | [AGENTS.md](../AGENTS.md) | AI Rule | Workspace rule instructing AI agents to consult and maintain `docs/FILE_CATALOG.md` and follow project constraints. |
 | [debug_sandbox.py](../debug_sandbox.py) | Standalone Tool | Single-command FastAPI + HTML sandbox (`127.0.0.1:8010`) to upload PDF/DWG/DXF and inspect raw PyMuPDF + ODA/`ezdxf` extraction output. |
+| [folder_sandbox.py](../folder_sandbox.py) | Standalone Tool | Single-command FastAPI + HTML folder scanner (`127.0.0.1:8011`) walking a full tender folder and dumping per-file JSON, `manifest.json`, `catalog.json`, `all_text.jsonl`, and `full_dump.json`. |
 | [.agents/skills/daily-report/SKILL.md](../.agents/skills/daily-report/SKILL.md) | AI Skill | Instructs the Gemini agent to generate a brief dated 24h PDF work report into `daily_reports/`. |
 | [Start.bat](../Start.bat) | Launcher | Windows 11 launcher: creates `.venv` on first run, installs `backend/requirements.txt`, starts Uvicorn on `127.0.0.1:8000`, opens browser. |
 | [Stop.bat](../Stop.bat) | Launcher | Stops the local server listening on port `8000`. |

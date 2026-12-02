@@ -1,0 +1,770 @@
+"""Folder Extraction Sandbox: walk a whole tender folder and dump EVERYTHING to JSON.
+
+Run from nbc-checker/ with one command:
+    .venv\\Scripts\\python.exe folder_sandbox.py
+
+What it does
+- You give it a folder (type the path, or pick the folder in the browser).
+- It walks every sub-folder, finds every PDF / DWG / DXF, and extracts all it can:
+    PDF : text spans with fonts and boxes, vector-drawing statistics, images, links,
+          annotations, title-block hints (drawing number, scale, dates).
+    DWG/DXF (DWG goes through ODA File Converter): layers, every text, real dimension
+          measurements, blocks and attributes, closed polylines (rooms) with areas,
+          arcs, circles, hatches, per-layer extents. "Deep" mode adds every line and vertex.
+- It writes one JSON per drawing (same folder structure), plus:
+    manifest.json   one record per file (status, errors, counts)
+    catalog.json    sheets grouped by building, DWG paired with PDF
+    all_text.jsonl  every piece of text from every file (one JSON per line), searchable
+    full_dump.json  combined single JSON with manifest, catalog, and all extracted files
+- Everything stays on this computer. Nothing is sent anywhere.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+import webbrowser
+from collections import Counter, defaultdict
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import ezdxf
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse
+
+try:  # newer PyMuPDF
+    import pymupdf as fitz  # type: ignore
+except Exception:  # older PyMuPDF
+    import fitz  # type: ignore
+
+ROOT_DIR = Path(__file__).resolve().parent
+OUT_ROOT = ROOT_DIR / "data" / "outputs" / "folder_dumps"
+DB_PATH = ROOT_DIR / "data" / "nbc_checker.db"
+HOST, PORT = "127.0.0.1", 8011
+SCAN_EXT = {".pdf", ".dwg", ".dxf"}
+
+app = FastAPI(title="Folder Extraction Sandbox")
+JOBS: dict[str, dict[str, Any]] = {}
+
+# ----------------------------------------------------------------------------
+# helpers
+# ----------------------------------------------------------------------------
+_SPACES = dict.fromkeys(map(ord, "\u2009\u00a0\u202f\u2002\u2003\u2004\u2005\u2006\u200a\u200b"), " ")
+
+
+def clean(text: Any) -> str:
+    """Normalise thin/non-breaking spaces and collapse whitespace."""
+    return " ".join(str(text).translate(_SPACES).split())
+
+
+def r(v: Any, n: int = 3) -> float:
+    return round(float(v), n)
+
+
+def hexcolor(c: Any) -> str | None:
+    if not c:
+        return None
+    try:
+        return "#%02x%02x%02x" % tuple(int(round(float(x) * 255)) & 0xFF for x in c[:3])
+    except Exception:
+        return None
+
+
+def find_oda(override: str | None = None) -> str | None:
+    cands: list[Path] = []
+    if override:
+        cands.append(Path(override.strip().strip('"')))
+    if DB_PATH.is_file():
+        try:
+            conn = sqlite3.connect(str(DB_PATH))
+            row = conn.execute("SELECT value FROM app_settings WHERE key='oda_converter_path'").fetchone()
+            conn.close()
+            if row and row[0]:
+                cands.append(Path(str(row[0]).strip()))
+        except Exception:
+            pass
+    for name in ("ODAFileConverter", "ODAFileConverter.exe"):
+        hit = shutil.which(name)
+        if hit:
+            cands.append(Path(hit))
+    for base in (Path(r"C:\Program Files\ODA"), Path(r"C:\Program Files (x86)\ODA")):
+        if base.exists():
+            cands.extend(base.rglob("ODAFileConverter.exe"))
+    for c in cands:
+        if c.is_file():
+            return str(c)
+    return None
+
+
+def dwg_to_dxf(dwg: Path, workdir: Path, oda: str) -> Path:
+    in_dir, out_dir = workdir / "in", workdir / "out"
+    in_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(dwg, in_dir / dwg.name)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    proc = subprocess.run(
+        [oda, str(in_dir), str(out_dir), "ACAD2018", "DXF", "0", "1"],
+        capture_output=True, text=True, timeout=240, check=False, creationflags=flags,
+    )
+    found = list(out_dir.glob("*.dxf"))
+    if not found:
+        raise RuntimeError(f"ODA conversion produced no DXF (exit {proc.returncode}): {proc.stderr.strip()[:300]}")
+    return found[0]
+
+
+# ----------------------------------------------------------------------------
+# PDF extraction
+# ----------------------------------------------------------------------------
+_DRAWNO = re.compile(r"\b[A-Z]{1,4}-[A-Z]{1,4}-[A-Z]?\d+(?:\.\d+)*\b")
+_SCALE = re.compile(r"\b1\s*:\s*\d{1,5}\b")
+_DATE = re.compile(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b")
+_TITLEWORDS = re.compile(r"\b(PLAN|ELEVATION|SECTION|DETAIL|SCHEDULE|LAYOUT)\b")
+
+
+def extract_pdf(path: Path, deep: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    doc = fitz.open(str(path))
+    texts: list[dict[str, Any]] = []
+    try:
+        pages: list[dict[str, Any]] = []
+        all_text: list[str] = []
+        for pno, page in enumerate(doc, start=1):
+            spans, lines = [], []
+            for block in page.get_text("dict").get("blocks", []):
+                if block.get("type", 0) != 0:
+                    continue
+                for line in block.get("lines", []):
+                    parts = []
+                    for sp in line.get("spans", []):
+                        raw = sp.get("text", "")
+                        item = {
+                            "text": raw,
+                            "font": sp.get("font", ""),
+                            "size": r(sp.get("size") or 0, 2),
+                            "color": "#%06x" % (int(sp.get("color") or 0) & 0xFFFFFF),
+                            "bbox": [r(v, 2) for v in (sp.get("bbox") or [0, 0, 0, 0])],
+                        }
+                        if clean(raw) != raw:
+                            item["text_clean"] = clean(raw)
+                        spans.append(item)
+                        parts.append(raw)
+                    ltxt = clean(" ".join(parts))
+                    if ltxt:
+                        lines.append(ltxt)
+                        texts.append({"src": "pdf", "page": pno, "text": ltxt,
+                                      "bbox": [r(v, 2) for v in (line.get("bbox") or [0, 0, 0, 0])]})
+            all_text.extend(lines)
+
+            drawings = page.get_drawings()
+            kinds, stroke, fill, widths = Counter(), Counter(), Counter(), Counter()
+            raw_paths = []
+            for d in drawings:
+                its = Counter(it[0] for it in d.get("items", []))
+                kinds.update(its)
+                stroke[hexcolor(d.get("color"))] += 1
+                fill[hexcolor(d.get("fill"))] += 1
+                widths[round(d.get("width") or 0, 2)] += 1
+                if deep:
+                    rect = d.get("rect")
+                    raw_paths.append({
+                        "rect": [r(rect.x0, 2), r(rect.y0, 2), r(rect.x1, 2), r(rect.y1, 2)] if rect else None,
+                        "type": d.get("type"), "color": hexcolor(d.get("color")),
+                        "fill": hexcolor(d.get("fill")), "width": round(d.get("width") or 0, 2),
+                        "closed": bool(d.get("closePath")), "items": dict(its),
+                    })
+
+            try:
+                images = [{"xref": i.get("xref"), "width": i.get("width"), "height": i.get("height"),
+                           "bbox": [r(v, 2) for v in i.get("bbox", [])]} for i in page.get_image_info(xrefs=True)]
+            except Exception:
+                images = [{"xref": i[0]} for i in page.get_images()]
+            annots = []
+            try:
+                for a in page.annots() or []:
+                    annots.append({"type": a.type[1], "rect": [r(v, 2) for v in a.rect], "content": a.info.get("content", "")})
+            except Exception:
+                pass
+            links = []
+            try:
+                for l in page.get_links():
+                    links.append({"kind": l.get("kind"), "page": l.get("page"), "uri": l.get("uri"),
+                                  "rect": [r(v, 2) for v in l["from"]]})
+            except Exception:
+                pass
+
+            pages.append({
+                "page": pno, "width_pt": r(page.rect.width, 2), "height_pt": r(page.rect.height, 2),
+                "rotation": page.rotation, "span_count": len(spans), "line_count": len(lines),
+                "fonts": sorted({f[3] for f in page.get_fonts()}),
+                "spans": spans,
+                "drawings": {"count": len(drawings), "by_item_type": dict(kinds),
+                             "stroke_colors": {str(k): v for k, v in stroke.most_common(12)},
+                             "fill_colors": {str(k): v for k, v in fill.most_common(12)},
+                             "line_widths": {str(k): v for k, v in sorted(widths.items())[:20]},
+                             **({"paths": raw_paths} if deep else {})},
+                "images": images, "annotations": annots, "links": links,
+            })
+
+        blob = "\n".join(all_text)
+        hints = {
+            "drawing_numbers": sorted(set(_DRAWNO.findall(blob))),
+            "scales": sorted(set(re.sub(r"\s", "", s) for s in _SCALE.findall(blob))),
+            "dates": sorted(set(_DATE.findall(blob))),
+            "title_candidates": [t for t in dict.fromkeys(all_text) if _TITLEWORDS.search(t.upper()) and len(t) < 60][:12],
+        }
+        data = {"metadata": {k: v for k, v in (doc.metadata or {}).items() if v},
+                "page_count": len(doc), "is_encrypted": doc.is_encrypted,
+                "hints": hints, "pages": pages}
+        return data, texts
+    finally:
+        doc.close()
+
+
+# ----------------------------------------------------------------------------
+# DXF extraction
+# ----------------------------------------------------------------------------
+def ent_points(e: Any) -> list[tuple[float, float]]:
+    t = e.dxftype()
+    try:
+        if t == "LINE":
+            return [(e.dxf.start.x, e.dxf.start.y), (e.dxf.end.x, e.dxf.end.y)]
+        if t == "LWPOLYLINE":
+            return [(p[0], p[1]) for p in e.get_points("xy")]
+        if t in ("CIRCLE", "ARC"):
+            c, rad = e.dxf.center, e.dxf.radius
+            return [(c.x - rad, c.y - rad), (c.x + rad, c.y + rad)]
+        if t in ("TEXT", "MTEXT", "INSERT", "POINT"):
+            p = e.dxf.insert if t != "POINT" else e.dxf.location
+            return [(p.x, p.y)]
+        if t == "POLYLINE":
+            return [(v.dxf.location.x, v.dxf.location.y) for v in e.vertices]
+    except Exception:
+        pass
+    return []
+
+
+def shoelace(pts: list[tuple[float, float]]) -> float:
+    s = 0.0
+    for i in range(len(pts)):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % len(pts)]
+        s += x1 * y2 - x2 * y1
+    return abs(s) / 2.0
+
+
+def extract_dxf(path: Path, deep: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    try:
+        doc = ezdxf.readfile(str(path))
+    except Exception:
+        from ezdxf import recover
+        doc, _ = recover.readfile(str(path))
+    msp = doc.modelspace()
+    texts: list[dict[str, Any]] = []
+    per_layer: dict[str, Counter] = defaultdict(Counter)
+    layer_box: dict[str, list[float]] = {}
+    type_counts: Counter = Counter()
+    out: dict[str, list] = {k: [] for k in
+        ("text", "dimensions", "inserts", "polylines", "circles", "arcs", "hatches", "points")}
+    lines: list = []
+    errors: Counter = Counter()
+
+    for e in msp:
+        t = e.dxftype()
+        type_counts[t] += 1
+        layer = str(e.dxf.get("layer", "0") or "0")
+        per_layer[layer][t] += 1
+        for x, y in ent_points(e):
+            b = layer_box.setdefault(layer, [x, y, x, y])
+            b[0], b[1], b[2], b[3] = min(b[0], x), min(b[1], y), max(b[2], x), max(b[3], y)
+        try:
+            if t in ("TEXT", "MTEXT"):
+                p = e.dxf.insert
+                raw = e.plain_text() if t == "MTEXT" else (e.dxf.text or "")
+                item = {"type": t, "layer": layer, "text": clean(raw), "raw": raw if clean(raw) != raw else None,
+                        "xy": [r(p.x), r(p.y)],
+                        "height": r(e.dxf.get("char_height" if t == "MTEXT" else "height", 0) or 0, 2),
+                        "rotation": r(e.dxf.get("rotation", 0) or 0, 1)}
+                if item["raw"] is None:
+                    del item["raw"]
+                out["text"].append(item)
+                if item["text"]:
+                    texts.append({"src": "dwg", "layer": layer, "text": item["text"], "xy": item["xy"]})
+            elif t == "DIMENSION":
+                try:
+                    meas = r(e.get_measurement())
+                except Exception:
+                    am = e.dxf.get("actual_measurement", -1)
+                    meas = r(am) if am is not None and am >= 0 else None
+                override = clean(e.dxf.get("text", "") or "")
+                out["dimensions"].append({
+                    "layer": layer, "dimtype": int(e.dxf.get("dimtype", 0) or 0) & 7,
+                    "measurement": meas,
+                    "text_override": None if override in ("", "<>") else override,
+                    "style": e.dxf.get("dimstyle", ""),
+                    "defpoint": [r(e.dxf.defpoint.x), r(e.dxf.defpoint.y)] if e.dxf.hasattr("defpoint") else None,
+                })
+            elif t == "INSERT":
+                p = e.dxf.insert
+                attribs = {str(getattr(a.dxf, "tag", "")): clean(getattr(a.dxf, "text", "") or "") for a in e.attribs}
+                out["inserts"].append({
+                    "block": e.dxf.name, "layer": layer, "xy": [r(p.x), r(p.y)],
+                    "rotation": r(e.dxf.get("rotation", 0) or 0, 1),
+                    "scale": [r(e.dxf.get("xscale", 1) or 1, 4), r(e.dxf.get("yscale", 1) or 1, 4)],
+                    "attributes": attribs,
+                })
+                for tag, val in attribs.items():
+                    if val:
+                        texts.append({"src": "dwg", "layer": layer, "text": f"{tag}={val}", "xy": [r(p.x), r(p.y)]})
+            elif t == "LWPOLYLINE":
+                pts3 = list(e.get_points("xyb"))
+                pts = [(p[0], p[1]) for p in pts3]
+                closed = bool(e.closed)
+                xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+                length = sum(math.dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1))
+                if closed and len(pts) > 2:
+                    length += math.dist(pts[-1], pts[0])
+                item = {"layer": layer, "closed": closed, "vertices_n": len(pts),
+                        "bbox": [r(min(xs)), r(min(ys)), r(max(xs)), r(max(ys))] if pts else None,
+                        "area": r(shoelace(pts)) if closed and len(pts) > 2 else None,
+                        "length": r(length), "has_bulge": any(abs(p[2]) > 1e-9 for p in pts3)}
+                if deep:
+                    item["vertices"] = [[r(p[0]), r(p[1]), r(p[2], 4)] for p in pts3]
+                out["polylines"].append(item)
+            elif t == "POLYLINE":
+                pts = ent_points(e)
+                closed = bool(e.is_closed)
+                out["polylines"].append({"layer": layer, "closed": closed, "vertices_n": len(pts),
+                                         "area": r(shoelace(pts)) if closed and len(pts) > 2 else None,
+                                         **({"vertices": [[r(x), r(y)] for x, y in pts]} if deep else {})})
+            elif t == "CIRCLE":
+                c = e.dxf.center
+                out["circles"].append({"layer": layer, "center": [r(c.x), r(c.y)], "radius": r(e.dxf.get("radius", 0) or 0)})
+            elif t == "ARC":
+                c = e.dxf.center
+                out["arcs"].append({"layer": layer, "center": [r(c.x), r(c.y)], "radius": r(e.dxf.get("radius", 0) or 0),
+                                    "start_angle": r(e.dxf.get("start_angle", 0) or 0, 2),
+                                    "end_angle": r(e.dxf.get("end_angle", 0) or 0, 2)})
+            elif t == "HATCH":
+                bbox = None
+                try:
+                    pts = []
+                    for path_ in e.paths:
+                        if hasattr(path_, "vertices"):
+                            pts += [(v[0], v[1]) for v in path_.vertices]
+                    if pts:
+                        bbox = [r(min(p[0] for p in pts)), r(min(p[1] for p in pts)),
+                                r(max(p[0] for p in pts)), r(max(p[1] for p in pts))]
+                except Exception:
+                    pass
+                out["hatches"].append({"layer": layer, "pattern": e.dxf.pattern_name, "solid": bool(e.dxf.solid_fill),
+                                       "paths": len(e.paths), "bbox": bbox})
+            elif t == "POINT":
+                p = e.dxf.location
+                out["points"].append({"layer": layer, "xy": [r(p.x), r(p.y)]})
+            elif t == "LINE" and deep:
+                lines.append({"layer": layer, "start": [r(e.dxf.start.x), r(e.dxf.start.y)],
+                              "end": [r(e.dxf.end.x), r(e.dxf.end.y)]})
+        except Exception as exc:  # one bad entity must not stop the file
+            errors[f"{t}: {type(exc).__name__}"] += 1
+
+    layers = []
+    for lay in doc.layers:
+        n = lay.dxf.name
+        layers.append({"name": n, "color": lay.dxf.get("color"), "linetype": lay.dxf.get("linetype"),
+                       "on": lay.is_on(), "frozen": lay.is_frozen(), "locked": lay.is_locked(),
+                       "entities": dict(per_layer.get(n, {})),
+                       "extents": [r(v) for v in layer_box[n]] if n in layer_box else None})
+    hdr = doc.header
+    ext_min = hdr.get("$EXTMIN") or (0, 0, 0)
+    ext_max = hdr.get("$EXTMAX") or (0, 0, 0)
+    data: dict[str, Any] = {
+        "dxf_version": doc.dxfversion, "acad_version": hdr.get("$ACADVER"),
+        "insunits": int(hdr.get("$INSUNITS", 0) or 0), "measurement": hdr.get("$MEASUREMENT"),
+        "extents_min": [r(v) for v in ext_min[:2]],
+        "extents_max": [r(v) for v in ext_max[:2]],
+        "layouts": list(doc.layouts.names()),
+        "blocks_defined": [{"name": b.name, "entities": len(b)} for b in doc.blocks if not b.name.startswith("*")],
+        "anonymous_blocks": sum(1 for b in doc.blocks if b.name.startswith("*")),
+        "entity_type_counts": dict(type_counts.most_common()),
+        "layers": layers,
+        "summary": {"text": len(out["text"]), "dimensions": len(out["dimensions"]),
+                    "inserts": len(out["inserts"]), "closed_polylines": sum(1 for p in out["polylines"] if p.get("closed")),
+                    "arcs": len(out["arcs"]), "circles": len(out["circles"]), "hatches": len(out["hatches"])},
+        "dimension_overrides": [d for d in out["dimensions"] if d["text_override"]],
+        **out,
+    }
+    if deep:
+        data["lines"] = lines
+    if errors:
+        data["entity_errors"] = dict(errors)
+    return data, texts
+
+
+# ----------------------------------------------------------------------------
+# folder walking, classification, catalog
+# ----------------------------------------------------------------------------
+PKG_RE = re.compile(r"^\s*(\d{1,2})\s*[-\u2013.]\s*(.+?)\s*$")
+SHEET_RE = re.compile(r"\bA\d+\.\d+\b", re.I)
+
+
+def classify(rel: Path, root_name: str) -> dict[str, Any]:
+    parts = [root_name] + list(rel.parts[:-1])
+    package_no = package = category = fmt = None
+    pkg_index = None
+    for i, p in enumerate(parts):
+        m = PKG_RE.match(p)
+        if m and package is None:
+            package_no, package, pkg_index = m.group(1), m.group(2), i
+    for i, p in enumerate(parts):
+        if i == pkg_index:
+            continue
+        u = p.upper()
+        if re.search(r"FLOOR\s*PLAN", u):
+            category = "floor_plans"
+        elif "ELEVATION" in u:
+            category = "elevations"
+        elif "SECTION" in u:
+            category = "sections"
+        if u in ("DWG", "DWGS", "CAD"):
+            fmt = "dwg"
+        elif u in ("PDF", "PDFS"):
+            fmt = "pdf"
+    stem = rel.stem
+    m = SHEET_RE.search(stem)
+    return {"package_no": package_no, "package": package, "category": category, "folder_format": fmt,
+            "sheet_no": m.group(0).upper() if m else None,
+            "pair_key": re.sub(r"[^a-z0-9]+", "", stem.lower())}
+
+
+def discover(root: Path) -> list[Path]:
+    out_resolved = OUT_ROOT.resolve()
+    files: list[Path] = []
+    for dp, dns, fs in os.walk(root):
+        dpath = Path(dp).resolve()
+        dns[:] = [d for d in dns if (dpath / d) != out_resolved]
+        for f in fs:
+            files.append(Path(dp) / f)
+    return sorted(files, key=lambda p: str(p).lower())
+
+
+def summarize(kind: str, data: dict[str, Any]) -> str:
+    if kind == "pdf":
+        sp = sum(p["span_count"] for p in data["pages"])
+        dr = sum(p["drawings"]["count"] for p in data["pages"])
+        return f"{data['page_count']} page(s), {sp} text spans, {dr} vector paths"
+    s = data["summary"]
+    return (f"{len(data['layers'])} layers, {s['text']} texts, {s['dimensions']} dims, "
+            f"{s['closed_polylines']} closed polylines, {s['inserts']} blocks")
+
+
+def run_job(job_id: str, root: Path, deep: bool, oda_override: str | None, cleanup: Path | None) -> None:
+    job = JOBS[job_id]
+    out_dir: Path = job["out_dir"]
+    try:
+        files = discover(root)
+        job["total"] = len(files)
+        oda = find_oda(oda_override)
+        job["oda"] = oda
+        manifest: list[dict[str, Any]] = []
+        sheets: dict[tuple, dict[str, Any]] = {}
+        text_path = out_dir / "all_text.jsonl"
+        text_count = 0
+        with text_path.open("w", encoding="utf-8") as tf:
+            for idx, path in enumerate(files):
+                rel = path.relative_to(root)
+                ext = path.suffix.lower()
+                kind = {".pdf": "pdf", ".dwg": "dwg", ".dxf": "dwg"}.get(ext, "other")
+                cls = classify(rel, root.name)
+                rec: dict[str, Any] = {"index": idx, "path": str(rel).replace("\\", "/"), "kind": kind,
+                                       "size_kb": round(path.stat().st_size / 1024, 1), "status": "skipped",
+                                       "summary": "", "error": None, "seconds": 0.0, **cls}
+                job["current"] = rec["path"]
+                t0 = time.time()
+                data, texts = None, []
+                if kind != "other":
+                    try:
+                        if ext == ".pdf":
+                            data, texts = extract_pdf(path, deep)
+                        elif ext == ".dxf":
+                            data, texts = extract_dxf(path, deep)
+                        else:
+                            if not oda:
+                                raise RuntimeError("ODA File Converter not found. Install it, or give its path, or save the drawing as DXF.")
+                            with tempfile.TemporaryDirectory() as tmp:
+                                dxf = dwg_to_dxf(path, Path(tmp), oda)
+                                data, texts = extract_dxf(dxf, deep)
+                        rec["status"], rec["summary"] = "ok", summarize(kind, data)
+                    except Exception as exc:
+                        rec["status"], rec["error"] = "error", f"{type(exc).__name__}: {exc}"
+                        job["errors"] += 1
+                rec["seconds"] = round(time.time() - t0, 2)
+                if data is not None:
+                    jp = out_dir / "files" / (rec["path"] + ".json")
+                    jp.parent.mkdir(parents=True, exist_ok=True)
+                    jp.write_text(json.dumps({"file": rec["path"], "kind": kind, "classification": cls,
+                                              "deep": deep, "extracted_at": datetime.now().isoformat(timespec="seconds"),
+                                              "data": data}, ensure_ascii=False, indent=1), encoding="utf-8")
+                    rec["json"] = str(jp.relative_to(out_dir)).replace("\\", "/")
+                    for t in texts:
+                        tf.write(json.dumps({"file": rec["path"], **t}, ensure_ascii=False) + "\n")
+                    text_count += len(texts)
+                    job["texts"] = text_count
+                manifest.append(rec)
+                if kind != "other":
+                    key = (cls["package_no"], cls["package"], cls["category"], cls["pair_key"])
+                    sh = sheets.setdefault(key, {"package_no": cls["package_no"], "package": cls["package"],
+                                                 "category": cls["category"], "sheet_no": cls["sheet_no"],
+                                                 "title_from_file": path.stem, "dwg": None, "pdf": None})
+                    sh["dwg" if kind == "dwg" else "pdf"] = rec["path"]
+                    if kind == "pdf" and data:
+                        sh["pdf_hints"] = data["hints"]
+                    if kind == "dwg" and data:
+                        sh["dwg_summary"] = data["summary"]
+                job["done"] = idx + 1
+        for sh in sheets.values():
+            sh["status"] = "paired" if sh["dwg"] and sh["pdf"] else ("dwg_only" if sh["dwg"] else "pdf_only")
+        by_pkg: dict[str, Any] = {}
+        for sh in sheets.values():
+            k = f"{sh['package_no'] or '--'} {sh['package'] or '(no package folder)'}"
+            by_pkg.setdefault(k, []).append(sh)
+        (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
+        (out_dir / "catalog.json").write_text(json.dumps(by_pkg, indent=1, ensure_ascii=False), encoding="utf-8")
+
+        with (out_dir / "full_dump.json").open("w", encoding="utf-8") as ff:
+            ff.write('{\n  "manifest": ')
+            ff.write(json.dumps(manifest, indent=1, ensure_ascii=False))
+            ff.write(',\n  "catalog": ')
+            ff.write(json.dumps(by_pkg, indent=1, ensure_ascii=False))
+            ff.write(',\n  "files": [\n')
+            first_file = True
+            for rec in manifest:
+                if rec.get("json"):
+                    if not first_file:
+                        ff.write(",\n")
+                    ff.write((out_dir / rec["json"]).read_text(encoding="utf-8"))
+                    first_file = False
+            ff.write("\n  ]\n}\n")
+
+        job["manifest"], job["state"] = manifest, "done"
+    except Exception as exc:
+        job["state"], job["fatal"] = "failed", f"{type(exc).__name__}: {exc}"
+    finally:
+        job["finished"] = datetime.now().isoformat(timespec="seconds")
+        if cleanup:
+            shutil.rmtree(cleanup, ignore_errors=True)
+
+
+def new_job(root: Path, deep: bool, oda: str | None, cleanup: Path | None = None) -> str:
+    job_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:4]
+    out_dir = OUT_ROOT / f"{job_id}_{re.sub(r'[^A-Za-z0-9._-]+', '_', root.name)[:40]}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    JOBS[job_id] = {"id": job_id, "state": "running", "root": str(root), "out_dir": out_dir, "deep": deep,
+                    "total": 0, "done": 0, "errors": 0, "texts": 0, "current": "", "manifest": [], "oda": None}
+    threading.Thread(target=run_job, args=(job_id, root, deep, oda, cleanup), daemon=True).start()
+    return job_id
+
+
+# ----------------------------------------------------------------------------
+# API
+# ----------------------------------------------------------------------------
+def trim(obj: Any, limit: int, q: str) -> Any:
+    """Shrink big lists for display; optional text filter."""
+    if isinstance(obj, dict):
+        return {k: trim(v, limit, q) for k, v in obj.items()}
+    if isinstance(obj, list):
+        items = obj
+        if q and items and isinstance(items[0], (dict, str)):
+            items = [i for i in items if q in json.dumps(i, ensure_ascii=False).lower()]
+        shown = [trim(i, limit, q) for i in items[:limit]]
+        if len(items) > limit:
+            shown.append({"_note": f"{len(items) - limit} more items not shown ({len(items)} total). Use the filter or download the JSON."})
+        elif q and len(items) != len(obj):
+            shown.append({"_note": f"filter kept {len(items)} of {len(obj)} items"})
+        return shown
+    return obj
+
+
+def get_job(job_id: str) -> dict[str, Any]:
+    if job_id not in JOBS:
+        raise HTTPException(404, "Unknown job")
+    return JOBS[job_id]
+
+
+@app.get("/", response_class=HTMLResponse)
+def index() -> HTMLResponse:
+    return HTMLResponse(HTML)
+
+
+@app.post("/api/scan_path")
+async def scan_path(request: Request) -> dict[str, Any]:
+    body = await request.json()
+    raw_path = str(body.get("path", "")).strip().strip('"')
+    if not raw_path:
+        raise HTTPException(400, "Enter a folder path first.")
+    root = Path(raw_path)
+    if not root.is_dir():
+        raise HTTPException(400, f"Folder not found: {root}")
+    return {"job": new_job(root, bool(body.get("deep")), body.get("oda_path") or None)}
+
+
+@app.post("/api/scan_upload")
+async def scan_upload(request: Request) -> dict[str, Any]:
+    form = await request.form(max_files=20000, max_fields=20000)
+    files, paths = form.getlist("files"), form.getlist("paths")
+    if not files or len(files) != len(paths):
+        raise HTTPException(400, "No files received.")
+    tmp = Path(tempfile.mkdtemp(prefix="folder_upload_"))
+    top = None
+    for up, rel in zip(files, paths):
+        relp = Path(str(rel).replace("\\", "/"))
+        if not relp.parts or relp.is_absolute() or relp.drive or any(part in ("..", "") for part in relp.parts):
+            await up.close()
+            continue
+        top = top or relp.parts[0]
+        dest = tmp / relp
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with dest.open("wb") as fh:
+                shutil.copyfileobj(up.file, fh)
+        finally:
+            await up.close()
+    root = tmp / top if top else tmp
+    return {"job": new_job(root, form.get("deep") == "1", form.get("oda_path") or None, cleanup=tmp)}
+
+
+@app.get("/api/status/{job_id}")
+def status(job_id: str) -> dict[str, Any]:
+    j = get_job(job_id)
+    return {k: j.get(k) for k in ("id", "state", "root", "total", "done", "errors", "texts", "current", "oda", "fatal", "finished")} | {
+        "out_dir": str(j["out_dir"]), "manifest": j["manifest"] if j["state"] != "running" else []}
+
+
+@app.get("/api/file/{job_id}")
+def file_json(job_id: str, i: int, q: str = "", limit: int = 200) -> Any:
+    j = get_job(job_id)
+    rec = next((m for m in j["manifest"] if m["index"] == i), None)
+    if not rec or not rec.get("json"):
+        raise HTTPException(404, "No JSON for this file" + (f" ({rec['error']})" if rec and rec.get("error") else ""))
+    data = json.loads((j["out_dir"] / rec["json"]).read_text(encoding="utf-8"))
+    return trim(data, max(10, min(limit, 5000)), q.strip().lower())
+
+
+@app.get("/api/file_raw/{job_id}")
+def file_json_raw(job_id: str, i: int) -> FileResponse:
+    j = get_job(job_id)
+    rec = next((m for m in j["manifest"] if m["index"] == i), None)
+    if not rec or not rec.get("json"):
+        raise HTTPException(404, "No JSON for this file")
+    p = j["out_dir"] / rec["json"]
+    if not p.is_file():
+        raise HTTPException(404, "File JSON not found")
+    return FileResponse(p, filename=p.name, media_type="application/json")
+
+
+@app.get("/api/search/{job_id}")
+def search(job_id: str, q: str, limit: int = 300) -> dict[str, Any]:
+    j = get_job(job_id)
+    ql, hits, total = q.strip().lower(), [], 0
+    p = j["out_dir"] / "all_text.jsonl"
+    if ql and p.is_file():
+        with p.open(encoding="utf-8") as fh:
+            for line in fh:
+                if ql in line.lower():
+                    total += 1
+                    if len(hits) < limit:
+                        hits.append(json.loads(line))
+    return {"total": total, "hits": hits}
+
+
+@app.get("/api/download/{job_id}/{name}")
+def download(job_id: str, name: str) -> FileResponse:
+    if name not in ("manifest.json", "catalog.json", "all_text.jsonl", "full_dump.json"):
+        raise HTTPException(404)
+    p = get_job(job_id)["out_dir"] / name
+    if not p.is_file():
+        raise HTTPException(404, "Not ready yet")
+    return FileResponse(p, filename=name, media_type="application/json")
+
+
+HTML = r"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Folder Extraction Sandbox</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--bd:#d7dce3;--tx:#1c2430;--mu:#5b6574;--ac:#1d4ed8}
+*{box-sizing:border-box}body{margin:0;padding:18px;font:14px system-ui,Segoe UI,sans-serif;background:var(--bg);color:var(--tx)}
+.wrap{max-width:1250px;margin:0 auto}.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:16px;margin-bottom:12px}
+h1{font-size:20px;margin:0 0 4px}.sub{color:var(--mu);margin:0 0 12px;font-size:13px}
+input[type=text],input[type=search]{padding:8px 10px;border:1px solid var(--bd);border-radius:6px;font-size:13px;width:100%}
+button{background:var(--ac);color:#fff;border:0;border-radius:6px;padding:8px 14px;font-weight:600;cursor:pointer;font-size:13px}
+button.s{background:#eef2f7;color:var(--tx);border:1px solid var(--bd)}button:disabled{opacity:.55;cursor:wait}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}.grow{flex:1;min-width:260px}
+.bar{height:10px;background:#e5e9f0;border-radius:6px;overflow:hidden}.bar>div{height:100%;background:var(--ac);width:0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:10px 0}
+.stat{background:#f8fafc;border:1px solid var(--bd);border-radius:6px;padding:8px 10px}.k{font-size:11px;text-transform:uppercase;color:var(--mu)}.v{font-size:18px;font-weight:700}
+table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{padding:6px 8px;border-bottom:1px solid #eef0f4;text-align:left;vertical-align:top}
+tr.f{cursor:pointer}tr.f:hover{background:#f1f5fb}tr.sel{background:#e8f0fe}tr.g td{background:#f3f4f7;font-weight:700}
+.tag{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:700}.pdf{background:#fee2e2;color:#991b1b}.dwg{background:#dbeafe;color:#1e40af}.other{background:#eee;color:#555}
+.ok{color:#15803d}.error{color:#b91c1c}.skipped{color:#888}
+pre{margin:0;padding:12px;background:#0f172a;color:#e2e8f0;border-radius:6px;overflow:auto;max-height:62vh;font:12px/1.45 ui-monospace,Consolas,monospace}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}@media(max-width:1000px){.cols{grid-template-columns:1fr}}
+.hit{font-size:12px;padding:4px 0;border-bottom:1px solid #eef0f4}.hit b{color:var(--ac)}
+</style></head><body><div class="wrap">
+<div class="card"><h1>Folder Extraction Sandbox</h1>
+<p class="sub">Give it a tender folder. It walks every sub-folder and dumps everything it can read from every PDF, DWG and DXF into JSON. All work stays on this computer.</p>
+<label><b>Option 1: folder path on this computer</b></label>
+<div class="row"><input class="grow" id="path" type="text" placeholder="D:\Sangath Intenship\Project 1\2026.10.30 TENDER"><button id="go1">Scan folder</button></div>
+<label style="display:block;margin-top:12px"><b>Option 2: pick a folder in the browser</b></label>
+<div class="row"><input id="pick" type="file" webkitdirectory multiple><button id="go2">Upload and scan</button></div>
+<div class="row"><label><input type="checkbox" id="deep"> Deep mode (every line, every vertex, every vector path: large files)</label>
+<input class="grow" id="oda" type="text" placeholder="Optional: full path to ODAFileConverter.exe"></div>
+<div class="row"><div class="grow bar"><div id="prog"></div></div><span id="msg" class="sub">Ready.</span></div></div>
+<div id="stats" class="stats"></div>
+<div class="card" id="dl" style="display:none"><div class="row" style="margin:0"><b>Saved to:</b> <code id="outdir"></code>
+<a id="a4" download="full_dump.json"><button>Download Full JSON (full_dump.json)</button></a>
+<a id="a1" download="manifest.json"><button class="s">manifest.json</button></a>
+<a id="a2" download="catalog.json"><button class="s">catalog.json</button></a>
+<a id="a3" download="all_text.jsonl"><button class="s">all_text.jsonl</button></a></div></div>
+<div class="cols"><div class="card"><div class="row" style="margin-top:0"><input class="grow" id="q" type="search" placeholder="Search ALL text in ALL files (e.g. WC, STAIR, EXIT, D1, 1500)"><button class="s" id="sb">Search</button></div>
+<div id="hits" style="margin-top:8px;max-height:30vh;overflow:auto"></div></div>
+<div class="card" style="overflow:auto;max-height:38vh"><b>Catalog</b> <span class="sub">(DWG paired with PDF)</span><pre id="cat" style="max-height:30vh">Nothing yet.</pre></div></div>
+<div class="cols"><div class="card" style="overflow:auto;max-height:70vh"><b>Files</b><table id="files"><tbody></tbody></table></div>
+<div class="card"><div class="row" style="margin:0 0 8px"><b id="ft">Click a file</b><input class="grow" id="ff" type="search" placeholder="Filter this file's JSON (text, layer, font, ID...)"><a id="dlfile" style="display:none" download><button class="s" type="button">Full File JSON</button></a></div><pre id="out">{}</pre></div></div>
+</div><script>
+const $=id=>document.getElementById(id);let job=null,timer=null,sel=null;
+const esc=s=>String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+async function start(res){const j=await res.json();if(!res.ok){$("msg").textContent=j.detail||"Failed";return}job=j.job;$("dl").style.display="none";$("dlfile").style.display="none";poll();clearInterval(timer);timer=setInterval(poll,1000)}
+$("go1").onclick=async()=>{$("msg").textContent="Starting...";start(await fetch("/api/scan_path",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:$("path").value,deep:$("deep").checked,oda_path:$("oda").value})}))};
+$("go2").onclick=async()=>{const fl=[...$("pick").files];if(!fl.length){$("msg").textContent="Pick a folder first.";return}
+const fd=new FormData();fl.forEach(f=>{fd.append("files",f,f.name);fd.append("paths",f.webkitRelativePath||f.name)});fd.append("deep",$("deep").checked?"1":"0");fd.append("oda_path",$("oda").value);
+$("msg").textContent="Uploading "+fl.length+" files...";start(await fetch("/api/scan_upload",{method:"POST",body:fd}))};
+async function poll(){const s=await (await fetch("/api/status/"+job)).json();const pct=s.total?Math.round(100*s.done/s.total):0;$("prog").style.width=pct+"%";
+$("msg").textContent=s.state==="running"?`${s.done}/${s.total}  ${s.current}`:(s.state==="failed"?"Failed: "+s.fatal:"Done "+s.finished);
+$("stats").innerHTML=[["Files",s.total],["Done",s.done],["Errors",s.errors],["Text items",s.texts],["ODA",s.oda?"found":"not found"]].map(([k,v])=>`<div class="stat"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("");
+if(s.state!=="running"){clearInterval(timer);if(s.state==="done"){$("dl").style.display="block";$("outdir").textContent=s.out_dir;["manifest.json","catalog.json","all_text.jsonl","full_dump.json"].forEach((n,i)=>$("a"+(i+1)).href=`/api/download/${job}/${n}`);
+render(s.manifest);fetch(`/api/download/${job}/catalog.json`).then(r=>r.ok?r.text():"").then(t=>$("cat").textContent=t.slice(0,60000)||"")}}}
+function render(m){let h="",last=null;m.forEach(r=>{const g=(r.package_no||"--")+" "+(r.package||"(no package folder)");if(g!==last){h+=`<tr class="g"><td colspan="3">${esc(g)}</td></tr>`;last=g}
+h+=`<tr class="f" data-i="${r.index}" data-p="${esc(r.path)}"><td><span class="tag ${esc(r.kind)}">${esc(r.kind)}</span> ${esc(r.path.split("/").slice(-1)[0])}<div class="sub">${esc(r.path)}</div></td><td class="${esc(r.status)}">${esc(r.status)}${r.error?`<div class="sub">${esc(r.error)}</div>`:""}</td><td>${esc(r.summary||"")}</td></tr>`});
+$("files").querySelector("tbody").innerHTML=h;$("files").querySelectorAll("tr.f").forEach(tr=>tr.onclick=()=>{sel=+tr.dataset.i;document.querySelectorAll("tr.sel").forEach(x=>x.classList.remove("sel"));tr.classList.add("sel");$("ft").textContent=tr.dataset.p;$("dlfile").href=`/api/file_raw/${job}?i=${sel}`;$("dlfile").style.display="inline-block";load()})}
+async function load(){if(sel===null)return;const r=await fetch(`/api/file/${job}?i=${sel}&q=${encodeURIComponent($("ff").value)}`);const j=await r.json();$("out").textContent=r.ok?JSON.stringify(j,null,2):(j.detail||"No data")}
+$("ff").oninput=()=>{clearTimeout(window._t);window._t=setTimeout(load,250)};
+$("sb").onclick=async()=>{if(!job||!$("q").value)return;const j=await (await fetch(`/api/search/${job}?q=${encodeURIComponent($("q").value)}`)).json();
+$("hits").innerHTML=`<div class="sub">${j.total} matches (showing ${j.hits.length})</div>`+j.hits.map(h=>`<div class="hit"><b>${esc(h.text)}</b> &nbsp; ${esc(h.file)} &middot; ${h.src==="pdf"?"page "+esc(h.page):"layer "+esc(h.layer)}</div>`).join("")};
+$("q").addEventListener("keydown",e=>{if(e.key==="Enter")$("sb").click()});
+</script></body></html>"""
+
+
+if __name__ == "__main__":
+    OUT_ROOT.mkdir(parents=True, exist_ok=True)
+    url = f"http://{HOST}:{PORT}/"
+    print(f"Folder Extraction Sandbox running at {url}")
+    threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
