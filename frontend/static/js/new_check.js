@@ -44,11 +44,11 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
       const res = await apiFetch("/api/rules/packs");
       packs = Array.isArray(res) ? res : res?.packs || [];
       if (!selectedPacks.length && packs.length) {
-        const nbc = packs.find((p) => p.code === "NBC_2016");
-        selectedPacks = nbc ? [nbc.code] : [packs[0].code];
+        const defaults = packs.filter((p) => p.is_default).map((p) => p.id);
+        selectedPacks = defaults.length ? defaults : [packs[0].id];
       }
     } catch (err) {
-      showToast(`Failed to load rule packs: ${err.message}`, "error");
+      showToast(`Failed to load rule packs: ${err.message}`, true);
     }
   }
 
@@ -88,6 +88,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
     try {
       const data = await apiFetch("/api/checks/extract-bim", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           project_name: projectNameInput || null,
           selected_packs: selectedPacks,
@@ -99,9 +100,9 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
       }
       editableParams = normalizeParameters(data);
       step = 2;
-      showToast("BIM parameters extracted from live Archicad model.", "success");
+      showToast("BIM parameters extracted from live Archicad model.", false);
     } catch (err) {
-      showToast(err.message || "Failed to connect to live Archicad model.", "error");
+      showToast(err.message || "Failed to connect to live Archicad model.", true);
     } finally {
       loading = false;
       render();
@@ -138,7 +139,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
     );
     const packsToRun = checkedPacks.length ? checkedPacks : selectedPacks;
     if (!packsToRun.length) {
-      showToast("Select at least one guideline pack.", "error");
+      showToast("Select at least one guideline pack.", true);
       return;
     }
 
@@ -148,6 +149,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
     try {
       const res = await apiFetch("/api/checks/run", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           staging_id: parsed.staging_id,
           project_name,
@@ -159,12 +161,12 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
           parameters,
         }),
       });
-      showToast("Compliance check completed.", "success");
+      showToast("Compliance check completed.", false);
       if (typeof onRunComplete === "function") {
         onRunComplete(res.run_id);
       }
     } catch (err) {
-      showToast(err.message || "Compliance check failed.", "error");
+      showToast(err.message || "Compliance check failed.", true);
     } finally {
       running = false;
       render();
@@ -186,11 +188,11 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
       <div class="nc-packs-grid" style="display:flex;flex-wrap:wrap;gap:10px;">
         ${packs
           .map((p) => {
-            const checked = selectedPacks.includes(p.code) ? "checked" : "";
+            const checked = selectedPacks.includes(p.id) ? "checked" : "";
             return `
               <label class="pack-chip" style="display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;cursor:pointer;background:var(--bg-elevated);">
-                <input type="checkbox" class="nc-pack-chk" value="${escapeHtml(p.code)}" ${checked} />
-                <span><strong>${escapeHtml(p.code)}</strong> - ${escapeHtml(p.name || p.title || "")}</span>
+                <input type="checkbox" class="nc-pack-chk" value="${escapeHtml(p.id)}" ${checked} />
+                <span><strong>${escapeHtml(p.name || p.id)}</strong></span>
               </label>
             `;
           })
