@@ -8,11 +8,22 @@ function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
+function isJunkFile(file) {
+  const rel = String(file.webkitRelativePath || file.name || "").replaceAll("\\", "/");
+  const parts = rel.split("/").filter(Boolean);
+  if (parts.includes("__MACOSX")) return true;
+  const name = parts[parts.length - 1] || file.name || "";
+  const lower = name.toLowerCase();
+  return name.startsWith("._") || lower === ".ds_store" || lower === "thumbs.db" || lower === "desktop.ini";
+}
+
 export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
   const ncState = {
     step: 1,
     packs: [],
     selectedPacks: new Set(["national_nbc_2026"]),
+    folderPath: "",
+    pickedFolderName: "",
     pdfFiles: [],
     dwgFiles: [],
     analyzing: false,
@@ -44,9 +55,63 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
     render(root);
   }
 
+  function applyParsedResult(data) {
+    ncState.parsed = data;
+    if (data.sheet_meta) {
+      ncState.prefill = data.sheet_meta;
+      ncState.gate.sheet_type = data.sheet_meta.sheet_type || ncState.gate.sheet_type;
+      ncState.gate.package_building = data.sheet_meta.package_building || ncState.gate.package_building;
+      ncState.gate.floor_or_level = data.sheet_meta.floor_or_level || ncState.gate.floor_or_level;
+      if (data.sheet_meta.occupants_prefill != null) {
+        ncState.gate.occupants = String(data.sheet_meta.occupants_prefill);
+      }
+      if (data.sheet_meta.occupancy_group) {
+        ncState.occupancyGroup = data.sheet_meta.occupancy_group;
+      }
+    }
+    ncState.step = 2;
+    showToast(data.ai_verification?.used ? "Building package parsed and AI-verified." : "Building package parsed. Review merged parameters before running check.");
+  }
+
+  async function analyzeFolderPath(root) {
+    const folderPath = (root.querySelector("#nc-folder-path")?.value || ncState.folderPath || "").trim();
+    if (!folderPath) {
+      showToast("Enter a folder path first, or pick files/folder below.", true);
+      return;
+    }
+    ncState.folderPath = folderPath;
+    ncState.analyzing = true;
+    render(root);
+    try {
+      const res = await fetch("/api/checks/parse-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          folder_path: folderPath,
+          selected_packs: Array.from(ncState.selectedPacks),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || data.error || "Failed to scan building folder.");
+      }
+      applyParsedResult(data);
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      ncState.analyzing = false;
+      render(root);
+    }
+  }
+
   async function analyzeDrawing(root) {
-    if (!ncState.pdfFiles.length && !ncState.dwgFiles.length) {
-      showToast("Upload at least one .pdf or .dwg/.dxf drawing.", true);
+    const hasFiles = ncState.pdfFiles.length > 0 || ncState.dwgFiles.length > 0;
+    const typedPath = (root.querySelector("#nc-folder-path")?.value || ncState.folderPath || "").trim();
+    if (!hasFiles && typedPath) {
+      return analyzeFolderPath(root);
+    }
+    if (!hasFiles) {
+      showToast("Enter a folder path, pick a whole folder, or select .pdf / .dwg files.", true);
       return;
     }
     ncState.analyzing = true;
@@ -62,21 +127,7 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
       if (!res.ok) {
         throw new Error(data.detail || data.error || "Failed to parse drawing package.");
       }
-      ncState.parsed = data;
-      if (data.sheet_meta) {
-        ncState.prefill = data.sheet_meta;
-        ncState.gate.sheet_type = data.sheet_meta.sheet_type || ncState.gate.sheet_type;
-        ncState.gate.package_building = data.sheet_meta.package_building || ncState.gate.package_building;
-        ncState.gate.floor_or_level = data.sheet_meta.floor_or_level || ncState.gate.floor_or_level;
-        if (data.sheet_meta.occupants_prefill != null) {
-          ncState.gate.occupants = String(data.sheet_meta.occupants_prefill);
-        }
-        if (data.sheet_meta.occupancy_group) {
-          ncState.occupancyGroup = data.sheet_meta.occupancy_group;
-        }
-      }
-      ncState.step = 2;
-      showToast(data.ai_verification?.used ? "Package parsed and AI-verified." : "Building package parsed. Review merged parameters before running check.");
+      applyParsedResult(data);
     } catch (err) {
       showToast(err.message, true);
     } finally {
@@ -122,33 +173,60 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
       (p) => ncState.selectedPacks.has(p.id) && p.approved_rules === 0
     );
 
+    const canAnalyze = Boolean(ncState.folderPath.trim() || ncState.pdfFiles.length || ncState.dwgFiles.length);
+
     root.innerHTML = `
+      <div class="card">
+        <h2 class="card-title">1. Load Whole Building Folder (Recommended)</h2>
+        <p class="card-desc">Scan an entire building package across nested Floor Plan, Elevation, Section, PDF, and DWG subfolders at once (skips macOS/Windows junk files automatically).</p>
+        <div class="grid-2" style="margin-top:12px;">
+          <div class="dropzone" style="text-align:left;">
+            <label class="field-label" for="nc-folder-path">Option A: Folder path on this computer</label>
+            <div style="display:flex;gap:8px;margin-top:6px;">
+              <input type="text" id="nc-folder-path" class="input" value="${escapeHtml(ncState.folderPath)}" placeholder="D:\\Sangath Intenship\\Project 1\\...\\GUEST HOUSE" />
+              <button type="button" class="btn btn-primary" id="nc-scan-folder-btn" ${ncState.analyzing ? "disabled" : ""}>Scan Folder</button>
+            </div>
+          </div>
+          <div class="dropzone" style="text-align:left;">
+            <label class="field-label" for="nc-folder-input">Option B: Pick a whole folder in browser</label>
+            <input type="file" id="nc-folder-input" webkitdirectory multiple style="margin-top:6px;" />
+            <div class="card-meta" style="margin-top:6px;">
+              ${
+                ncState.pickedFolderName
+                  ? `Folder <strong>${escapeHtml(ncState.pickedFolderName)}</strong>: ${ncState.pdfFiles.length} PDF(s), ${ncState.dwgFiles.length} CAD file(s)`
+                  : "Automatically collects all nested .pdf, .dwg, and .dxf files"
+              }
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="grid-2">
         <div class="card">
-          <h2 class="card-title">1. Drawing PDFs (.pdf)</h2>
-          <p class="card-desc">Upload one or more AutoCAD-exported PDFs (Floor Plans, Elevations, Sections) for package-wide extraction and markup.</p>
+          <h2 class="card-title">2A. Or Pick Individual PDFs (.pdf)</h2>
+          <p class="card-desc">AutoCAD-exported PDFs (Floor Plans, Elevations, Sections) for package-wide extraction and markup.</p>
           <div class="dropzone" style="margin-top:12px;">
             <input type="file" id="nc-pdf-input" accept=".pdf" multiple />
             <div class="card-meta" style="margin-top:6px;">
               ${
                 ncState.pdfFiles.length
-                  ? `Selected ${ncState.pdfFiles.length} PDF(s): <strong>${ncState.pdfFiles.map((f) => escapeHtml(f.name)).join(", ")}</strong>`
-                  : "No PDFs selected (optional if CAD drawings uploaded)"
+                  ? `Selected ${ncState.pdfFiles.length} PDF(s): <strong>${ncState.pdfFiles.slice(0, 6).map((f) => escapeHtml(f.name)).join(", ")}${ncState.pdfFiles.length > 6 ? `, +${ncState.pdfFiles.length - 6} more` : ""}</strong>`
+                  : "No PDFs selected (optional if CAD drawings or folder path used)"
               }
             </div>
           </div>
         </div>
 
         <div class="card">
-          <h2 class="card-title">2. CAD Drawings (.dwg / .dxf)</h2>
-          <p class="card-desc">Upload one or more CAD drawings for block, door/exit, toilet, and geometry extraction across the building package.</p>
+          <h2 class="card-title">2B. Or Pick Individual CAD Files (.dwg / .dxf)</h2>
+          <p class="card-desc">CAD drawings for block, door/exit, toilet, and geometry extraction. Uses ODA automatically when configured.</p>
           <div class="dropzone" style="margin-top:12px;">
             <input type="file" id="nc-dwg-input" accept=".dwg,.dxf" multiple />
             <div class="card-meta" style="margin-top:6px;">
               ${
                 ncState.dwgFiles.length
-                  ? `Selected ${ncState.dwgFiles.length} CAD file(s): <strong>${ncState.dwgFiles.map((f) => escapeHtml(f.name)).join(", ")}</strong>`
-                  : "No CAD drawings selected (optional if PDFs uploaded)"
+                  ? `Selected ${ncState.dwgFiles.length} CAD file(s): <strong>${ncState.dwgFiles.slice(0, 6).map((f) => escapeHtml(f.name)).join(", ")}${ncState.dwgFiles.length > 6 ? `, +${ncState.dwgFiles.length - 6} more` : ""}</strong>`
+                  : "No CAD drawings selected (optional if PDFs or folder path used)"
               }
             </div>
           </div>
@@ -194,15 +272,43 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
         }
 
         <div class="form-actions">
-          <button type="button" class="btn btn-primary" id="nc-analyze-btn" ${ncState.analyzing || (!ncState.pdfFiles.length && !ncState.dwgFiles.length) ? "disabled" : ""}>
+          <button type="button" class="btn btn-primary" id="nc-analyze-btn" ${ncState.analyzing || !canAnalyze ? "disabled" : ""}>
             ${ncState.analyzing ? "Analyzing Building Package..." : "Analyze Building Package"}
           </button>
         </div>
       </div>
     `;
 
+    root.querySelector("#nc-folder-path")?.addEventListener("input", (e) => {
+      ncState.folderPath = e.target.value;
+      const btn = root.querySelector("#nc-analyze-btn");
+      if (btn) {
+        btn.disabled = ncState.analyzing || !(ncState.folderPath.trim() || ncState.pdfFiles.length || ncState.dwgFiles.length);
+      }
+    });
+    root.querySelector("#nc-scan-folder-btn")?.addEventListener("click", () => analyzeFolderPath(root));
+    root.querySelector("#nc-folder-input")?.addEventListener("change", (e) => {
+      const picked = Array.from(e.target.files || []).filter((f) => !isJunkFile(f));
+      const pdfs = [];
+      const dwgs = [];
+      let rootFolder = "";
+      for (const f of picked) {
+        if (!rootFolder && f.webkitRelativePath) {
+          rootFolder = f.webkitRelativePath.split("/")[0] || "";
+        }
+        const lower = (f.name || "").toLowerCase();
+        if (lower.endsWith(".pdf")) pdfs.push(f);
+        else if (lower.endsWith(".dwg") || lower.endsWith(".dxf")) dwgs.push(f);
+      }
+      ncState.pickedFolderName = rootFolder || (picked.length ? "Selected Folder" : "");
+      ncState.pdfFiles = pdfs;
+      ncState.dwgFiles = dwgs;
+      render(root);
+    });
+
     root.querySelector("#nc-pdf-input")?.addEventListener("change", async (e) => {
-      ncState.pdfFiles = Array.from(e.target.files || []);
+      ncState.pickedFolderName = "";
+      ncState.pdfFiles = Array.from(e.target.files || []).filter((f) => !isJunkFile(f));
       if (ncState.pdfFiles.length) {
         try {
           const fd = new FormData();
@@ -221,7 +327,8 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
       render(root);
     });
     root.querySelector("#nc-dwg-input")?.addEventListener("change", (e) => {
-      ncState.dwgFiles = Array.from(e.target.files || []);
+      ncState.pickedFolderName = "";
+      ncState.dwgFiles = Array.from(e.target.files || []).filter((f) => !isJunkFile(f));
       render(root);
     });
     root.querySelectorAll(".nc-pack-chk").forEach((chk) => {

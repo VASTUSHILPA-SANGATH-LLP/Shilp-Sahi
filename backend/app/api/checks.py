@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 from typing import Any
 import uuid
@@ -139,39 +140,23 @@ async def inspect_upload_endpoint(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail={"error": exc.message, "hint": exc.hint}) from exc
 
 
-@router.post("/parse-upload")
-async def parse_upload_endpoint(
-    pdf_files: list[UploadFile] | None = File(None),
-    dwg_files: list[UploadFile] | None = File(None),
-    pdf_file: UploadFile | None = File(None),
-    dwg_file: UploadFile | None = File(None),
-    selected_packs: str | None = Form(None),
-):
-    pdf_items: list[tuple[str, bytes]] = []
-    for up in [*(pdf_files or []), *([pdf_file] if pdf_file else [])]:
-        if up and up.filename:
-            raw = await up.read()
-            if raw:
-                pdf_items.append((up.filename, raw))
+_JUNK_NAMES = {".ds_store", "thumbs.db", "desktop.ini"}
 
-    dwg_items: list[tuple[str, bytes]] = []
-    for up in [*(dwg_files or []), *([dwg_file] if dwg_file else [])]:
-        if up and up.filename:
-            raw = await up.read()
-            if raw:
-                dwg_items.append((up.filename, raw))
 
-    if not pdf_items and not dwg_items:
-        raise HTTPException(
-            status_code=400,
-            detail="Please upload at least one .pdf or .dwg/.dxf drawing file.",
-        )
+def _is_junk_path(path_or_name: str | Path) -> bool:
+    p = Path(str(path_or_name).replace("\\", "/"))
+    if any(part == "__MACOSX" for part in p.parts):
+        return True
+    name = p.name
+    return name.startswith("._") or name.lower() in _JUNK_NAMES
 
-    try:
-        packs = json.loads(selected_packs) if selected_packs and selected_packs.strip() else ["national_nbc_2026"]
-    except json.JSONDecodeError:
-        packs = ["national_nbc_2026"]
 
+def _finalize_package_parse(
+    pdf_items: list[tuple[str, bytes]],
+    dwg_items: list[tuple[str, bytes]],
+    packs: list[str],
+    folder_label: str | None = None,
+) -> dict[str, Any]:
     staging_id = f"STG-{uuid.uuid4().hex[:10].upper()}"
     staging_dir = UPLOADS_DIR / staging_id
     with db_session() as conn:
@@ -183,12 +168,16 @@ async def parse_upload_endpoint(
         dwg_files=dwg_items,
         oda_converter_path=oda_path,
     )
+    if folder_label:
+        parsed["project_name"] = parsed.get("project_name") or folder_label
+        if len(pdf_items) + len(dwg_items) > 1:
+            parsed["sheet_title"] = f"{folder_label} ({len(pdf_items) + len(dwg_items)} files)"
 
     first_pdf_name = pdf_items[0][0] if pdf_items else None
     first_dwg_name = dwg_items[0][0] if dwg_items else None
     sheet_meta: dict[str, Any] = {
         "sheet_type": "other",
-        "package_building": "",
+        "package_building": folder_label or "",
         "floor_or_level": "",
         "occupants_prefill": None,
         "occupants_source": None,
@@ -203,11 +192,13 @@ async def parse_upload_endpoint(
             labels = reconstruct_labels_relative(doc[0])
             sheet_lines = [l["text"] for l in labels]
             sheet_meta = prefill_sheet_metadata(labels, first_pdf_name or Path(wp).name)
+            if folder_label and not sheet_meta.get("package_building"):
+                sheet_meta["package_building"] = folder_label
         finally:
             doc.close()
 
     ai_ver = verify_extraction_with_ai(
-        filename=first_pdf_name or first_dwg_name or "package",
+        filename=first_pdf_name or first_dwg_name or folder_label or "package",
         sheet_lines=sheet_lines,
         stage1_meta=sheet_meta,
         stage1_params=parsed.get("parameters"),
@@ -267,6 +258,91 @@ async def parse_upload_endpoint(
         "ai_verification": ai_ver,
         **parsed,
     }
+
+
+@router.post("/parse-upload")
+async def parse_upload_endpoint(
+    pdf_files: list[UploadFile] | None = File(None),
+    dwg_files: list[UploadFile] | None = File(None),
+    pdf_file: UploadFile | None = File(None),
+    dwg_file: UploadFile | None = File(None),
+    selected_packs: str | None = Form(None),
+):
+    pdf_items: list[tuple[str, bytes]] = []
+    for up in [*(pdf_files or []), *([pdf_file] if pdf_file else [])]:
+        if up and up.filename and not _is_junk_path(up.filename):
+            raw = await up.read()
+            if raw:
+                pdf_items.append((Path(up.filename).name, raw))
+
+    dwg_items: list[tuple[str, bytes]] = []
+    for up in [*(dwg_files or []), *([dwg_file] if dwg_file else [])]:
+        if up and up.filename and not _is_junk_path(up.filename):
+            raw = await up.read()
+            if raw:
+                dwg_items.append((Path(up.filename).name, raw))
+
+    if not pdf_items and not dwg_items:
+        raise HTTPException(
+            status_code=400,
+            detail="Please upload at least one .pdf or .dwg/.dxf drawing file.",
+        )
+
+    try:
+        packs = json.loads(selected_packs) if selected_packs and selected_packs.strip() else ["national_nbc_2026"]
+    except json.JSONDecodeError:
+        packs = ["national_nbc_2026"]
+
+    return _finalize_package_parse(pdf_items=pdf_items, dwg_items=dwg_items, packs=packs)
+
+
+@router.post("/parse-folder")
+async def parse_folder_endpoint(payload: dict[str, Any] = Body(...)):
+    raw_path = str(payload.get("folder_path") or "").strip().strip('"')
+    if not raw_path:
+        raise HTTPException(status_code=400, detail="Enter a building folder path first.")
+    root = Path(raw_path)
+    if not root.is_dir():
+        raise HTTPException(status_code=400, detail=f"Folder not found: {root}")
+
+    packs = payload.get("selected_packs")
+    if not isinstance(packs, list) or not packs:
+        packs = ["national_nbc_2026"]
+
+    discovered: list[Path] = []
+    for dp, dns, fs in os.walk(root):
+        dns[:] = [d for d in dns if d != "__MACOSX"]
+        for f in fs:
+            p = Path(dp) / f
+            if not _is_junk_path(p):
+                discovered.append(p)
+    discovered.sort(key=lambda p: str(p).lower())
+
+    pdf_items: list[tuple[str, bytes]] = []
+    dwg_items: list[tuple[str, bytes]] = []
+    for p in discovered:
+        ext = p.suffix.lower()
+        if ext == ".pdf":
+            raw = p.read_bytes()
+            if raw:
+                pdf_items.append((p.name, raw))
+        elif ext in (".dwg", ".dxf"):
+            raw = p.read_bytes()
+            if raw:
+                dwg_items.append((p.name, raw))
+
+    if not pdf_items and not dwg_items:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No .pdf, .dwg, or .dxf drawings found inside '{root}'.",
+        )
+
+    return _finalize_package_parse(
+        pdf_items=pdf_items,
+        dwg_items=dwg_items,
+        packs=packs,
+        folder_label=root.name,
+    )
 
 
 @router.post("/run")
