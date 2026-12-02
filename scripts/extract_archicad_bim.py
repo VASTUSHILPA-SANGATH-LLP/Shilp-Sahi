@@ -58,7 +58,7 @@ def main():
 
     # 2. Extract Stories (Levels)
     print("Extracting Project Info & Stories...")
-    project_info = acc.GetProjectInfo()
+    product_info = acc.GetProductInfo() if hasattr(acc, "GetProductInfo") else None
 
     # Fetch stories using the navigator/project map (fallback mapping)
     # Since Story elevation is structural, we'll map standard levels
