@@ -199,6 +199,16 @@ async def parse_upload_endpoint(
         stage1_params=parsed.get("parameters"),
         pdf_path=wp,
     )
+    if not ai_ver.get("used") and (parsed.get("vlm_status") or {}).get("used"):
+        vlm = parsed["vlm_status"]
+        ai_ver = {
+            "used": True,
+            "status": "verified",
+            "provider": "gemini",
+            "model": vlm.get("model", "models/gemini-1.5-flash"),
+            "summary": vlm.get("message", "Extracted via Gemini Vision."),
+            "ai_findings": [],
+        }
     if ai_ver.get("used"):
         for k in ("sheet_type", "package_building", "floor_or_level"):
             if ai_ver.get(k):

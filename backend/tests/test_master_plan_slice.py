@@ -217,6 +217,7 @@ def test_gym_a2_1_door_shedule_rooms_and_ai_findings(tmp_path: Path, monkeypatch
         return
     from app.db import database as db_mod
     from app.db.database import init_db
+    from app.ingest import drawing_parser as dp_mod
     from app.llm import verifier as verifier_mod
     from app.api import checks as checks_mod
 
@@ -226,6 +227,24 @@ def test_gym_a2_1_door_shedule_rooms_and_ai_findings(tmp_path: Path, monkeypatch
     init_db(db_file)
     monkeypatch.setattr(db_mod, "DB_PATH", db_file)
     monkeypatch.setattr(checks_mod, "UPLOADS_DIR", uploads_dir)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def _mock_dp_vlm(api_key, model_name, prompt, image_b64):
+        assert "You are an expert architectural reviewer." in prompt
+        assert image_b64
+        # Verify text_block_id -> bbox coordinate mapping using real extracted block IDs from page
+        return {
+            "project_name": "2x800 MW USCTPP TOWNSHIP",
+            "drawing_no": "TA-GY-A2.1",
+            "sheet_title": "Ground Floor Plan - GYM & YOGA HALL",
+            "suggested_packs": ["national_nbc_2026", "state_mp_bvr"],
+            "parameters": {
+                "habitable_room_area_sqm": {"value": 73.26, "text_block_id": "B-1", "location_label": "GYM 11100 X 6600"},
+                "door_min_width_m": {"value": 0.9, "text_block_id": "B-2", "location_label": "Door Shedule SD1 900"},
+            },
+        }
+
+    monkeypatch.setattr(dp_mod, "_call_gemini_vision", _mock_dp_vlm)
 
     monkeypatch.setattr(
         verifier_mod,
@@ -252,8 +271,11 @@ def test_gym_a2_1_door_shedule_rooms_and_ai_findings(tmp_path: Path, monkeypatch
         assert parsed["sheet_meta"]["sheet_type"] == "floor_plan"
         assert parsed["sheet_meta"]["package_building"] == "10 - Gym Building & Yoga Hall"
         assert parsed["parameters"]["habitable_room_area_sqm"]["value"] == 73.26
+        assert len(parsed["parameters"]["habitable_room_area_sqm"]["bbox"]) == 4
         assert parsed["parameters"]["door_min_width_m"]["value"] == 0.9
+        assert len(parsed["parameters"]["door_min_width_m"]["bbox"]) == 4
         assert parsed["parameters"]["wc_count"]["value"] == 4
+        assert parsed["vlm_status"]["used"] is True
         assert parsed["ai_verification"]["used"] is True
 
         run_resp = client.post(

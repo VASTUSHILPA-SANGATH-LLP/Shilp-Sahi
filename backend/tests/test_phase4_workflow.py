@@ -59,6 +59,25 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("app.api.checks.UPLOADS_DIR", uploads_dir)
     monkeypatch.setattr("app.reports.exporter.REPORTS_DIR", reports_dir)
 
+    from app.ingest import drawing_parser as dp_mod
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(
+        dp_mod,
+        "_call_gemini_vision",
+        lambda api_key, model_name, prompt, image_b64: {
+            "project_name": "Elevation Test Tower",
+            "drawing_no": "A3.1",
+            "sheet_title": "Elevation 01 - Gujarat",
+            "suggested_packs": ["national_nbc_2026", "state_gujarat_cgdcr"],
+            "parameters": {
+                "parapet_height_m": {"value": 1.05, "text_block_id": "B-1", "location_label": "Parapet Top UFL (+30.675)"},
+                "floor_to_floor_height_m": {"value": 3.3, "text_block_id": "B-3", "location_label": "4th Floor (+13.200) to 3rd Floor (+9.900)"},
+                "window_min_width_m": {"value": 0.6, "text_block_id": "B-6", "location_label": "Window Schedule W1 (600 x 900)"},
+            },
+        },
+    )
+
     pdf_path = tmp_path / "A3.1_Elevation_01.pdf"
     pdf_bytes = _build_elevation_test_pdf(pdf_path)
 
