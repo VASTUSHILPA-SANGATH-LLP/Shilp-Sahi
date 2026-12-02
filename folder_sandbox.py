@@ -748,9 +748,17 @@ _NON_HABITABLE_KEYWORDS: tuple[str, ...] = (
 )
 
 _CORRIDOR_EXPLICIT_PATS = (
-    re.compile(r"\b(\d{3,4})\s*(?:MM)?\s*WIDE\s*(?:PASSAGE|CORRIDOR)\b", re.I),
+    re.compile(r"(\d{3,4})\s*(?:MM)?\s*(?:WIDE)?\s*(?:PASSAGE|CORRIDOR)", re.I),
     re.compile(r"\b(?:PASSAGE|CORRIDOR)[^\d\n]{0,25}?(\d{3,4})\b", re.I),
 )
+
+
+def _strip_cad_fmt(raw: str) -> str:
+    s = str(raw or "")
+    s = re.sub(r"\\P|\\n|\\t|\r|\n", " ", s)
+    s = re.sub(r"\\[A-Za-z][^;]*;", " ", s)
+    s = s.replace("{", " ").replace("}", " ")
+    return clean(s)
 
 
 def _norm_level_key(raw_label: str, existing: dict[str, float], fallback_idx: int) -> str:
@@ -841,14 +849,13 @@ def _parse_schedule_rows(
     block_texts: dict[str, list[str]],
     inserts: list[dict[str, Any]],
 ) -> tuple[float | None, float | None]:
-    """Group text items by Y-row (<=150 DXF / <=4 PDF) to read Door/Window Schedule Width columns."""
+    """Group text items by Y-row (<=400 DXF / <=4 PDF) to read Door/Window Schedule widths (>=600mm)."""
     is_pdf = any(t.get("is_pdf") for t in text_items)
-    dy_tol = 4.0 if is_pdf else 150.0
+    dy_tol = 4.0 if is_pdf else 400.0
     positioned = [
         t for t in text_items
-        if isinstance(t.get("xy"), (list, tuple)) and len(t["xy"]) >= 2 and clean(t.get("text") or "")
+        if isinstance(t.get("xy"), (list, tuple)) and len(t["xy"]) >= 2 and _strip_cad_fmt(t.get("raw") or t.get("text") or "")
     ]
-    # Sort top-to-bottom (PDF y increases down; DXF y increases up, so group by closeness)
     positioned.sort(key=lambda t: (float(t["xy"][1]) if is_pdf else -float(t["xy"][1]), float(t["xy"][0])))
 
     rows: list[list[tuple[float, str]]] = []
@@ -856,7 +863,7 @@ def _parse_schedule_rows(
     for t in positioned:
         x = float(t["xy"][0])
         y = float(t["xy"][1])
-        txt = clean(t.get("text") or "")
+        txt = _strip_cad_fmt(t.get("raw") or t.get("text") or "")
         if rows and abs(y - row_ys[-1]) <= dy_tol:
             rows[-1].append((x, txt))
         else:
@@ -890,7 +897,6 @@ def _parse_schedule_rows(
             mode = None
             continue
 
-        # Detect header row for columns
         if any(w in joined for w in ("WIDTH", "SILL", "LINTEL", "HEIGHT", "QTY")):
             w_xs = [cx for cx, ct in row if "WIDTH" in ct.upper()]
             if w_xs:
@@ -898,7 +904,6 @@ def _parse_schedule_rows(
             ignore_col_xs = [cx for cx, ct in row if any(iw in ct.upper() for iw in ignore_hdr_words) and "WIDTH" not in ct.upper()]
             continue
 
-        # Infer mode if row clearly has D1/SD1 or W1/V1 tags even without explicit section header
         row_mode = mode
         if re.search(r"\b(?:SD|MD|D)\d+\b", joined):
             row_mode = "door"
@@ -907,7 +912,6 @@ def _parse_schedule_rows(
         if row_mode is None:
             continue
 
-        # Extract width from Width column if aligned, else W x H size pair
         x_tol = 40.0 if is_pdf else 800.0
         for cx, ct in row:
             cu = ct.upper()
@@ -918,25 +922,23 @@ def _parse_schedule_rows(
 
             m_pair = _DIM_PAIR_MM_RE.search(ct)
             if m_pair:
-                w_mm = float(m_pair.group(1))
-                w_m = round(w_mm / 1000.0, 3)
+                w_m = round(float(m_pair.group(1)) / 1000.0, 3)
                 if row_mode == "door" and 0.6 <= w_m <= 3.0:
                     door_widths.append(w_m)
-                elif row_mode == "window" and 0.45 <= w_m <= 4.0:
+                elif row_mode == "window" and 0.6 <= w_m <= 4.0:
                     window_widths.append(w_m)
                 continue
 
-            if width_col_x is not None and abs(cx - width_col_x) <= x_tol:
-                m_num = re.search(r"\b(\d{3,4}|\d\.\d{1,3})\b", ct)
-                if m_num:
+            if width_col_x is None or abs(cx - width_col_x) <= x_tol:
+                for m_num in re.finditer(r"\b(\d{3,4})\b", ct):
                     val = float(m_num.group(1))
-                    w_m = round(val / 1000.0 if val >= 100.0 else val, 3)
-                    if row_mode == "door" and 0.6 <= w_m <= 3.0:
-                        door_widths.append(w_m)
-                    elif row_mode == "window" and 0.45 <= w_m <= 4.0:
-                        window_widths.append(w_m)
+                    if val >= 600.0:
+                        w_m = round(val / 1000.0, 3)
+                        if row_mode == "door" and 0.6 <= w_m <= 3.0:
+                            door_widths.append(w_m)
+                        elif row_mode == "window" and 0.6 <= w_m <= 4.0:
+                            window_widths.append(w_m)
 
-    # Fallback to nested block_texts & INSERT attributes if schedule rows missed
     if not door_widths or not window_widths:
         combined_block_tags: dict[str, list[str]] = {k: list(v) for k, v in block_texts.items()}
         for ins in inserts:
@@ -958,17 +960,19 @@ def _parse_schedule_rows(
                     w_m = round(float(m_pair.group(1)) / 1000.0, 3)
                     if is_door and not door_widths and 0.6 <= w_m <= 3.0:
                         door_widths.append(w_m)
-                    if is_win and not window_widths and 0.45 <= w_m <= 4.0:
+                    if is_win and not window_widths and 0.6 <= w_m <= 4.0:
                         window_widths.append(w_m)
                     continue
                 for m_num in _SINGLE_MM_RE.finditer(s):
                     w_m = round(float(m_num.group(1)) / 1000.0, 3)
                     if is_door and not door_widths and 0.6 <= w_m <= 2.4:
                         door_widths.append(w_m)
-                    if is_win and not window_widths and 0.45 <= w_m <= 3.6:
+                    if is_win and not window_widths and 0.6 <= w_m <= 3.6:
                         window_widths.append(w_m)
 
-    return (min(door_widths) if door_widths else None), (min(window_widths) if window_widths else None)
+    door_sorted = sorted(door_widths)
+    win_sorted = sorted(window_widths)
+    return (door_sorted[0] if door_sorted else None), (win_sorted[0] if win_sorted else None)
 
 
 def extract_sheet_parameters(cad_data: dict[str, Any], category: str | None) -> dict[str, Any]:
@@ -1028,17 +1032,26 @@ def extract_sheet_parameters(cad_data: dict[str, Any], category: str | None) -> 
                 min_y = min(p[1] for p in c_pts)
                 max_y = max(p[1] for p in c_pts)
 
+                balcony_pts = [
+                    (float(t["xy"][0]), float(t["xy"][1]))
+                    for t in text_items
+                    if "BALCONY" in clean(t.get("text") or "").upper()
+                    and isinstance(t.get("xy"), (list, tuple)) and len(t["xy"]) >= 2
+                ]
                 counted_xy: list[tuple[float, float]] = []
                 for ins in inserts:
                     bname = str(ins.get("block") or "")
+                    blayer = str(ins.get("layer") or "")
                     if not _BLOCK_EXIT_RE.search(bname):
                         continue
-                    if _BALCONY_OR_SHAFT_DOOR_RE.search(bname):
+                    if _BALCONY_OR_SHAFT_DOOR_RE.search(bname) or "BALCONY" in blayer.upper():
                         continue
                     pxy = ins.get("xy")
                     if not (isinstance(pxy, (list, tuple)) and len(pxy) >= 2):
                         continue
                     dx, dy = float(pxy[0]), float(pxy[1])
+                    if any(math.hypot(dx - bx, dy - by) <= 2500.0 for bx, by in balcony_pts):
+                        continue
                     if not (min_x - 1200.0 <= dx <= max_x + 1200.0 and min_y - 1200.0 <= dy <= max_y + 1200.0):
                         continue
                     near_perim = (
@@ -1047,10 +1060,10 @@ def extract_sheet_parameters(cad_data: dict[str, Any], category: str | None) -> 
                     )
                     if not near_perim:
                         continue
-                    # Reject explicit small doors (< 900 mm)
+                    # Strictly exclude any door whose width is < 900 mm
                     tag_str = " ".join([bname, *block_texts.get(bname, []), *(str(v) for v in (ins.get("attributes") or {}).values())])
                     m_w = re.search(r"\b(\d{3,4})\b", tag_str)
-                    if m_w and 300 <= int(m_w.group(1)) < 900:
+                    if m_w and int(m_w.group(1)) < 900:
                         continue
                     exit_count += 1
                     counted_xy.append((dx, dy))
@@ -1141,11 +1154,11 @@ def extract_sheet_parameters(cad_data: dict[str, Any], category: str | None) -> 
     if w_min is not None:
         params["window_min_width_m"] = w_min
 
-    # 6. Corridor Width Priority (explicit text before geometry) & Staircase Width
+    # 6. Aggressive Corridor Width Matching (halt geometry fallback when text found) & Staircase Width
     corridor_text_widths: list[float] = []
     stair_text_widths: list[float] = []
     for idx, t in enumerate(text_items):
-        txt = clean(t.get("text") or "")
+        txt = _strip_cad_fmt(t.get("raw") or t.get("text") or "")
         up = txt.upper()
         for cpat in _CORRIDOR_EXPLICIT_PATS:
             for m in cpat.finditer(txt):
@@ -1155,9 +1168,9 @@ def extract_sheet_parameters(cad_data: dict[str, Any], category: str | None) -> 
 
         near_ctx = up
         if idx > 0:
-            near_ctx += " " + clean(text_items[idx - 1].get("text") or "").upper()
+            near_ctx += " " + _strip_cad_fmt(text_items[idx - 1].get("raw") or text_items[idx - 1].get("text") or "").upper()
         if idx + 1 < len(text_items):
-            near_ctx += " " + clean(text_items[idx + 1].get("text") or "").upper()
+            near_ctx += " " + _strip_cad_fmt(text_items[idx + 1].get("raw") or text_items[idx + 1].get("text") or "").upper()
 
         has_cor = any(w in near_ctx for w in ("PASSAGE", "CORRIDOR", "LOBBY"))
         has_stair = "STAIR" in near_ctx
@@ -1190,14 +1203,14 @@ def extract_sheet_parameters(cad_data: dict[str, Any], category: str | None) -> 
     for lyr, vals in dims_by_layer.items():
         if any(k in lyr for k in ("stair", "str")):
             stair_geom_widths.extend(vals)
-        elif any(k in lyr for k in ("pasg", "cor", "pass", "wd", "fire")):
+        elif not corridor_text_widths and any(k in lyr for k in ("pasg", "cor", "pass", "wd", "fire")):
             corridor_geom_widths.extend(vals)
 
     if not stair_geom_widths and cad_data.get("stair_dominant_width_m") is not None:
         dom_w = float(cad_data["stair_dominant_width_m"])
         if 0.75 <= dom_w <= 4.5:
             stair_geom_widths.append(round(dom_w, 3))
-    if not corridor_geom_widths and cad_data.get("corridor_dominant_width_m") is not None:
+    if not corridor_text_widths and not corridor_geom_widths and cad_data.get("corridor_dominant_width_m") is not None:
         dom_cw = float(cad_data["corridor_dominant_width_m"])
         if 0.75 <= dom_cw <= 5.0:
             corridor_geom_widths.append(round(dom_cw, 3))
@@ -1285,19 +1298,16 @@ def extract_sheet_parameters(cad_data: dict[str, Any], category: str | None) -> 
                         seen_lvls.add(k)
                         raw_levels.append((nearest_lbl, nearest_elev))
 
-            ys_sorted = sorted({round(h["y_m"], 3) for h in matched_ys})
-            if len(ys_sorted) >= 2:
+            labeled_ys = [h for h in matched_ys if h["matched_text"] and h["matched_elev_m"] is not None]
+            if labeled_ys:
                 ground_y = 0.0
-                for h in matched_ys:
-                    if h["matched_text"] and "FFL" in h["matched_text"].upper() and abs(h["matched_elev_m"] or 0.0) <= 0.1:
-                        ground_y = h["y_m"]
-                        break
-                    if abs(h["y_m"]) <= 0.05:
+                for h in labeled_ys:
+                    if "FFL" in h["matched_text"].upper() and abs(h["matched_elev_m"]) <= 0.1:
                         ground_y = h["y_m"]
                         break
 
-                top_y = ys_sorted[-1]
-                bldg_h = round(top_y - ground_y, 3)
+                top_labeled_y = max(h["y_m"] for h in labeled_ys)
+                bldg_h = round(top_labeled_y - ground_y, 3)
                 if 2.0 <= bldg_h <= 150.0:
                     params["building_height_m"] = bldg_h
 
@@ -1319,10 +1329,18 @@ def extract_sheet_parameters(cad_data: dict[str, Any], category: str | None) -> 
                     if p_diffs:
                         params["parapet_height_m"] = min(p_diffs)
                 elif terrace_matches:
-                    t_y = max(terrace_matches)
-                    above_slabs = [y for y in ys_sorted if 0.3 <= (y - t_y) <= 1.5]
-                    if above_slabs:
-                        params["parapet_height_m"] = round(above_slabs[-1] - t_y, 3)
+                    t_y_mm = max(terrace_matches) * 1000.0
+                    wall_slab_ys = [
+                        float(hl["y"]) for hl in section_hlines
+                        if any(k in str(hl.get("layer") or "").lower() for k in ("wall", "slab", "parapet", "para", "arch", "struc", "sec"))
+                    ] or [float(hl["y"]) for hl in section_hlines]
+                    para_candidates = [
+                        round((ly - t_y_mm) / 1000.0, 3)
+                        for ly in wall_slab_ys
+                        if 900.0 <= (ly - t_y_mm) <= 1500.0
+                    ]
+                    if para_candidates:
+                        params["parapet_height_m"] = para_candidates[-1]
 
         if raw_levels:
             raw_levels.sort(key=lambda x: x[1])
@@ -1343,6 +1361,19 @@ def extract_sheet_parameters(cad_data: dict[str, Any], category: str | None) -> 
                 ]
                 if diffs:
                     params["parapet_height_m"] = min(diffs)
+            if "parapet_height_m" not in params and terrace_elevs and section_hlines:
+                t_y_mm = max(terrace_elevs) * 1000.0
+                wall_slab_ys = [
+                    float(hl["y"]) for hl in section_hlines
+                    if any(k in str(hl.get("layer") or "").lower() for k in ("wall", "slab", "parapet", "para", "arch", "struc", "sec"))
+                ] or [float(hl["y"]) for hl in section_hlines]
+                para_candidates = [
+                    round((ly - t_y_mm) / 1000.0, 3)
+                    for ly in wall_slab_ys
+                    if 900.0 <= (ly - t_y_mm) <= 1500.0
+                ]
+                if para_candidates:
+                    params["parapet_height_m"] = para_candidates[-1]
 
             if "building_height_m" not in params:
                 high_elevs = [ev for lk, ev in levels_dict.items() if any(k in lk for k in ("PARAPET", "TERRACE", "ROOF", "MUMTY", "TOP"))]
