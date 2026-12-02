@@ -335,3 +335,26 @@ def test_multi_file_package_aggregation_and_priority_rules(tmp_path: Path, monke
         assert by_rule["NBC_NAT_STAIR_WIDTH_MIN"] == "PASS"
         assert by_rule["NBC_NAT_EXIT_COUNT_MIN"] == "PASS"
         assert by_rule["NBC_NAT_WC_COUNT_MIN"] == "PASS"
+
+        # Verify whole-folder recursive scan endpoint (/api/checks/parse-folder) skips junk files
+        pkg_dir = tmp_path / "GUEST HOUSE"
+        (pkg_dir / "A2 FLOOR PLANS" / "PDF").mkdir(parents=True)
+        (pkg_dir / "A2 FLOOR PLANS" / "DWG").mkdir(parents=True)
+        (pkg_dir / "__MACOSX").mkdir(parents=True)
+        (pkg_dir / "A2 FLOOR PLANS" / "PDF" / "A2.1 Ground Floor Plan.pdf").write_bytes(pdf1_bytes)
+        (pkg_dir / "A2 FLOOR PLANS" / "PDF" / "._A2.1 Ground Floor Plan.pdf").write_bytes(b"junk")
+        (pkg_dir / "A2 FLOOR PLANS" / "DWG" / "A4_1_Section.dxf").write_bytes(dxf_path.read_bytes())
+        (pkg_dir / "__MACOSX" / "A2.2.pdf").write_bytes(pdf2_bytes)
+        (pkg_dir / "Thumbs.db").write_bytes(b"thumb")
+
+        folder_resp = client.post(
+            "/api/checks/parse-folder",
+            json={"folder_path": str(pkg_dir), "selected_packs": ["national_nbc_2026"]},
+        )
+        assert folder_resp.status_code == 200, folder_resp.text
+        fdata = folder_resp.json()
+        assert fdata["files_uploaded"]["pdf_filenames"] == ["A2.1 Ground Floor Plan.pdf"]
+        assert fdata["files_uploaded"]["dwg_filenames"] == ["A4_1_Section.dxf"]
+        assert fdata["master_parameters"]["corridor_width_m"]["value"] == 2.1
+        assert fdata["master_parameters"]["staircase_width_m"]["value"] == 1.5
+        assert fdata["master_parameters"]["wc_count"]["value"] == 3
