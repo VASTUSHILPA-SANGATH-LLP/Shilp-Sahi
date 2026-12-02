@@ -9,3 +9,4 @@
 - **Frontend:** Static HTML + modular ES6 JS + local CSS under `frontend/`, served directly by FastAPI with no build step or external CDN dependencies.
 - **Deterministic Compliance:** The rule engine is strictly deterministic Python (`PASS`, `FAIL`, `REVIEW_REQUIRED`, `INSUFFICIENT_DATA`, `NOT_APPLICABLE`). Never let an LLM decide pass/fail or invent thresholds.
 - **IP & Secrets:** Never commit `*.pdf` (except `samples/*.pdf`), `.env`, `*.key`, or SQLite runtime databases. Never send full NBC PDF pages to cloud LLMs.
+- **Test Discipline (`pytest`):** Do not run `pytest` after every edit or wait on the full suite routinely. Only run `pytest` when something breaks, when explicitly requested, or at spaced checkpoints (roughly hourly).
