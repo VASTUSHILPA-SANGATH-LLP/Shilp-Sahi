@@ -274,3 +274,29 @@ def test_gym_a2_1_door_shedule_rooms_and_ai_findings(tmp_path: Path, monkeypatch
         rj = run_resp.json()
         assert rj["summary_counts"]["REVIEW_REQUIRED"] >= 1
         assert len(rj["findings"]) >= 1
+
+
+def test_daily_report_generator_creates_pdf_and_cleans_md(tmp_path: Path):
+    import importlib.util
+
+    script_path = Path(__file__).resolve().parents[2] / "scripts" / "generate_daily_report.py"
+    spec = importlib.util.spec_from_file_location("generate_daily_report", script_path)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+
+    out_dir = tmp_path / "daily_reports"
+    pdf_path = mod.generate_daily_report(
+        hours=24.0,
+        reports_dir=out_dir,
+        brain_dir=tmp_path / "no_brain",
+    )
+    assert pdf_path.exists()
+    assert pdf_path.suffix == ".pdf"
+    assert not list(out_dir.glob("*.md"))
+    doc = fitz.open(str(pdf_path))
+    try:
+        assert len(doc) >= 1
+        assert "Daily Work Report" in doc[0].get_text()
+    finally:
+        doc.close()

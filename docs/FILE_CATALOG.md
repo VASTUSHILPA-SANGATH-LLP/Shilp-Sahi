@@ -11,6 +11,7 @@
 | [AGENTS.md](../AGENTS.md) | AI Rule | Workspace rule instructing AI agents to consult and maintain `docs/FILE_CATALOG.md` and follow project constraints. |
 | [Start.bat](../Start.bat) | Launcher | Windows 11 launcher: creates `.venv` on first run, installs `backend/requirements.txt`, starts Uvicorn on `127.0.0.1:8000`, opens browser. |
 | [Stop.bat](../Stop.bat) | Launcher | Stops the local server listening on port `8000`. |
+| [MakeDailyReport.bat](../MakeDailyReport.bat) | Launcher | Generates a dated 24-hour PDF activity report inside `daily_reports/`. |
 | [README.md](../README.md) | Docs | Quick-start guide for architects (non-programmers). |
 | [pyproject.toml](../pyproject.toml) | Config | Pytest configuration (`pythonpath = ["backend"]`, `testpaths = ["backend/tests"]`). |
 | [.gitignore](../.gitignore) | Git | Excludes `.venv`, `__pycache__`, SQLite runtime DBs, logs, uploads, reports, secrets, and `*.pdf`. |
@@ -133,4 +134,6 @@
 | [scripts/generate_samples.py](../scripts/generate_samples.py) | Reproducible generator creating synthetic Excel, DXF, and vector PDF compliance test fixtures in `samples/`. |
 | [scripts/audit_master_plan.py](../scripts/audit_master_plan.py) | End-to-end audit script running `A1.1 Master Plan.pdf` + `.dwg` through parsing, evaluation, and Excel/PDF export. |
 | [scripts/export_annotated_pdf.py](../scripts/export_annotated_pdf.py) | Standalone CLI script drawing dashed table/figure overlays onto `data/outputs/annotated_nbc_full.pdf`. |
+| [scripts/generate_daily_report.py](../scripts/generate_daily_report.py) | One-command generator creating dated 24h PDF work reports (`daily_reports/Daily_Report_YYYY-MM-DD.pdf`) from git + transcripts. |
+| `daily_reports/` *(runtime PDFs)* | Folder storing generated dated PDF work reports (`Daily_Report_YYYY-MM-DD.pdf`). |
 | `../sp7_2026_nbc.pdf` *(external, not in git)* | Source BIS NBC 2026 (SP 7, Vol 1 & 2, 2,999 pages, 125.5 MB). |
