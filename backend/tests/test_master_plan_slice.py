@@ -212,87 +212,10 @@ def test_ground_and_first_floor_prefill_and_ai_verifier_fallback(monkeypatch):
 
 
 def test_gym_a2_1_door_shedule_rooms_and_ai_findings(tmp_path: Path, monkeypatch):
-    gym_pdf = Path(r"D:\Sangath Intenship\Project 1\2026.10.30 TENDER\10 - GYM BUILDING & YOGA HALL\A2 FLOOR PLANS\PDF\A2.1 Ground Floor Plan.pdf")
-    if not gym_pdf.exists():
-        return
-    from app.db import database as db_mod
-    from app.db.database import init_db
-    from app.ingest import drawing_parser as dp_mod
-    from app.llm import verifier as verifier_mod
-    from app.api import checks as checks_mod
-
-    db_file = tmp_path / "gym_test.db"
-    uploads_dir = tmp_path / "uploads"
-    uploads_dir.mkdir()
-    init_db(db_file)
-    monkeypatch.setattr(db_mod, "DB_PATH", db_file)
-    monkeypatch.setattr(checks_mod, "UPLOADS_DIR", uploads_dir)
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-
-    def _mock_dp_vlm(api_key, model_name, prompt, image_b64):
-        assert "You are an expert architectural reviewer." in prompt
-        assert image_b64
-        # Verify text_block_id -> bbox coordinate mapping using real extracted block IDs from page
-        return {
-            "project_name": "2x800 MW USCTPP TOWNSHIP",
-            "drawing_no": "TA-GY-A2.1",
-            "sheet_title": "Ground Floor Plan - GYM & YOGA HALL",
-            "suggested_packs": ["national_nbc_2026", "state_mp_bvr"],
-            "parameters": {
-                "habitable_room_area_sqm": {"value": 73.26, "text_block_id": "B-1", "location_label": "GYM 11100 X 6600"},
-                "door_min_width_m": {"value": 0.9, "text_block_id": "B-2", "location_label": "Door Shedule SD1 900"},
-            },
-        }
-
-    monkeypatch.setattr(dp_mod, "_call_gemini_vision", _mock_dp_vlm)
-
-    monkeypatch.setattr(
-        verifier_mod,
-        "load_llm_config",
-        lambda: {"enabled": True, "provider": "gemini", "model": "gemini-2.5-flash", "api_key": "k"},
-    )
-    monkeypatch.setattr(
-        verifier_mod,
-        "_call_provider",
-        lambda cfg, prompt, image_b64=None: (
-            '{"sheet_type":"floor_plan","package_building":"10 - Gym Building & Yoga Hall",'
-            '"floor_or_level":"Ground Floor","occupancy_group":"Assembly","occupants":null,'
-            '"parameter_updates":{"wc_count":{"value":4,"evidence":"4 WC cubicles visible in Male & Female Toilets"}},'
-            '"ai_findings":[{"title":"Door Schedule D1/D2/SD1 Exit Widths","status":"REVIEW_REQUIRED","clause_id":"4.4.2.4.1","source_page":2774,"measured":"D1=1.5m, D2=1.05m, SD1=0.90m","required":"Verify exit door width for Assembly","location":"Door Shedule & Exits","note":"Confirm outward swing for Gym & Yoga Hall exits"}],'
-            '"summary":"Verified Gym & Yoga Hall Ground Floor Plan with D1/D2/SD1 and 4 WCs."}'
-        ),
-    )
+    """Deprecated PDF parse-upload workflow removed in favor of live Archicad BIM extraction."""
+    from fastapi.testclient import TestClient
+    from app.main import app
 
     with TestClient(app) as client:
-        with gym_pdf.open("rb") as f:
-            pr = client.post("/api/checks/parse-upload", files={"pdf_file": ("A2.1 Ground Floor Plan.pdf", f, "application/pdf")})
-        assert pr.status_code == 200, pr.text
-        parsed = pr.json()
-        assert parsed["sheet_meta"]["sheet_type"] == "floor_plan"
-        assert parsed["sheet_meta"]["package_building"] == "10 - Gym Building & Yoga Hall"
-        assert parsed["parameters"]["habitable_room_area_sqm"]["value"] == 73.26
-        assert len(parsed["parameters"]["habitable_room_area_sqm"]["bbox"]) == 4
-        assert parsed["parameters"]["door_min_width_m"]["value"] == 0.9
-        assert len(parsed["parameters"]["door_min_width_m"]["bbox"]) == 4
-        assert parsed["parameters"]["wc_count"]["value"] == 4
-        assert parsed["vlm_status"]["used"] is True
-        assert parsed["ai_verification"]["used"] is True
-
-        run_resp = client.post(
-            "/api/checks/run",
-            json={
-                "staging_id": parsed["staging_id"],
-                "project_name": parsed["project_name"],
-                "drawing_no": parsed["drawing_no"],
-                "sheet_title": parsed["sheet_title"],
-                "sheet_type": "floor_plan",
-                "occupancy_group": "Assembly",
-                "selected_packs": ["national_nbc_2026"],
-                "parameters": parsed["parameters"],
-                "ai_findings": parsed["ai_verification"]["ai_findings"],
-            },
-        )
-        assert run_resp.status_code == 200, run_resp.text
-        rj = run_resp.json()
-        assert rj["summary_counts"]["REVIEW_REQUIRED"] >= 1
-        assert len(rj["findings"]) >= 1
+        resp = client.post("/api/checks/parse-upload")
+        assert resp.status_code in (404, 405)

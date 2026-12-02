@@ -15,9 +15,7 @@ from fastapi.responses import Response
 from ..config import UPLOADS_DIR
 from ..db.database import db_session
 from ..engine.evaluator import evaluate_project
-from ..ingest.drawing_parser import parse_drawing_package, parse_drawing_upload
-from ..ingest.master_plan_slice import prefill_sheet_metadata, reconstruct_labels_relative
-from ..llm.verifier import verify_extraction_with_ai
+from ..ingest.archicad_bim import extract_from_live_archicad
 from ..parsers.dxf_parser import convert_dwg_to_dxf, inspect_dxf, parse_dxf
 from ..parsers.excel_parser import generate_template_bytes, inspect_excel, parse_excel
 from ..parsers.models import FindingReviewRequest, ProjectFacts
@@ -140,209 +138,37 @@ async def inspect_upload_endpoint(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail={"error": exc.message, "hint": exc.hint}) from exc
 
 
-_JUNK_NAMES = {".ds_store", "thumbs.db", "desktop.ini"}
+@router.post("/extract-bim")
+async def extract_bim_endpoint(payload: dict[str, Any] = Body(default_factory=dict)):
+    packs = payload.get("selected_packs")
+    if not isinstance(packs, list) or not packs:
+        packs = ["national_nbc_2026"]
+    project_name = str(payload.get("project_name") or "").strip() or None
 
+    try:
+        parsed = extract_from_live_archicad(project_name_override=project_name)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-def _is_junk_path(path_or_name: str | Path) -> bool:
-    p = Path(str(path_or_name).replace("\\", "/"))
-    if any(part == "__MACOSX" for part in p.parts):
-        return True
-    name = p.name
-    return name.startswith("._") or name.lower() in _JUNK_NAMES
-
-
-def _finalize_package_parse(
-    pdf_items: list[tuple[str, bytes]],
-    dwg_items: list[tuple[str, bytes]],
-    packs: list[str],
-    folder_label: str | None = None,
-) -> dict[str, Any]:
     staging_id = f"STG-{uuid.uuid4().hex[:10].upper()}"
     staging_dir = UPLOADS_DIR / staging_id
-    with db_session() as conn:
-        oda_path = _get_setting(conn, "oda_converter_path", "")
-
-    parsed = parse_drawing_package(
-        staging_dir=staging_dir,
-        pdf_files=pdf_items,
-        dwg_files=dwg_items,
-        oda_converter_path=oda_path,
-    )
-    if folder_label:
-        parsed["project_name"] = parsed.get("project_name") or folder_label
-        if len(pdf_items) + len(dwg_items) > 1:
-            parsed["sheet_title"] = f"{folder_label} ({len(pdf_items) + len(dwg_items)} files)"
-
-    first_pdf_name = pdf_items[0][0] if pdf_items else None
-    first_dwg_name = dwg_items[0][0] if dwg_items else None
-    sheet_meta: dict[str, Any] = {
-        "sheet_type": "other",
-        "package_building": folder_label or "",
-        "floor_or_level": "",
-        "occupants_prefill": None,
-        "occupants_source": None,
-    }
-    sheet_lines: list[str] = []
-    wp = parsed.get("working_pdf_path")
-    if wp and Path(wp).is_file():
-        import fitz
-
-        doc = fitz.open(wp)
-        try:
-            labels = reconstruct_labels_relative(doc[0])
-            sheet_lines = [l["text"] for l in labels]
-            sheet_meta = prefill_sheet_metadata(labels, first_pdf_name or Path(wp).name)
-            if folder_label and not sheet_meta.get("package_building"):
-                sheet_meta["package_building"] = folder_label
-        finally:
-            doc.close()
-
-    ai_ver = verify_extraction_with_ai(
-        filename=first_pdf_name or first_dwg_name or folder_label or "package",
-        sheet_lines=sheet_lines,
-        stage1_meta=sheet_meta,
-        stage1_params=parsed.get("parameters"),
-        pdf_path=wp,
-    )
-    if not ai_ver.get("used") and (parsed.get("vlm_status") or {}).get("used"):
-        vlm = parsed["vlm_status"]
-        ai_ver = {
-            "used": True,
-            "status": "verified",
-            "provider": "gemini",
-            "model": vlm.get("model", "gemini-3.5-flash-lite"),
-            "summary": vlm.get("message", "Extracted via Gemini Vision."),
-            "ai_findings": [],
-        }
-    if ai_ver.get("used"):
-        for k in ("sheet_type", "package_building", "floor_or_level"):
-            if ai_ver.get(k):
-                sheet_meta[k] = ai_ver[k]
-        if ai_ver.get("occupants") is not None:
-            sheet_meta["occupants_prefill"] = ai_ver["occupants"]
-            sheet_meta["occupants_source"] = ai_ver.get("summary") or "AI verified"
-        if ai_ver.get("occupancy_group"):
-            sheet_meta["occupancy_group"] = ai_ver["occupancy_group"]
-        for pkey, upd in (ai_ver.get("parameter_updates") or {}).items():
-            target_params = parsed.get("master_parameters") or parsed.get("parameters") or {}
-            if pkey in target_params and isinstance(upd, dict) and upd.get("value") is not None:
-                target_params[pkey]["value"] = upd["value"]
-                target_params[pkey]["source"] = "AI Vision"
-                target_params[pkey]["page_number"] = target_params[pkey].get("page_number") or 1
-                sname = target_params[pkey].get("sheet_name") or Path(first_pdf_name or first_dwg_name or "Sheet").stem
-                target_params[pkey]["sheet_name"] = sname
-                ev = str(upd.get("evidence") or "").strip()
-                target_params[pkey]["location_label"] = f"Found on {sname}: {ev}" if ev else f"Found on {sname}"
-
-    pdf_names_summary = ", ".join(name for name, _ in pdf_items) if pdf_items else None
-    dwg_names_summary = ", ".join(name for name, _ in dwg_items) if dwg_items else None
+    staging_dir.mkdir(parents=True, exist_ok=True)
     meta_to_save = {
         "staging_id": staging_id,
-        "pdf_filename": pdf_names_summary,
-        "dwg_filename": dwg_names_summary,
-        "pdf_filenames": [name for name, _ in pdf_items],
-        "dwg_filenames": [name for name, _ in dwg_items],
-        "working_pdf_path": parsed["working_pdf_path"],
+        "pdf_filename": None,
+        "dwg_filename": None,
+        "working_pdf_path": "",
         "selected_packs": packs,
     }
     (staging_dir / "staging_meta.json").write_text(json.dumps(meta_to_save), encoding="utf-8")
 
     return {
         "staging_id": staging_id,
-        "pdf_filename": meta_to_save["pdf_filename"],
-        "dwg_filename": meta_to_save["dwg_filename"],
-        "pdf_filenames": meta_to_save["pdf_filenames"],
-        "dwg_filenames": meta_to_save["dwg_filenames"],
+        "pdf_filename": None,
+        "dwg_filename": None,
         "selected_packs": packs,
-        "sheet_meta": sheet_meta,
-        "ai_verification": ai_ver,
         **parsed,
     }
-
-
-@router.post("/parse-upload")
-async def parse_upload_endpoint(
-    pdf_files: list[UploadFile] | None = File(None),
-    dwg_files: list[UploadFile] | None = File(None),
-    pdf_file: UploadFile | None = File(None),
-    dwg_file: UploadFile | None = File(None),
-    selected_packs: str | None = Form(None),
-):
-    pdf_items: list[tuple[str, bytes]] = []
-    for up in [*(pdf_files or []), *([pdf_file] if pdf_file else [])]:
-        if up and up.filename and not _is_junk_path(up.filename):
-            raw = await up.read()
-            if raw:
-                pdf_items.append((Path(up.filename).name, raw))
-
-    dwg_items: list[tuple[str, bytes]] = []
-    for up in [*(dwg_files or []), *([dwg_file] if dwg_file else [])]:
-        if up and up.filename and not _is_junk_path(up.filename):
-            raw = await up.read()
-            if raw:
-                dwg_items.append((Path(up.filename).name, raw))
-
-    if not pdf_items and not dwg_items:
-        raise HTTPException(
-            status_code=400,
-            detail="Please upload at least one .pdf or .dwg/.dxf drawing file.",
-        )
-
-    try:
-        packs = json.loads(selected_packs) if selected_packs and selected_packs.strip() else ["national_nbc_2026"]
-    except json.JSONDecodeError:
-        packs = ["national_nbc_2026"]
-
-    return _finalize_package_parse(pdf_items=pdf_items, dwg_items=dwg_items, packs=packs)
-
-
-@router.post("/parse-folder")
-async def parse_folder_endpoint(payload: dict[str, Any] = Body(...)):
-    raw_path = str(payload.get("folder_path") or "").strip().strip('"')
-    if not raw_path:
-        raise HTTPException(status_code=400, detail="Enter a building folder path first.")
-    root = Path(raw_path)
-    if not root.is_dir():
-        raise HTTPException(status_code=400, detail=f"Folder not found: {root}")
-
-    packs = payload.get("selected_packs")
-    if not isinstance(packs, list) or not packs:
-        packs = ["national_nbc_2026"]
-
-    discovered: list[Path] = []
-    for dp, dns, fs in os.walk(root):
-        dns[:] = [d for d in dns if d != "__MACOSX"]
-        for f in fs:
-            p = Path(dp) / f
-            if not _is_junk_path(p):
-                discovered.append(p)
-    discovered.sort(key=lambda p: str(p).lower())
-
-    pdf_items: list[tuple[str, bytes]] = []
-    dwg_items: list[tuple[str, bytes]] = []
-    for p in discovered:
-        ext = p.suffix.lower()
-        if ext == ".pdf":
-            raw = p.read_bytes()
-            if raw:
-                pdf_items.append((p.name, raw))
-        elif ext in (".dwg", ".dxf"):
-            raw = p.read_bytes()
-            if raw:
-                dwg_items.append((p.name, raw))
-
-    if not pdf_items and not dwg_items:
-        raise HTTPException(
-            status_code=400,
-            detail=f"No .pdf, .dwg, or .dxf drawings found inside '{root}'.",
-        )
-
-    return _finalize_package_parse(
-        pdf_items=pdf_items,
-        dwg_items=dwg_items,
-        packs=packs,
-        folder_label=root.name,
-    )
 
 
 @router.post("/run")
@@ -568,8 +394,8 @@ def _run_phase4_staged_check(payload: dict[str, Any]) -> dict[str, Any]:
             (
                 run_id,
                 project_name,
-                pdf_filename or dwg_filename or "drawing",
-                "pdf+dwg" if (pdf_filename and dwg_filename) else ("pdf" if pdf_filename else "dwg"),
+                pdf_filename or dwg_filename or "Archicad Live BIM",
+                "pdf+dwg" if (pdf_filename and dwg_filename) else ("pdf" if pdf_filename else ("dwg" if dwg_filename else "archicad_bim")),
                 json.dumps({"occupancy_group": occupancy_group}),
                 json.dumps(parameters),
                 json.dumps({"summary": eval_res["summary_counts"]}),
