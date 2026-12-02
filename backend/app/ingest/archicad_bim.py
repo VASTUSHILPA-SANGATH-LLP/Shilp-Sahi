@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from ..logging_config import logger
 from .drawing_parser import CANONICAL_PARAMETERS
 
 _NON_HABITABLE_ZONE_WORDS = (
@@ -54,7 +55,14 @@ def _connect_live_archicad() -> Any:
 
 
 def _unpack_bbox(raw_box: Any) -> Any:
-    return getattr(raw_box, "boundingBox3D", raw_box)
+    if raw_box is None:
+        return None
+    bb = getattr(raw_box, "boundingBox3D", None)
+    if bb is not None and hasattr(bb, "zMin"):
+        return bb
+    if hasattr(raw_box, "zMin"):
+        return raw_box
+    return None
 
 
 def _extract_stories(conn: Any) -> list[dict[str, Any]]:
@@ -88,8 +96,10 @@ def _extract_stories(conn: Any) -> list[dict[str, Any]]:
             for it in items:
                 it["level"] /= 1000.0
         items.sort(key=lambda it: it["level"])
+        logger.info("Archicad stories extracted (%d): %s", len(items), [(i["number"], i["name"], i["level"]) for i in items])
         return items
-    except Exception:
+    except Exception as exc:
+        logger.warning("Archicad story extraction failed: %s", exc, exc_info=True)
         return []
 
 
@@ -385,10 +395,9 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                 for k in d
                 if "position" in k.lower() and d.get(k)
             }
-            has_explicit_positions = ("exterior" in pos_values and "interior" in pos_values)
-
             gf_exits = 0
             exit_tags: list[str] = []
+            gf_wide_count = 0
             for d, db in zip(doors, door_boxes):
                 w = d.get("General_Width")
                 if db is None:
@@ -399,6 +408,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                     continue
                 if db.zMin < gf_door_z - 0.6 or db.zMin > gf_door_z + 1.8:
                     continue
+                gf_wide_count += 1
 
                 meta_text = " ".join(
                     str(d.get(k) or "")
@@ -412,16 +422,13 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                     (str(d[k]).strip().lower() for k in d if "position" in k.lower() and d.get(k)),
                     "",
                 )
+                cx = (db.xMin + db.xMax) / 2.0
+                cy = (db.yMin + db.yMax) / 2.0
                 is_exit = False
-                if has_explicit_positions:
-                    is_exit = (pos_str == "exterior") or any(good in meta_text for good in _EXPLICIT_EXIT_WORDS)
-                else:
-                    cx = (db.xMin + db.xMax) / 2.0
-                    cy = (db.yMin + db.yMax) / 2.0
-                    if pos_str == "exterior" or any(good in meta_text for good in _EXPLICIT_EXIT_WORDS):
-                        is_exit = True
-                    elif gf_tall_walls and _has_open_cardinal_ray(cx, cy, gf_tall_walls):
-                        is_exit = True
+                if pos_str == "exterior" or any(good in meta_text for good in _EXPLICIT_EXIT_WORDS):
+                    is_exit = True
+                elif pos_str != "interior" and gf_tall_walls and _has_open_cardinal_ray(cx, cy, gf_tall_walls):
+                    is_exit = True
 
                 if is_exit:
                     gf_exits += 1
@@ -429,6 +436,18 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                     if eid and eid not in exit_tags:
                         exit_tags.append(eid)
 
+            logger.info(
+                "Archicad BIM exit diag: ground_z=%.3f gf_door_z=%.3f walls=%d(tall_gf=%d) slabs=%d(major=%d) gf_wide_doors=%d exits=%d pos_vals=%s",
+                ground_z,
+                gf_door_z,
+                len(valid_wall_boxes),
+                len(gf_tall_walls),
+                len(valid_slab_boxes),
+                len(major_slabs),
+                gf_wide_count,
+                gf_exits,
+                sorted(pos_values),
+            )
             exit_count = gf_exits
             if exit_tags:
                 exit_loc = f"Archicad Exterior GF Doors >= 0.9m ({', '.join(exit_tags[:6])})"
