@@ -9,7 +9,6 @@ from fastapi.staticfiles import StaticFiles
 from .api.checklist import router as checklist_router
 from .api.checks import router as checks_router
 from .api.debug import router as debug_router
-from .api.debug_extraction import router as debug_extraction_router
 from .api.ingest import router as ingest_router
 from .api.reports import router as reports_router
 from .api.rules import router as rules_router
@@ -59,7 +58,6 @@ app.include_router(checklist_router)
 app.include_router(rules_router)
 app.include_router(checks_router)
 app.include_router(debug_router)
-app.include_router(debug_extraction_router)
 app.include_router(reports_router)
 app.include_router(settings_router)
 

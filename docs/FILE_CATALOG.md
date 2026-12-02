@@ -9,6 +9,7 @@
 | Path | Type | Purpose |
 |---|---|---|
 | [AGENTS.md](../AGENTS.md) | AI Rule | Workspace rule instructing AI agents to consult and maintain `docs/FILE_CATALOG.md` and follow project constraints. |
+| [debug_sandbox.py](../debug_sandbox.py) | Standalone Tool | Single-command FastAPI + HTML sandbox (`127.0.0.1:8010`) to upload PDF/DWG/DXF and inspect raw PyMuPDF + ODA/`ezdxf` extraction output. |
 | [.agents/skills/daily-report/SKILL.md](../.agents/skills/daily-report/SKILL.md) | AI Skill | Instructs the Gemini agent to generate a brief dated 24h PDF work report into `daily_reports/`. |
 | [Start.bat](../Start.bat) | Launcher | Windows 11 launcher: creates `.venv` on first run, installs `backend/requirements.txt`, starts Uvicorn on `127.0.0.1:8000`, opens browser. |
 | [Stop.bat](../Stop.bat) | Launcher | Stops the local server listening on port `8000`. |
@@ -37,7 +38,6 @@
 | [backend/app/api/reports.py](../backend/app/api/reports.py) | Completed run history and paired `.xlsx` / annotated `.pdf` downloads | `GET /api/reports/runs`, `GET /api/reports/{id}/excel`, `GET /api/reports/{id}/pdf`, `GET /api/reports/{id}/page/{n}/image` |
 | [backend/app/api/settings.py](../backend/app/api/settings.py) | Runtime settings (reviewer, confidence cutoff, ODA test, masked AI assistant) | `GET /api/settings`, `PUT /api/settings`, `POST /api/settings/test-oda` |
 | [backend/app/api/debug.py](../backend/app/api/debug.py) | Parser Debug vertical slice endpoints (analyze, page PNG, marked PDF, Excel) | `POST /api/debug/analyze`, `GET /api/debug/{run_id}/page/{page_num}/image`, `GET /api/debug/{run_id}/pdf`, `GET /api/debug/{run_id}/excel` |
-| [backend/app/api/debug_extraction.py](../backend/app/api/debug_extraction.py) | Isolated raw PyMuPDF span + ODA/ezdxf `TEXT`/`MTEXT`/`INSERT` debug sandbox & log dumper | `GET /debug`, `POST /api/debug/extract` |
 | [backend/app/ingest/__init__.py](../backend/app/ingest/__init__.py) | PDF ingestion & FTS5 indexing package | — |
 | [backend/app/ingest/extractor.py](../backend/app/ingest/extractor.py) | Figure-first detection, 5-point table validation (no cell storage), PII/header stripping & prose unwrapping | `extract_page_chunk()`, `_is_valid_table()`, `sanitize_line()`, `build_toc_sections()`, `parse_clauses_and_regions()` |
 | [backend/app/ingest/service.py](../backend/app/ingest/service.py) | Hash-cached SQLite FTS5 ingest, clause/bbox search, on-demand PNG rendering & job manager | `ingest_pdf()`, `search_clauses()`, `get_clause_detail()`, `render_page_image()`, `ingest_manager` |
@@ -82,7 +82,6 @@
 | Path | Purpose | Key Exports / Responsibilities |
 |---|---|---|
 | [frontend/index.html](../frontend/index.html) | Single-page workspace shell | Sidebar navigation, status footer, main view root, toast container. |
-| [frontend/debug_extraction.html](../frontend/debug_extraction.html) | Isolated raw vector extraction debug UI (`pdf_file` / `dwg_file` upload + JSON `<pre>` output) | Standalone form calling `POST /api/debug/extract`. |
 | [frontend/static/css/styles.css](../frontend/static/css/styles.css) | Self-contained light architectural design system | Border-only overlay styles (`fill: none`), neutral grey `.prose-placeholder` chips, layout grid, cards, tables. |
 | [frontend/static/js/icons.js](../frontend/static/js/icons.js) | Inline SVG icon set | `ICONS` (`building`, `newCheck`, `results`, `rules`, `source`, `reports`, `settings`, `checklist`, `help`). |
 | [frontend/static/js/api.js](../frontend/static/js/api.js) | Fetch wrapper & toast notifications | `apiFetch()`, `showToast()`. |
