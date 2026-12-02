@@ -113,6 +113,8 @@
 | [docs/CHECKLIST.md](CHECKLIST.md) | Restored senior architects' 23-item pre-check checklist (13 internal, 10 external) plus separated Suggested additions. |
 | [docs/RULE_AUDIT.md](RULE_AUDIT.md) | Audit of pre-seeded approved rules reverting 16 `Default Baseline` rules to `DRAFT`. |
 | [docs/REVIEW_CORRECTIONS.md](REVIEW_CORRECTIONS.md) | Corrections to earlier review claims against actual labels on `A2_1_Ground_Floor_Plan.pdf`. |
+| [docs/DAILY_REPORT_TEMPLATE.md](DAILY_REPORT_TEMPLATE.md) | Reusable daily internship/project work report template. |
+| [docs/DAILY_REPORT_2026-12-01.md](DAILY_REPORT_2026-12-01.md) | Complete daily work report for 2026-12-01 (`24` commits, `a21b0de..a127d0f`). |
 
 ---
 
