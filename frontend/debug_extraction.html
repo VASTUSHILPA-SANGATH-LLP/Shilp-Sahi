@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Extraction Debug Sandbox — NBC Checker</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f7f9;
+      --card: #ffffff;
+      --border: #d7dce3;
+      --text: #1c2430;
+      --muted: #5b6574;
+      --accent: #1d4ed8;
+      --accent-hover: #1e40af;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 20px;
+    }
+    p.subtitle {
+      margin: 0 0 18px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    input[type="file"] {
+      width: 100%;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #fafbfc;
+      font-size: 13px;
+    }
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 10px 18px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: var(--accent-hover); }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .status {
+      font-size: 13px;
+      color: var(--muted);
+    }
+    pre {
+      margin: 0;
+      padding: 16px;
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 6px;
+      overflow: auto;
+      max-height: 70vh;
+      font-size: 12px;
+      line-height: 1.45;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>Raw Vector Extraction Debug Sandbox</h1>
+      <p class="subtitle">
+        Upload a PDF (PyMuPDF spans) and/or DWG/DXF (ODA + ezdxf TEXT, MTEXT, INSERT block counts).
+        Dumps output to <code>data/outputs/extraction_debug_log.json</code>.
+      </p>
+
+      <form id="extract-form">
+        <div class="form-grid">
+          <div>
+            <label for="pdf_file">PDF Drawing (<code>pdf_file</code>)</label>
+            <input id="pdf_file" name="pdf_file" type="file" accept=".pdf" />
+          </div>
+          <div>
+            <label for="dwg_file">CAD Drawing (<code>dwg_file</code>)</label>
+            <input id="dwg_file" name="dwg_file" type="file" accept=".dwg,.dxf" />
+          </div>
+        </div>
+        <div class="actions">
+          <button id="submit-btn" type="submit">Extract Raw Vector Data</button>
+          <span id="status-text" class="status">Ready.</span>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <pre id="json-output">{ "status": "Upload a PDF or DWG file and click Extract Raw Vector Data." }</pre>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById("extract-form");
+    const submitBtn = document.getElementById("submit-btn");
+    const statusText = document.getElementById("status-text");
+    const outputEl = document.getElementById("json-output");
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const pdfInput = document.getElementById("pdf_file");
+      const dwgInput = document.getElementById("dwg_file");
+
+      if (!pdfInput.files.length && !dwgInput.files.length) {
+        statusText.textContent = "Select at least one PDF or DWG/DXF file first.";
+        return;
+      }
+
+      const formData = new FormData();
+      if (pdfInput.files.length) {
+        formData.append("pdf_file", pdfInput.files[0]);
+      }
+      if (dwgInput.files.length) {
+        formData.append("dwg_file", dwgInput.files[0]);
+      }
+
+      submitBtn.disabled = true;
+      statusText.textContent = "Extracting vector data...";
+      try {
+        const response = await fetch("/api/debug/extract", {
+          method: "POST",
+          body: formData,
+        });
+        const payload = await response.json();
+        outputEl.textContent = JSON.stringify(payload, null, 2);
+        if (!response.ok) {
+          statusText.textContent = `Error (${response.status}): ${payload.detail || payload.error || "Extraction failed"}`;
+        } else {
+          const pdfCount = payload.pdf ? payload.pdf.span_count : 0;
+          const cadCount = payload.cad ? payload.cad.text_entities_count : 0;
+          statusText.textContent = `Done. PDF spans: ${pdfCount}, CAD texts: ${cadCount}. Saved to ${payload.log_file}.`;
+        }
+      } catch (err) {
+        statusText.textContent = `Request error: ${err.message}`;
+        outputEl.textContent = JSON.stringify({ error: err.message }, null, 2);
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
