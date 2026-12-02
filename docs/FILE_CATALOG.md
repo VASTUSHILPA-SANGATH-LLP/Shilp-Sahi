@@ -11,6 +11,7 @@
 | [AGENTS.md](../AGENTS.md) | AI Rule | Workspace rule instructing AI agents to consult and maintain `docs/FILE_CATALOG.md` and follow project constraints. |
 | [debug_sandbox.py](../debug_sandbox.py) | Standalone Tool | Single-command FastAPI + HTML sandbox (`127.0.0.1:8010`) to upload PDF/DWG/DXF and inspect raw PyMuPDF + ODA/`ezdxf` extraction output. |
 | [folder_sandbox.py](../folder_sandbox.py) | Standalone Tool | Single-command FastAPI + HTML folder scanner (`127.0.0.1:8011`) walking a full tender folder and dumping per-file JSON, `manifest.json`, `catalog.json`, `all_text.jsonl`, and `full_dump.json`. |
+| [scripts/extract_archicad_bim.py](../scripts/extract_archicad_bim.py) | Standalone BIM Script | Direct-from-BIM pipeline alternative to `folder_sandbox.py`: queries a live Archicad `.pla` model via the official `archicad` Python API and writes `data/outputs/master_project_data.json`. |
 | [.agents/skills/daily-report/SKILL.md](../.agents/skills/daily-report/SKILL.md) | AI Skill | Instructs the Gemini agent to generate a brief dated 24h PDF work report into `daily_reports/`. |
 | [Start.bat](../Start.bat) | Launcher | Windows 11 launcher: creates `.venv` on first run, installs `backend/requirements.txt`, starts Uvicorn on `127.0.0.1:8000`, opens browser. |
 | [Stop.bat](../Stop.bat) | Launcher | Stops the local server listening on port `8000`. |
@@ -24,7 +25,7 @@
 
 | Path | Purpose | Key Symbols / Endpoints |
 |---|---|---|
-| [backend/requirements.txt](../backend/requirements.txt) | Pinned Python 3.13 dependencies | `fastapi==0.136.1`, `uvicorn==0.47.0`, `pydantic==2.13.3`, `pymupdf==1.26.7`, `openpyxl==3.1.5`, `pandas==2.3.2`, `ezdxf==1.4.5`, `pyyaml==6.0.3`, `httpx==0.28.1`, `pytest==9.0.2` |
+| [backend/requirements.txt](../backend/requirements.txt) | Pinned Python 3.13 dependencies | `fastapi==0.136.1`, `uvicorn==0.47.0`, `pydantic==2.13.3`, `pymupdf==1.26.7`, `openpyxl==3.1.5`, `pandas==2.3.2`, `ezdxf==1.4.5`, `pyyaml==6.0.3`, `httpx==0.28.1`, `pytest==9.0.2`, `archicad` |
 | [backend/app/__init__.py](../backend/app/__init__.py) | Package marker | — |
 | [backend/app/config.py](../backend/app/config.py) | Path resolution & PDF auto-discovery | `ROOT_DIR`, `DB_PATH`, `TOC_PATH`, `LOG_PATH`, `FRONTEND_DIR`, `ensure_dirs()`, `find_default_pdf()` |
 | [backend/app/logging_config.py](../backend/app/logging_config.py) | Structured JSON rotating file logger (`logs/app.log`) + console logger | `JsonFormatter`, `setup_logging()`, `logger` |
