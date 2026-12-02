@@ -22,7 +22,16 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             "The 'archicad' Python package is missing in .venv. Run: uv pip install archicad"
         ) from exc
 
-    conn = ACConnection.connect()
+    port = ACConnection.find_first_port() if hasattr(ACConnection, "find_first_port") else None
+    if port:
+        conn = ACConnection.connect(port)
+    else:
+        arg_port = ACConnection.port_from_args() if hasattr(ACConnection, "port_from_args") else None
+        valid_ports = ACConnection._port_range() if hasattr(ACConnection, "_port_range") else ()
+        if arg_port is not None and valid_ports and arg_port not in valid_ports:
+            conn = None
+        else:
+            conn = ACConnection.connect()
     if not conn:
         raise RuntimeError(
             "Could not connect to Archicad. Open your .pla/.pln project in Archicad first."

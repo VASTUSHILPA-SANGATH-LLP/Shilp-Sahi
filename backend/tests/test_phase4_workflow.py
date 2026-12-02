@@ -126,7 +126,7 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
 
     import archicad
 
-    monkeypatch.setattr(archicad.ACConnection, "connect", classmethod(lambda cls: _make_fake_archicad_connection()))
+    monkeypatch.setattr(archicad.ACConnection, "connect", classmethod(lambda cls, port=None: _make_fake_archicad_connection()))
 
     with TestClient(app) as client:
         # 1. Guideline packs default & manual rule creation (subtractive default rules already approved)
@@ -296,7 +296,7 @@ def test_archicad_bim_priority_rules_evaluate_immediately(tmp_path: Path, monkey
 
     import archicad
 
-    monkeypatch.setattr(archicad.ACConnection, "connect", classmethod(lambda cls: _make_fake_archicad_connection()))
+    monkeypatch.setattr(archicad.ACConnection, "connect", classmethod(lambda cls, port=None: _make_fake_archicad_connection()))
 
     with TestClient(app) as client:
         resp = client.post(
