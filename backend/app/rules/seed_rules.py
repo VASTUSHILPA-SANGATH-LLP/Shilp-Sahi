@@ -1,7 +1,8 @@
-"""Seeds multi-guideline pack DRAFT rules across National, Gujarat, Maharashtra, MP, and Firm packs.
+"""Seeds multi-guideline pack rules across National, Gujarat, Maharashtra, MP, and Firm packs.
 
-All seeded rules start as `DRAFT` with `needs_human_review=1` so an architect must verify
-and approve them in Rule Library before they execute in compliance runs.
+Priority National NBC baseline rules (`wc_count`, `exit_count`, `staircase_width_m`,
+`corridor_width_m`) are seeded as `APPROVED` so building-package runs evaluate immediately;
+other seeded rules start as `DRAFT` with `needs_human_review=1`.
 """
 
 from __future__ import annotations
@@ -117,6 +118,46 @@ MULTI_PACK_DRAFT_RULES: list[dict[str, Any]] = [
         "severity": "Critical",
         "visual_table_required": 0,
         "remediation_note": "Increase exit corridor width to at least 1.20 m unobstructed.",
+    },
+    {
+        "rule_id": "NBC_NAT_EXIT_COUNT_MIN",
+        "pack_id": "national_nbc_2026",
+        "rule_code": "NBC-F-4.4.2.3",
+        "title": "Minimum number of independent exits",
+        "source_type": "nbc_clause",
+        "clause_id": "4.4.2.3",
+        "source_page": 2773,
+        "occupancy_filter": "ALL",
+        "min_height_m": None,
+        "max_height_m": None,
+        "parameter_key": "exit_count",
+        "operator": ">=",
+        "threshold_min": 2,
+        "threshold_max": None,
+        "unit": "count",
+        "severity": "Critical",
+        "visual_table_required": 0,
+        "remediation_note": "Provide at least 2 remote exits per floor / building per NBC Part IV Clause 4.4.2.3.",
+    },
+    {
+        "rule_id": "NBC_NAT_WC_COUNT_MIN",
+        "pack_id": "national_nbc_2026",
+        "rule_code": "NBC-IX-5.2",
+        "title": "Minimum water closet (WC) sanitary fixtures",
+        "source_type": "nbc_clause",
+        "clause_id": "5.2",
+        "source_page": None,
+        "occupancy_filter": "ALL",
+        "min_height_m": None,
+        "max_height_m": None,
+        "parameter_key": "wc_count",
+        "operator": ">=",
+        "threshold_min": 1,
+        "threshold_max": None,
+        "unit": "count",
+        "severity": "Major",
+        "visual_table_required": 0,
+        "remediation_note": "Provide at least 1 compliant water closet (WC) per NBC sanitary requirements.",
     },
     {
         "rule_id": "NBC_NAT_TRAVEL_DIST_MAX",
@@ -344,16 +385,35 @@ MULTI_PACK_DRAFT_RULES: list[dict[str, Any]] = [
 ]
 
 
+PRIORITY_APPROVED_RULE_IDS: set[str] = {
+    "NBC_NAT_STAIR_WIDTH_MIN",
+    "NBC_NAT_CORRIDOR_WIDTH_MIN",
+    "NBC_NAT_EXIT_COUNT_MIN",
+    "NBC_NAT_WC_COUNT_MIN",
+}
+
+
 def seed_guideline_packs_and_rules(conn: sqlite3.Connection) -> dict[str, int]:
-    """Idempotently seed multi-pack baseline rules as DRAFT until verified by a senior architect."""
+    """Idempotently seed multi-pack rules; auto-approve the 4 NBC priority baseline rules."""
     now = _utc_now_iso()
     created = 0
     skipped = 0
 
     for spec in MULTI_PACK_DRAFT_RULES:
         rid = spec["rule_id"]
-        exists = conn.execute("SELECT 1 FROM rules WHERE rule_id = ?", (rid,)).fetchone()
-        if exists:
+        is_priority = rid in PRIORITY_APPROVED_RULE_IDS
+        existing = conn.execute("SELECT status, approved_by FROM rules WHERE rule_id = ?", (rid,)).fetchone()
+        if existing:
+            if is_priority and existing["status"] == "DRAFT" and existing["approved_by"] is None:
+                conn.execute(
+                    """
+                    UPDATE rules
+                    SET needs_human_review = 0, status = 'APPROVED',
+                        approved_by = 'System (NBC Priority Baseline)', approved_at = ?, updated_at = ?
+                    WHERE rule_id = ?
+                    """,
+                    (now, now, rid),
+                )
             skipped += 1
             continue
 
@@ -372,6 +432,16 @@ def seed_guideline_packs_and_rules(conn: sqlite3.Connection) -> dict[str, int]:
             else spec.get("threshold_min")
         )
 
+        needs_review = 0 if is_priority else 1
+        status_val = "APPROVED" if is_priority else "DRAFT"
+        approved_by = "System (NBC Priority Baseline)" if is_priority else None
+        approved_at = now if is_priority else None
+        notes_val = (
+            f"Pre-approved NBC priority baseline rule ({spec['rule_code']})."
+            if is_priority
+            else f"Seeded draft rule from {spec['rule_code']} (requires senior architect verification and approval)."
+        )
+
         conn.execute(
             """
             INSERT INTO rules (
@@ -382,7 +452,7 @@ def seed_guideline_packs_and_rules(conn: sqlite3.Connection) -> dict[str, int]:
                 pack_id, rule_code, source_type, clause_id, source_page,
                 occupancy_filter, min_height_m, max_height_m,
                 threshold_min, threshold_max, visual_table_required, remediation_note
-            ) VALUES (?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, 'numeric', 1, 'DRAFT', NULL, NULL, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, 'numeric', ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 rid,
@@ -394,7 +464,11 @@ def seed_guideline_packs_and_rules(conn: sqlite3.Connection) -> dict[str, int]:
                 json.dumps(threshold_val) if threshold_val is not None else None,
                 spec["unit"],
                 spec["severity"],
-                f"Seeded draft rule from {spec['rule_code']} (requires senior architect verification and approval).",
+                needs_review,
+                status_val,
+                approved_by,
+                approved_at,
+                notes_val,
                 now,
                 now,
                 spec["pack_id"],

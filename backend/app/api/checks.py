@@ -14,7 +14,7 @@ from fastapi.responses import Response
 from ..config import UPLOADS_DIR
 from ..db.database import db_session
 from ..engine.evaluator import evaluate_project
-from ..ingest.drawing_parser import parse_drawing_upload
+from ..ingest.drawing_parser import parse_drawing_package, parse_drawing_upload
 from ..ingest.master_plan_slice import prefill_sheet_metadata, reconstruct_labels_relative
 from ..llm.verifier import verify_extraction_with_ai
 from ..parsers.dxf_parser import convert_dwg_to_dxf, inspect_dxf, parse_dxf
@@ -141,13 +141,27 @@ async def inspect_upload_endpoint(file: UploadFile = File(...)):
 
 @router.post("/parse-upload")
 async def parse_upload_endpoint(
+    pdf_files: list[UploadFile] | None = File(None),
+    dwg_files: list[UploadFile] | None = File(None),
     pdf_file: UploadFile | None = File(None),
     dwg_file: UploadFile | None = File(None),
     selected_packs: str | None = Form(None),
 ):
-    pdf_bytes = await pdf_file.read() if pdf_file and pdf_file.filename else None
-    dwg_bytes = await dwg_file.read() if dwg_file and dwg_file.filename else None
-    if not pdf_bytes and not dwg_bytes:
+    pdf_items: list[tuple[str, bytes]] = []
+    for up in [*(pdf_files or []), *([pdf_file] if pdf_file else [])]:
+        if up and up.filename:
+            raw = await up.read()
+            if raw:
+                pdf_items.append((up.filename, raw))
+
+    dwg_items: list[tuple[str, bytes]] = []
+    for up in [*(dwg_files or []), *([dwg_file] if dwg_file else [])]:
+        if up and up.filename:
+            raw = await up.read()
+            if raw:
+                dwg_items.append((up.filename, raw))
+
+    if not pdf_items and not dwg_items:
         raise HTTPException(
             status_code=400,
             detail="Please upload at least one .pdf or .dwg/.dxf drawing file.",
@@ -163,15 +177,15 @@ async def parse_upload_endpoint(
     with db_session() as conn:
         oda_path = _get_setting(conn, "oda_converter_path", "")
 
-    parsed = parse_drawing_upload(
+    parsed = parse_drawing_package(
         staging_dir=staging_dir,
-        pdf_bytes=pdf_bytes,
-        pdf_filename=pdf_file.filename if pdf_file else None,
-        dwg_bytes=dwg_bytes,
-        dwg_filename=dwg_file.filename if dwg_file else None,
+        pdf_files=pdf_items,
+        dwg_files=dwg_items,
         oda_converter_path=oda_path,
     )
 
+    first_pdf_name = pdf_items[0][0] if pdf_items else None
+    first_dwg_name = dwg_items[0][0] if dwg_items else None
     sheet_meta: dict[str, Any] = {
         "sheet_type": "other",
         "package_building": "",
@@ -188,12 +202,12 @@ async def parse_upload_endpoint(
         try:
             labels = reconstruct_labels_relative(doc[0])
             sheet_lines = [l["text"] for l in labels]
-            sheet_meta = prefill_sheet_metadata(labels, pdf_file.filename if pdf_file else Path(wp).name)
+            sheet_meta = prefill_sheet_metadata(labels, first_pdf_name or Path(wp).name)
         finally:
             doc.close()
 
     ai_ver = verify_extraction_with_ai(
-        filename=(pdf_file.filename if pdf_file else None) or (dwg_file.filename if dwg_file else "drawing"),
+        filename=first_pdf_name or first_dwg_name or "package",
         sheet_lines=sheet_lines,
         stage1_meta=sheet_meta,
         stage1_params=parsed.get("parameters"),
@@ -205,7 +219,7 @@ async def parse_upload_endpoint(
             "used": True,
             "status": "verified",
             "provider": "gemini",
-            "model": vlm.get("model", "models/gemini-1.5-flash"),
+            "model": vlm.get("model", "gemini-3.5-flash-lite"),
             "summary": vlm.get("message", "Extracted via Gemini Vision."),
             "ai_findings": [],
         }
@@ -219,17 +233,24 @@ async def parse_upload_endpoint(
         if ai_ver.get("occupancy_group"):
             sheet_meta["occupancy_group"] = ai_ver["occupancy_group"]
         for pkey, upd in (ai_ver.get("parameter_updates") or {}).items():
-            if pkey in (parsed.get("parameters") or {}) and isinstance(upd, dict) and upd.get("value") is not None:
-                parsed["parameters"][pkey]["value"] = upd["value"]
-                parsed["parameters"][pkey]["source"] = "AI Vision"
-                parsed["parameters"][pkey]["page_number"] = 1
-                if upd.get("evidence"):
-                    parsed["parameters"][pkey]["location_label"] = str(upd["evidence"])
+            target_params = parsed.get("master_parameters") or parsed.get("parameters") or {}
+            if pkey in target_params and isinstance(upd, dict) and upd.get("value") is not None:
+                target_params[pkey]["value"] = upd["value"]
+                target_params[pkey]["source"] = "AI Vision"
+                target_params[pkey]["page_number"] = target_params[pkey].get("page_number") or 1
+                sname = target_params[pkey].get("sheet_name") or Path(first_pdf_name or first_dwg_name or "Sheet").stem
+                target_params[pkey]["sheet_name"] = sname
+                ev = str(upd.get("evidence") or "").strip()
+                target_params[pkey]["location_label"] = f"Found on {sname}: {ev}" if ev else f"Found on {sname}"
 
+    pdf_names_summary = ", ".join(name for name, _ in pdf_items) if pdf_items else None
+    dwg_names_summary = ", ".join(name for name, _ in dwg_items) if dwg_items else None
     meta_to_save = {
         "staging_id": staging_id,
-        "pdf_filename": pdf_file.filename if pdf_file and pdf_bytes else None,
-        "dwg_filename": dwg_file.filename if dwg_file and dwg_bytes else None,
+        "pdf_filename": pdf_names_summary,
+        "dwg_filename": dwg_names_summary,
+        "pdf_filenames": [name for name, _ in pdf_items],
+        "dwg_filenames": [name for name, _ in dwg_items],
         "working_pdf_path": parsed["working_pdf_path"],
         "selected_packs": packs,
     }
@@ -239,6 +260,8 @@ async def parse_upload_endpoint(
         "staging_id": staging_id,
         "pdf_filename": meta_to_save["pdf_filename"],
         "dwg_filename": meta_to_save["dwg_filename"],
+        "pdf_filenames": meta_to_save["pdf_filenames"],
+        "dwg_filenames": meta_to_save["dwg_filenames"],
         "selected_packs": packs,
         "sheet_meta": sheet_meta,
         "ai_verification": ai_ver,
