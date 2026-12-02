@@ -10,7 +10,8 @@ function escapeHtml(value) {
 }
 
 const SHEET_TYPES = [
-  { value: "architectural_bim", label: "Architectural BIM Model" },
+  { value: "architectural_bim", label: "Architectural Building BIM Model" },
+  { value: "site_and_building_bim", label: "Architectural + Site BIM Model" },
   { value: "floor_plan", label: "Floor Plan" },
   { value: "section_elevation", label: "Section / Elevation" },
   { value: "site_plan", label: "Site Plan" },
@@ -280,6 +281,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
   function renderBimSummary(summary) {
     const s = summary || {};
     const items = [
+      { label: "Stories", value: s.story_count ?? 0 },
       { label: "Zones", value: s.zone_count ?? 0 },
       { label: "Stairs", value: s.stair_count ?? 0 },
       { label: "Doors", value: s.total_door_count ?? 0 },

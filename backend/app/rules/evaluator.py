@@ -140,6 +140,8 @@ def evaluate_drawing_run(
         st_norm = (sheet_type or "").strip().lower()
         if st_norm == "floor_plan" and param_key in _SITE_ONLY_PARAMS:
             applicable = False
+        if st_norm == "architectural_bim" and param_key in _SITE_ONLY_PARAMS and (raw_val is None or raw_val == ""):
+            applicable = False
 
         missing_reason: str | None = None
         if not applicable:
