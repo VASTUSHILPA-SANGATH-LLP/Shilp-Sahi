@@ -13,8 +13,8 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
     step: 1,
     packs: [],
     selectedPacks: new Set(["national_nbc_2026"]),
-    pdfFile: null,
-    dwgFile: null,
+    pdfFiles: [],
+    dwgFiles: [],
     analyzing: false,
     running: false,
     parsed: null,
@@ -45,7 +45,7 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
   }
 
   async function analyzeDrawing(root) {
-    if (!ncState.pdfFile && !ncState.dwgFile) {
+    if (!ncState.pdfFiles.length && !ncState.dwgFiles.length) {
       showToast("Upload at least one .pdf or .dwg/.dxf drawing.", true);
       return;
     }
@@ -53,14 +53,14 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
     render(root);
     try {
       const fd = new FormData();
-      if (ncState.pdfFile) fd.append("pdf_file", ncState.pdfFile);
-      if (ncState.dwgFile) fd.append("dwg_file", ncState.dwgFile);
+      ncState.pdfFiles.forEach((f) => fd.append("pdf_files", f));
+      ncState.dwgFiles.forEach((f) => fd.append("dwg_files", f));
       fd.append("selected_packs", JSON.stringify(Array.from(ncState.selectedPacks)));
 
       const res = await fetch("/api/checks/parse-upload", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.detail || data.error || "Failed to parse drawing upload.");
+        throw new Error(data.detail || data.error || "Failed to parse drawing package.");
       }
       ncState.parsed = data;
       if (data.sheet_meta) {
@@ -76,7 +76,7 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
         }
       }
       ncState.step = 2;
-      showToast(data.ai_verification?.used ? "Drawing parsed and AI-verified." : "Drawing parsed. Review extracted parameters before running check.");
+      showToast(data.ai_verification?.used ? "Package parsed and AI-verified." : "Building package parsed. Review merged parameters before running check.");
     } catch (err) {
       showToast(err.message, true);
     } finally {
@@ -98,7 +98,7 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
         sheet_type: root.querySelector("#nc-sheet-type")?.value || ncState.gate.sheet_type,
         occupancy_group: root.querySelector("#nc-occupancy")?.value || ncState.occupancyGroup,
         selected_packs: Array.from(ncState.selectedPacks),
-        parameters: ncState.parsed.parameters,
+        parameters: ncState.parsed.master_parameters || ncState.parsed.parameters,
         ai_findings: ncState.parsed.ai_verification?.ai_findings || [],
       };
       const result = await apiFetch("/api/checks/run", {
@@ -125,23 +125,31 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
     root.innerHTML = `
       <div class="grid-2">
         <div class="card">
-          <h2 class="card-title">1. Drawing PDF (.pdf)</h2>
-          <p class="card-desc">AutoCAD-exported vector PDF used for level/schedule extraction and red-box issue markup.</p>
+          <h2 class="card-title">1. Drawing PDFs (.pdf)</h2>
+          <p class="card-desc">Upload one or more AutoCAD-exported PDFs (Floor Plans, Elevations, Sections) for package-wide extraction and markup.</p>
           <div class="dropzone" style="margin-top:12px;">
-            <input type="file" id="nc-pdf-input" accept=".pdf" />
+            <input type="file" id="nc-pdf-input" accept=".pdf" multiple />
             <div class="card-meta" style="margin-top:6px;">
-              ${ncState.pdfFile ? `Selected: <strong>${escapeHtml(ncState.pdfFile.name)}</strong>` : "No PDF selected (optional if CAD drawing uploaded)"}
+              ${
+                ncState.pdfFiles.length
+                  ? `Selected ${ncState.pdfFiles.length} PDF(s): <strong>${ncState.pdfFiles.map((f) => escapeHtml(f.name)).join(", ")}</strong>`
+                  : "No PDFs selected (optional if CAD drawings uploaded)"
+              }
             </div>
           </div>
         </div>
 
         <div class="card">
-          <h2 class="card-title">2. CAD Drawing (.dwg / .dxf)</h2>
-          <p class="card-desc">CAD drawing for layer &amp; geometry extraction. Converts .dwg via ODA File Converter when configured.</p>
+          <h2 class="card-title">2. CAD Drawings (.dwg / .dxf)</h2>
+          <p class="card-desc">Upload one or more CAD drawings for block, door/exit, toilet, and geometry extraction across the building package.</p>
           <div class="dropzone" style="margin-top:12px;">
-            <input type="file" id="nc-dwg-input" accept=".dwg,.dxf" />
+            <input type="file" id="nc-dwg-input" accept=".dwg,.dxf" multiple />
             <div class="card-meta" style="margin-top:6px;">
-              ${ncState.dwgFile ? `Selected: <strong>${escapeHtml(ncState.dwgFile.name)}</strong>` : "No CAD drawing selected (optional if PDF uploaded)"}
+              ${
+                ncState.dwgFiles.length
+                  ? `Selected ${ncState.dwgFiles.length} CAD file(s): <strong>${ncState.dwgFiles.map((f) => escapeHtml(f.name)).join(", ")}</strong>`
+                  : "No CAD drawings selected (optional if PDFs uploaded)"
+              }
             </div>
           </div>
         </div>
@@ -186,19 +194,19 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
         }
 
         <div class="form-actions">
-          <button type="button" class="btn btn-primary" id="nc-analyze-btn" ${ncState.analyzing || (!ncState.pdfFile && !ncState.dwgFile) ? "disabled" : ""}>
-            ${ncState.analyzing ? "Analyzing Drawing..." : "Analyze Drawing"}
+          <button type="button" class="btn btn-primary" id="nc-analyze-btn" ${ncState.analyzing || (!ncState.pdfFiles.length && !ncState.dwgFiles.length) ? "disabled" : ""}>
+            ${ncState.analyzing ? "Analyzing Building Package..." : "Analyze Building Package"}
           </button>
         </div>
       </div>
     `;
 
     root.querySelector("#nc-pdf-input")?.addEventListener("change", async (e) => {
-      ncState.pdfFile = e.target.files?.[0] || null;
-      if (ncState.pdfFile) {
+      ncState.pdfFiles = Array.from(e.target.files || []);
+      if (ncState.pdfFiles.length) {
         try {
           const fd = new FormData();
-          fd.append("file", ncState.pdfFile);
+          fd.append("file", ncState.pdfFiles[0]);
           const pr = await fetch("/api/debug/prefill", { method: "POST", body: fd });
           if (pr.ok) {
             const meta = await pr.json();
@@ -213,7 +221,7 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
       render(root);
     });
     root.querySelector("#nc-dwg-input")?.addEventListener("change", (e) => {
-      ncState.dwgFile = e.target.files?.[0] || null;
+      ncState.dwgFiles = Array.from(e.target.files || []);
       render(root);
     });
     root.querySelectorAll(".nc-pack-chk").forEach((chk) => {
@@ -229,7 +237,8 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
 
   function renderStep2(root) {
     const p = ncState.parsed;
-    const paramEntries = Object.entries(p.parameters || {});
+    const paramMap = p.master_parameters || p.parameters || {};
+    const paramEntries = Object.entries(paramMap);
 
     root.innerHTML = `
       <div class="card">
@@ -344,6 +353,11 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
                 .map(([key, item]) => {
                   const hasBox = Array.isArray(item.bbox) && item.bbox.length === 4;
                   const valStr = item.value === null || item.value === undefined ? "" : String(item.value);
+                  const rawLoc = String(item.location_label || "").trim();
+                  const sheetTag = item.sheet_name ? `Found on ${item.sheet_name}` : "";
+                  const locText = sheetTag
+                    ? (rawLoc.startsWith("Found ") ? rawLoc : (rawLoc ? `${sheetTag} — ${rawLoc}` : sheetTag))
+                    : (rawLoc || "—");
                   return `
                     <tr>
                       <td>
@@ -351,8 +365,8 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
                         <code style="font-size:11.5px;">${escapeHtml(key)}</code>
                       </td>
                       <td><span class="badge ${item.source === "Not on Sheet" ? "badge-neutral" : "badge-info"}">${escapeHtml(item.source || "Manual")}</span></td>
-                      <td><span class="badge ${hasBox ? "badge-pass" : "badge-neutral"}">${hasBox ? "Located on Sheet" : "No Box"}</span></td>
-                      <td style="font-size:12px;color:var(--ink-muted);">${escapeHtml(item.location_label || "—")}</td>
+                      <td><span class="badge ${hasBox ? "badge-pass" : "badge-neutral"}">${hasBox ? `Located (p.${escapeHtml(item.page_number || 1)})` : "No Box"}</span></td>
+                      <td style="font-size:12px;color:var(--ink-muted);">${escapeHtml(locText)}</td>
                       <td>
                         <div style="display:flex;align-items:center;gap:6px;">
                           <input type="number" step="any" class="input nc-param-val" data-param-key="${escapeHtml(key)}" value="${escapeHtml(valStr)}" style="width:105px;height:32px;" placeholder="Empty" />
@@ -402,7 +416,8 @@ export function createNewCheckView(onNavigateToResults, onNavigateToRules) {
       inp.addEventListener("input", () => {
         const key = inp.dataset.paramKey;
         const val = inp.value.trim();
-        ncState.parsed.parameters[key].value = val === "" ? null : Number(val);
+        const target = ncState.parsed.master_parameters || ncState.parsed.parameters;
+        target[key].value = val === "" ? null : Number(val);
       });
     });
     root.querySelector("#nc-run-check")?.addEventListener("click", () => runComplianceCheck(root));

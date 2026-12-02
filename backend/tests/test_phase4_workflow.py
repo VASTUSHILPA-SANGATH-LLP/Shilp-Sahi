@@ -88,7 +88,7 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
         packs = {p["id"]: p for p in packs_resp.json()["packs"]}
         assert packs["national_nbc_2026"]["is_default"] is True
         assert packs["state_gujarat_cgdcr"]["is_default"] is False
-        assert packs["national_nbc_2026"]["approved_rules"] == 0
+        assert packs["national_nbc_2026"]["approved_rules"] == 4
 
         # Senior architect explicitly approves National & Gujarat rules before running checks
         seed_approve = client.post(
@@ -237,3 +237,101 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
             "Reviewer Sign-Off",
         ]
         assert ws.max_row >= 5  # 1 header + evaluated rules
+
+
+def test_multi_file_package_aggregation_and_priority_rules(tmp_path: Path, monkeypatch):
+    """Multi-sheet PDF+DXF upload merges master_parameters with sheet_name and evaluates pre-approved NBC rules."""
+    import ezdxf
+    from fastapi.testclient import TestClient
+    from app.db import database as db_mod
+    from app.db.database import init_db, db_session
+    from app.main import app
+    from app.rules.seed_rules import seed_guideline_packs_and_rules
+
+    db_file = tmp_path / "pkg_test.db"
+    uploads_dir = tmp_path / "uploads"
+    uploads_dir.mkdir()
+    init_db(db_file)
+    with db_session(db_file) as conn:
+        seed_guideline_packs_and_rules(conn)
+
+    monkeypatch.setattr(db_mod, "DB_PATH", db_file)
+    monkeypatch.setattr("app.api.checks.UPLOADS_DIR", uploads_dir)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+
+    # Sheet 1 PDF: Ground Floor Plan (corridor width + 2 WC labels + UP/DN stair markers)
+    pdf1 = fitz.open()
+    p1 = pdf1.new_page(width=842, height=595)
+    p1.insert_text((72, 120), "2100 WIDE PASSAGE", fontsize=12)
+    p1.insert_text((72, 180), "WC", fontsize=12)
+    p1.insert_text((140, 180), "EWC", fontsize=12)
+    p1.insert_text((300, 220), "UP", fontsize=12)
+    p1.insert_text((300, 250), "DN", fontsize=12)
+    pdf1_bytes = pdf1.tobytes()
+    pdf1.close()
+
+    # Sheet 2 PDF: Staircase Section / First Floor (staircase width + EXIT markers)
+    pdf2 = fitz.open()
+    p2 = pdf2.new_page(width=842, height=595)
+    p2.insert_text((90, 140), "STAIRCASE 1500 WIDE", fontsize=12)
+    p2.insert_text((90, 200), "EXIT", fontsize=12)
+    p2.insert_text((260, 200), "MAIN DOOR", fontsize=12)
+    pdf2_bytes = pdf2.tobytes()
+    pdf2.close()
+
+    # Paired DXF: also confirms WC blocks & STAIR text
+    dxf_doc = ezdxf.new("R2018")
+    dxf_doc.blocks.new(name="TOILET_WC_BLK")
+    msp = dxf_doc.modelspace()
+    msp.add_blockref("TOILET_WC_BLK", (10, 10))
+    msp.add_text("STAIRCASE WIDTH - 1500", dxfattribs={"height": 2.5, "insert": (20, 40)})
+    dxf_path = tmp_path / "A4_1_Section.dxf"
+    dxf_doc.saveas(dxf_path)
+
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/checks/parse-upload",
+            files=[
+                ("pdf_files", ("A2.1 Ground Floor Plan.pdf", pdf1_bytes, "application/pdf")),
+                ("pdf_files", ("A2.2 First Floor Plan.pdf", pdf2_bytes, "application/pdf")),
+                ("dwg_files", ("A4_1_Section.dxf", dxf_path.read_bytes(), "application/octet-stream")),
+            ],
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        mp = data["master_parameters"]
+
+        assert mp["corridor_width_m"]["value"] == 2.1
+        assert mp["corridor_width_m"]["sheet_name"] == "A2.1 Ground Floor Plan"
+        assert len(mp["corridor_width_m"]["bbox"]) == 4
+
+        assert mp["staircase_width_m"]["value"] == 1.5
+        assert "A2.2 First Floor Plan" in mp["staircase_width_m"]["sheet_name"]
+        assert len(mp["staircase_width_m"]["bbox"]) == 4
+
+        assert mp["wc_count"]["value"] == 3  # 2 from A2.1 PDF + 1 block from A4_1_Section DXF
+        assert mp["exit_count"]["value"] == 2
+        assert mp["stair_count"]["value"] == 2  # UP + DN on A2.1
+        assert data["page_count"] == 3  # 2 PDFs + 1 rendered DXF sheet
+
+        # Priority NBC rules evaluate immediately without any manual approval API call
+        run_resp = client.post(
+            "/api/checks/run",
+            json={
+                "staging_id": data["staging_id"],
+                "project_name": data["project_name"],
+                "drawing_no": data["drawing_no"],
+                "sheet_title": data["sheet_title"],
+                "occupancy_group": "Residential",
+                "selected_packs": ["national_nbc_2026"],
+                "parameters": mp,
+            },
+        )
+        assert run_resp.status_code == 200, run_resp.text
+        run_data = run_resp.json()
+        by_rule = {f["rule_id"]: f["status"] for f in run_data["findings"]}
+        assert by_rule["NBC_NAT_CORRIDOR_WIDTH_MIN"] == "PASS"
+        assert by_rule["NBC_NAT_STAIR_WIDTH_MIN"] == "PASS"
+        assert by_rule["NBC_NAT_EXIT_COUNT_MIN"] == "PASS"
+        assert by_rule["NBC_NAT_WC_COUNT_MIN"] == "PASS"
