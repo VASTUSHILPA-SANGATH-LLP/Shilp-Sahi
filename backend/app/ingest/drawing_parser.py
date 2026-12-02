@@ -1,7 +1,10 @@
-"""Deterministic DWG/DXF and PDF drawing parser with line reconstruction and bbox tracking."""
+"""Vision-Language Model (Gemini 1.5 Flash) drawing parser with Structured JSON outputs and bbox mapping."""
 
 from __future__ import annotations
 
+import base64
+import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -9,8 +12,12 @@ from typing import Any
 
 import ezdxf
 import fitz
+import httpx
 
+from ..db.database import db_session
 from ..parsers.dxf_parser import find_oda_converter
+
+DEFAULT_GEMINI_MODEL = "models/gemini-1.5-flash"
 
 CANONICAL_PARAMETERS: list[dict[str, str]] = [
     {"key": "parapet_height_m", "label": "Parapet Height", "unit": "m"},
@@ -38,9 +45,31 @@ PAPER_SIZES_PT: list[tuple[str, float, float]] = [
     ("A0", 2384.0, 3370.0),
 ]
 
-_ELEV_RE = re.compile(r"([+-]?\d+\.\d{2,3})")
-_DIM_PAIR_RE = re.compile(r"(\d{3,5})\s*[xX×]\s*(\d{3,5})")
-_FLOOR_NUM_RE = re.compile(r"\b(\d+)(?:st|nd|rd|th)?\s*floor\s*(?:ffl|ufl)?", re.I)
+_PARAM_ENTRY_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "nullable": True,
+    "properties": {
+        "value": {"type": "NUMBER", "nullable": True},
+        "text_block_id": {"type": "STRING", "nullable": True},
+        "bbox": {"type": "ARRAY", "items": {"type": "NUMBER"}, "nullable": True},
+        "location_label": {"type": "STRING", "nullable": True},
+    },
+}
+
+_GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "project_name": {"type": "STRING", "nullable": True},
+        "drawing_no": {"type": "STRING", "nullable": True},
+        "sheet_title": {"type": "STRING", "nullable": True},
+        "suggested_packs": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {p["key"]: _PARAM_ENTRY_SCHEMA for p in CANONICAL_PARAMETERS},
+        },
+    },
+    "required": ["parameters"],
+}
 
 
 def detect_sheet_size(width_pt: float, height_pt: float) -> str:
@@ -52,8 +81,13 @@ def detect_sheet_size(width_pt: float, height_pt: float) -> str:
     return f"Custom ({round(width_pt)}x{round(height_pt)}pt)"
 
 
+def _normalize_text(raw: str) -> str:
+    txt = re.sub(r"(?<=\d)[\u2009\u00a0\u202f](?=\d)", "", raw or "")
+    return re.sub(r"[\u2009\u00a0\u202f\s]+", " ", txt).strip()
+
+
 def reconstruct_pdf_lines(page: fitz.Page) -> list[dict[str, Any]]:
-    """Group horizontally adjacent PDF spans on the same baseline into clean reconstructed lines."""
+    """Extract PDF text spans grouped by baseline with exact bounding boxes and IDs."""
     raw_dict = page.get_text("dict")
     spans: list[dict[str, Any]] = []
     for block in raw_dict.get("blocks", []):
@@ -61,629 +95,253 @@ def reconstruct_pdf_lines(page: fitz.Page) -> list[dict[str, Any]]:
             continue
         for line in block.get("lines", []):
             for sp in line.get("spans", []):
-                txt = re.sub(r"(?<=\d)[\u2009\u00a0\u202f](?=\d)", "", str(sp.get("text") or "")).strip()
+                txt = _normalize_text(str(sp.get("text") or ""))
                 bbox = sp.get("bbox")
                 if not txt or not bbox or len(bbox) != 4:
                     continue
-                spans.append({"text": txt, "bbox": [float(v) for v in bbox]})
+                x0, y0, x1, y1 = [float(v) for v in bbox]
+                h = max(float(sp.get("size") or 0.0), abs(y1 - y0), 2.0)
+                spans.append({"text": txt, "bbox": [x0, y0, x1, y1], "h": h})
 
     spans.sort(key=lambda s: (round(s["bbox"][1], 1), s["bbox"][0]))
 
-    reconstructed: list[dict[str, Any]] = []
+    blocks: list[dict[str, Any]] = []
     for sp in spans:
         x0, y0, x1, y1 = sp["bbox"]
+        sh = sp["h"]
         placed = False
-        for grp in reversed(reconstructed[-25:]):
+        for grp in reversed(blocks[-25:]):
             gx0, gy0, gx1, gy1 = grp["bbox"]
-            if abs(y0 - gy0) <= 3.5 and abs(y1 - gy1) <= 4.0 and -4.0 <= (x0 - gx1) <= 12.0:
-                grp["text"] = f"{grp['text']} {sp['text']}".strip()
+            ref_h = max(sh, grp["h"])
+            if abs(y0 - gy0) <= 0.5 * ref_h and abs(y1 - gy1) <= 0.5 * ref_h and (-0.4 * ref_h) <= (x0 - gx1) <= (0.8 * ref_h):
+                grp["text"] = _normalize_text(f"{grp['text']} {sp['text']}")
                 grp["bbox"] = [min(gx0, x0), min(gy0, y0), max(gx1, x1), max(gy1, y1)]
+                grp["h"] = ref_h
                 placed = True
                 break
         if not placed:
-            reconstructed.append({"text": sp["text"], "bbox": [x0, y0, x1, y1]})
-    return reconstructed
+            blocks.append({"text": sp["text"], "bbox": [x0, y0, x1, y1], "h": sh})
+
+    for idx, blk in enumerate(blocks, start=1):
+        blk["text_block_id"] = f"B-{idx}"
+        blk["bbox"] = [round(v, 2) for v in blk["bbox"]]
+    return blocks
 
 
-def _union_bbox(b1: list[float] | None, b2: list[float] | None) -> list[float] | None:
-    if not b1:
-        return b2
-    if not b2:
-        return b1
-    return [
-        round(min(b1[0], b2[0]), 2),
-        round(min(b1[1], b2[1]), 2),
-        round(max(b1[2], b2[2]), 2),
-        round(max(b1[3], b2[3]), 2),
-    ]
+def _resolve_gemini_config() -> tuple[str, str]:
+    """Read Gemini API key and model from environment first, falling back to app_settings."""
+    api_key = (
+        os.environ.get("GEMINI_API_KEY")
+        or os.environ.get("GOOGLE_API_KEY")
+        or ""
+    ).strip()
+    model = (os.environ.get("GEMINI_MODEL") or "").strip()
+
+    if not api_key or not model:
+        try:
+            with db_session() as conn:
+                rows = conn.execute(
+                    "SELECT key, value FROM app_settings WHERE key IN ('llm_api_key', 'llm_model', 'llm_provider')"
+                ).fetchall()
+            cfg = {r["key"]: r["value"] for r in rows}
+            if not api_key and cfg.get("llm_api_key"):
+                api_key = str(cfg["llm_api_key"]).strip()
+            if not model and str(cfg.get("llm_provider", "")).lower() == "gemini" and cfg.get("llm_model"):
+                model = str(cfg["llm_model"]).strip()
+        except Exception:
+            pass
+
+    model_name = model or DEFAULT_GEMINI_MODEL
+    if not model_name.startswith("models/"):
+        model_name = f"models/{model_name}"
+    return api_key, model_name
 
 
-def _extract_title_block(lines: list[dict[str, Any]], pw: float, ph: float) -> dict[str, Any]:
-    tb_lines = [
-        ln for ln in lines if ln["bbox"][0] > pw * 0.55 and ln["bbox"][1] > ph * 0.55
-    ]
-    joined = "\n".join(ln["text"] for ln in tb_lines)
-    drawing_no = ""
-    sheet_title = ""
-    project_name = ""
+def _render_page_pixmap_b64(page: fitz.Page) -> str:
+    """Render a PDF page to an RGB JPEG base64 image via PyMuPDF get_pixmap()."""
+    scale = min(1.8, 1600.0 / max(float(page.rect.width), float(page.rect.height), 1.0))
+    scale = max(1.0, scale)
+    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+    return base64.b64encode(pix.tobytes("jpeg", jpg_quality=84)).decode("ascii")
 
-    # 1. Explicit colon-delimited labels
-    m_dwg = re.search(r"(?:^|\n)\s*(?:drawing\s*no\.?|dwg\.?\s*no\.?)\s*:\s*([A-Za-z0-9.\-_/]+)", joined, re.I)
-    if m_dwg and m_dwg.group(1).lower() not in ("title", "project", "scale", "date"):
-        drawing_no = m_dwg.group(1).strip()
-    if not drawing_no:
-        # Prefer hyphenated drawing codes like TA-MP-A1.1 or TA-HB-A2.1 before bare sheet codes like A3.1
-        for pat in (r"[A-Z]{2,4}(?:-[A-Z0-9.]{1,8}){1,3}", r"A\d+\.\d+"):
-            for ln in tb_lines:
-                t = ln["text"].strip()
-                if re.fullmatch(pat, t) and not re.fullmatch(r"A[0-4]", t):
-                    drawing_no = t
-                    break
-            if drawing_no:
-                break
 
-    m_title = re.search(r"(?:^|\n)\s*(?:sheet\s*title|title)\s*:\s*([^\n]{3,80})", joined, re.I)
-    if m_title and not re.match(r"^(drawing|project|scale|date)", m_title.group(1).strip(), re.I):
-        sheet_title = m_title.group(1).strip()
-    if not sheet_title:
-        for ln in tb_lines:
-            t = ln["text"].strip()
-            if any(k in t.lower() for k in ("floor plan", "elevation", "section", "site plan", "master plan")) and len(t) <= 60:
-                sheet_title = t
-                break
+def _build_vision_prompt(page_num: int, text_blocks: list[dict[str, Any]]) -> str:
+    param_desc = "\n".join(f"- {p['key']} ({p['label']}, unit: {p['unit']})" for p in CANONICAL_PARAMETERS)
+    blocks_dump = "\n".join(
+        f"{b['text_block_id']}: {json.dumps(b['text'], ensure_ascii=False)} | bbox={b['bbox']}"
+        for b in text_blocks[:350]
+    )
+    return (
+        "You are an expert architectural reviewer. Look at this drawing and the provided text blocks. "
+        "Extract the required building parameters. Understand standard architectural shorthand "
+        "(e.g., 'WIDTH - 1500' means a 1.5m width). Return a JSON object where each parameter has a "
+        "'value' and the exact matching 'text_block_id' or bounding box coordinate so we can highlight it. "
+        "If a parameter is not on the sheet, return null.\n\n"
+        f"Page: {page_num}\n"
+        "Also extract title-block metadata if visible: project_name, drawing_no, sheet_title, and suggested_packs "
+        "(from ['national_nbc_2026', 'state_gujarat_cgdcr', 'state_maharashtra_udcpr', 'state_mp_bvr']).\n\n"
+        f"Required Parameters:\n{param_desc}\n\n"
+        f"Text Blocks (id: text | bbox=[x0, y0, x1, y1]):\n{blocks_dump}"
+    )
 
-    m_proj = re.search(r"(?:^|\n)\s*project\s*:\s*([^\n]{3,80})", joined, re.I)
-    if m_proj and not re.match(r"^(title|drawing|scale|date|s-\d+)", m_proj.group(1).strip(), re.I):
-        project_name = m_proj.group(1).strip()
-    if not project_name:
-        for ln in tb_lines:
-            t = ln["text"].strip()
-            if any(k in t.lower() for k in ("township", "tower", "hostel", "apartment", "hospital", "school", "building", "complex")) and len(t) <= 70:
-                project_name = t
-                break
 
-    all_low = "\n".join(ln["text"] for ln in lines).lower()
-    suggested_packs = ["national_nbc_2026"]
-    if "gujarat" in all_low or "cgdcr" in all_low:
-        suggested_packs.append("state_gujarat_cgdcr")
-    if "maharashtra" in all_low or "mumbai" in all_low or "pune" in all_low or "udcpr" in all_low:
-        suggested_packs.append("state_maharashtra_udcpr")
-    if "madhya pradesh" in all_low or "bhopal" in all_low or "indore" in all_low or "anuppur" in all_low:
-        suggested_packs.append("state_mp_bvr")
-
-    return {
-        "drawing_no": drawing_no,
-        "sheet_title": sheet_title,
-        "project_name": project_name,
-        "suggested_packs": suggested_packs,
+def _call_gemini_vision(
+    api_key: str,
+    model_name: str,
+    prompt: str,
+    image_b64: str,
+) -> dict[str, Any]:
+    """Call Gemini v1beta generateContent with Vision image + Structured JSON responseSchema."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent"
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": "image/jpeg", "data": image_b64}},
+                ]
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.0,
+            "responseMimeType": "application/json",
+            "responseSchema": _GEMINI_RESPONSE_SCHEMA,
+        },
     }
+    with httpx.Client(timeout=30.0) as client:
+        resp = client.post(url, params={"key": api_key}, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+
+    raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
+    return json.loads(raw_text)
+
+
+def _map_coordinate(
+    entry: dict[str, Any],
+    blocks_by_id: dict[str, dict[str, Any]],
+) -> tuple[list[float] | None, str]:
+    """Map AI returned text_block_id or raw bbox directly to PDF [x0, y0, x1, y1] coordinates."""
+    loc_label = str(entry.get("location_label") or "").strip()
+    block_id = str(entry.get("text_block_id") or "").strip()
+    if block_id and block_id in blocks_by_id:
+        blk = blocks_by_id[block_id]
+        return list(blk["bbox"]), (loc_label or blk["text"])
+
+    raw_bbox = entry.get("bbox")
+    if isinstance(raw_bbox, (list, tuple)) and len(raw_bbox) == 4:
+        try:
+            coords = [round(float(v), 2) for v in raw_bbox]
+            return coords, loc_label
+        except (TypeError, ValueError):
+            pass
+
+    return None, loc_label
 
 
 def _parse_pdf_pages(pdf_path: Path) -> dict[str, Any]:
+    """Extract sheet image + text blocks per page via PyMuPDF and query Gemini Vision."""
     doc = fitz.open(str(pdf_path))
     try:
         page_count = len(doc)
         first_page = doc[0]
-        sheet_size = detect_sheet_size(first_page.rect.width, first_page.rect.height)
+        sheet_size = detect_sheet_size(float(first_page.rect.width), float(first_page.rect.height))
+        api_key, model_name = _resolve_gemini_config()
 
-        all_lines: list[dict[str, Any]] = []
-        parapet_candidates: list[tuple[float, int, list[float], str]] = []
-        terrace_candidates: list[tuple[float, int, list[float], str]] = []
-        ground_candidates: list[tuple[float, int, list[float], str]] = []
-        floor_markers: list[tuple[int, float, int, list[float], str]] = []
-        window_widths: list[tuple[float, int, list[float], str]] = []
-        door_widths: list[tuple[float, int, list[float], str]] = []
-        corridor_widths: list[tuple[float, int, list[float], str]] = []
-        stair_widths: list[tuple[float, int, list[float], str]] = []
-        room_areas: list[tuple[float, int, list[float], str]] = []
-        road_widths: list[tuple[float, int, list[float], str]] = []
-        buffer_vals: list[tuple[float, int, list[float], str]] = []
-        parking_cars: list[tuple[int, int, list[float], str]] = []
-
+        params: dict[str, dict[str, Any]] = {}
         title_meta: dict[str, Any] = {
             "drawing_no": "",
             "sheet_title": "",
             "project_name": "",
             "suggested_packs": ["national_nbc_2026"],
         }
+        vlm_status: dict[str, Any] = {
+            "used": False,
+            "model": model_name,
+            "status": "missing_key" if not api_key else "ready",
+            "message": "" if api_key else "Gemini API key not found in environment (GEMINI_API_KEY) or Settings.",
+        }
+
+        if not api_key:
+            return {
+                "page_count": page_count,
+                "sheet_size": sheet_size,
+                "title_meta": title_meta,
+                "params": params,
+                "vlm_status": vlm_status,
+            }
 
         for pno, page in enumerate(doc, start=1):
-            pw, ph = page.rect.width, page.rect.height
-            lines = reconstruct_pdf_lines(page)
-            for ln in lines:
-                ln["page_number"] = pno
-            all_lines.extend(lines)
+            text_blocks = reconstruct_pdf_lines(page)
+            blocks_by_id = {b["text_block_id"]: b for b in text_blocks}
+            image_b64 = _render_page_pixmap_b64(page)
+            prompt = _build_vision_prompt(pno, text_blocks)
+
+            try:
+                ai_json = _call_gemini_vision(api_key, model_name, prompt, image_b64)
+            except Exception as exc:
+                vlm_status = {
+                    "used": False,
+                    "model": model_name,
+                    "status": "error",
+                    "message": f"Gemini Vision extraction failed ({type(exc).__name__}: {str(exc)[:140]}).",
+                }
+                continue
+
+            vlm_status = {
+                "used": True,
+                "model": model_name,
+                "status": "verified",
+                "message": f"Extracted via {model_name} Structured Vision JSON.",
+            }
 
             if pno == 1:
-                title_meta = _extract_title_block(lines, pw, ph)
+                if ai_json.get("project_name"):
+                    title_meta["project_name"] = str(ai_json["project_name"]).strip()
+                if ai_json.get("drawing_no"):
+                    title_meta["drawing_no"] = str(ai_json["drawing_no"]).strip()
+                if ai_json.get("sheet_title"):
+                    title_meta["sheet_title"] = str(ai_json["sheet_title"]).strip()
+                if isinstance(ai_json.get("suggested_packs"), list) and ai_json["suggested_packs"]:
+                    packs = [str(pk).strip() for pk in ai_json["suggested_packs"] if pk]
+                    if "national_nbc_2026" not in packs:
+                        packs.insert(0, "national_nbc_2026")
+                    title_meta["suggested_packs"] = packs
 
-            win_sched_boxes: list[list[float]] = []
-            door_sched_boxes: list[list[float]] = []
-            for idx, ln in enumerate(lines):
-                txt = ln["text"]
-                low = txt.lower()
-                bbox = ln["bbox"]
+            ai_params = ai_json.get("parameters") or {}
+            for pdef in CANONICAL_PARAMETERS:
+                key = pdef["key"]
+                entry = ai_params.get(key)
+                if not isinstance(entry, dict):
+                    continue
+                val = entry.get("value")
+                if val is None or val == "":
+                    continue
+                try:
+                    num_val = float(val)
+                except (TypeError, ValueError):
+                    continue
 
-                # Check adjacent line if level number sits on next/previous line
-                m_el = _ELEV_RE.search(txt)
-                combined_bbox = bbox
-                combined_txt = txt
-                if not m_el and idx + 1 < len(lines):
-                    nxt = lines[idx + 1]
-                    if abs(nxt["bbox"][1] - bbox[1]) <= 16.0 and abs(nxt["bbox"][0] - bbox[0]) <= 140.0:
-                        m_nxt = _ELEV_RE.search(nxt["text"])
-                        if m_nxt:
-                            m_el = m_nxt
-                            combined_bbox = _union_bbox(bbox, nxt["bbox"]) or bbox
-                            combined_txt = f"{txt} {nxt['text']}"
-
-                if "parapet" in low and ("ufl" in low or "top" in low or m_el):
-                    if m_el:
-                        parapet_candidates.append((float(m_el.group(1)), pno, combined_bbox, combined_txt))
-                elif ("terrace floor" in low or "terracefloor" in low or ("terrace" in low and "ufl" in low)) and m_el:
-                    terrace_candidates.append((float(m_el.group(1)), pno, combined_bbox, combined_txt))
-                elif ("ground floor" in low or "plinth" in low) and ("ffl" in low or "ufl" in low) and m_el:
-                    ground_candidates.append((float(m_el.group(1)), pno, combined_bbox, combined_txt))
-                else:
-                    m_fl = _FLOOR_NUM_RE.search(low)
-                    if m_fl and m_el:
-                        floor_markers.append((int(m_fl.group(1)), float(m_el.group(1)), pno, combined_bbox, combined_txt))
-
-                # Corridor / Passage width ("2100 WIDE PASSAGE" or "2000 WIDE" above "PASSAGE"; ignore BALCONY)
-                m_wide_inline = re.search(r"\b(\d{3,4})\s*(?:mm)?\s*wide\s+(?:passage|corridor)\b", low)
-                if m_wide_inline:
-                    w_raw = float(m_wide_inline.group(1))
-                    w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
-                    corridor_widths.append((w_m, pno, bbox, f"Passage ({m_wide_inline.group(0).upper()})"))
-                elif "balcony" not in low and re.search(r"\b(\d{3,4})\s*(?:mm)?\s*wide\b", low):
-                    for other in lines:
-                        if other is ln:
-                            continue
-                        if ("passage" in other["text"].lower() or "corridor" in other["text"].lower()) and 0 <= (other["bbox"][1] - bbox[1]) <= 20.0 and abs(other["bbox"][0] - bbox[0]) <= 80.0:
-                            w_raw = float(re.search(r"\b(\d{3,4})\s*(?:mm)?\s*wide\b", low).group(1))
-                            w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
-                            u_box = _union_bbox(bbox, other["bbox"]) or bbox
-                            corridor_widths.append((w_m, pno, u_box, f"Passage ({txt} {other['text']})"))
-                            break
-
-                # Staircase clear width ("1500 WIDE STAIR" or "WIDTH - 1500" near TREAD/RISER/STAIR)
-                m_stair_w = re.search(r"\b(\d{3,4})\s*(?:mm)?\s*wide\s+(?:stair|staircase|flight)\b", low)
-                if m_stair_w:
-                    w_raw = float(m_stair_w.group(1))
-                    w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
-                    stair_widths.append((w_m, pno, bbox, f"Stair ({txt})"))
-                else:
-                    m_sw_label = re.search(r"\bwidth\s*[-:=]\s*(\d{3,4})\b", low)
-                    if m_sw_label:
-                        has_stair_ctx = any(
-                            any(k in other["text"].lower() for k in ("tread", "riser", "stair"))
-                            and abs(other["bbox"][1] - bbox[1]) <= 55.0
-                            and abs(other["bbox"][0] - bbox[0]) <= 120.0
-                            for other in lines
-                        )
-                        if has_stair_ctx:
-                            w_raw = float(m_sw_label.group(1))
-                            w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
-                            stair_widths.append((w_m, pno, bbox, f"Staircase ({txt})"))
-
-                # Master Plan site metrics: roads, buffers, legend parking
-                m_road = re.search(r"\b(\d+(?:\.\d+)?)\s*m\s*wide\s*road\b", low)
-                if m_road:
-                    road_widths.append((float(m_road.group(1)), pno, bbox, f"Site Road ({txt})"))
-                m_buf = re.search(r"\b(\d+(?:\.\d+)?)\s*m\s*buffer\b", low)
-                if m_buf:
-                    buffer_vals.append((float(m_buf.group(1)), pno, bbox, f"Perimeter Buffer ({txt})"))
-                if "parking" in low:
-                    m_cars = re.search(r"\b(\d+)\s*cars?\b", low)
-                    if m_cars:
-                        parking_cars.append((int(m_cars.group(1)), pno, bbox, txt))
-
-                # Habitable room dimension pairs matched to closest room label
-                for dm in _DIM_PAIR_RE.finditer(txt):
-                    w1 = float(dm.group(1))
-                    w2 = float(dm.group(2))
-                    if w1 >= 2200 and w2 >= 2200:
-                        cx = (bbox[0] + bbox[2]) * 0.5
-                        cy = (bbox[1] + bbox[3]) * 0.5
-                        closest_lbl = None
-                        best_dist = 120.0
-                        for other in lines:
-                            if other is ln and _DIM_PAIR_RE.sub("", txt).strip() == "":
-                                continue
-                            ox = (other["bbox"][0] + other["bbox"][2]) * 0.5
-                            oy = (other["bbox"][1] + other["bbox"][3]) * 0.5
-                            d = ((ox - cx) ** 2 + (oy - cy) ** 2) ** 0.5
-                            o_txt = _DIM_PAIR_RE.sub("", other["text"]).strip().lower()
-                            if o_txt and d < best_dist and any(
-                                k in o_txt
-                                for k in (
-                                    "room", "bedroom", "living", "hall", "dining", "hostel",
-                                    "gym", "yoga", "kitchen", "seating", "reception", "studio",
-                                    "toilet", "toi", "wc", "bath", "balcony", "shaft", "lobby",
-                                    "schedule", "shedule", "entrance", "storage", "store", "pantry", "utility",
-                                    "janitor", "electrical", "dryer", "wash", "lift", "stair",
-                                )
-                            ):
-                                best_dist = d
-                                closest_lbl = other
-                        if closest_lbl is not None:
-                            lbl_low = closest_lbl["text"].lower()
-                            is_hab = any(
-                                k in lbl_low
-                                for k in ("room", "bedroom", "living", "hall", "dining", "hostel", "gym", "yoga", "kitchen", "seating", "reception", "studio")
-                            )
-                            is_excl = any(
-                                ex in lbl_low
-                                for ex in (
-                                    "toilet", "toi", "wc", "bath", "balcony", "shaft", "lobby",
-                                    "schedule", "shedule", "entrance", "storage", "store", "pantry", "utility",
-                                    "janitor", "electrical", "dryer", "wash", "lift", "stair", "locker",
-                                )
-                            )
-                            if is_hab and not is_excl:
-                                area_sqm = round((w1 / 1000.0) * (w2 / 1000.0), 2)
-                                u_box = _union_bbox(bbox, closest_lbl["bbox"]) or bbox
-                                if u_box[2] - u_box[0] < 14:
-                                    u_box = [u_box[0] - 6, u_box[1], u_box[2] + 6, u_box[3]]
-                                if u_box[3] - u_box[1] < 14:
-                                    u_box = [u_box[0], u_box[1] - 6, u_box[2], u_box[3] + 6]
-                                room_areas.append((area_sqm, pno, u_box, f"Habitable Room ({closest_lbl['text']} {dm.group(0)})"))
-
-                if "window schedule" in low or "window shedule" in low:
-                    win_sched_boxes.append(bbox)
-                elif "door schedule" in low or "door shedule" in low:
-                    door_sched_boxes.append(bbox)
-
-                in_this_door_sched = any(
-                    0 < (bbox[1] - sb[1]) <= 240.0 and (sb[0] - 120.0) <= bbox[0] <= (sb[2] + 220.0)
-                    for sb in door_sched_boxes
-                )
-                in_this_win_sched = any(
-                    0 < (bbox[1] - sb[1]) <= 240.0 and (sb[0] - 120.0) <= bbox[0] <= (sb[2] + 220.0)
-                    for sb in win_sched_boxes
-                )
-
-                if in_this_door_sched:
-                    m_door_row = re.match(r"^([A-Z]{1,3}\d+[A-Za-z]?)\s+(\d{3,4})\b", txt, re.I)
-                    if m_door_row:
-                        w_raw = float(m_door_row.group(2))
-                        w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
-                        door_widths.append((w_m, pno, bbox, f"Door Schedule {m_door_row.group(1)} ({m_door_row.group(2)} mm)"))
-
-                if in_this_win_sched:
-                    m_win_row = re.match(r"^(W\d+[A-Za-z]?)\s+(\d{3,4})\b", txt, re.I)
-                    if m_win_row:
-                        w_raw = float(m_win_row.group(2))
-                        w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
-                        window_widths.append((w_m, pno, bbox, f"Window Schedule {m_win_row.group(1)} ({m_win_row.group(2)} mm)"))
-                    else:
-                        for dm in _DIM_PAIR_RE.finditer(txt):
-                            w_raw = float(dm.group(1))
-                            w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
-                            window_widths.append((w_m, pno, bbox, f"Window Schedule ({dm.group(0)})"))
-                elif "window" in low and _DIM_PAIR_RE.search(txt):
-                    for dm in _DIM_PAIR_RE.finditer(txt):
-                        w_raw = float(dm.group(1))
-                        w_m = round(w_raw / 1000.0, 3) if w_raw >= 300 else round(w_raw, 3)
-                        window_widths.append((w_m, pno, bbox, f"Window ({dm.group(0)})"))
-
-        params: dict[str, dict[str, Any]] = {}
-
-        if parapet_candidates and terrace_candidates:
-            p_val, p_pg, p_box, p_lbl = parapet_candidates[0]
-            t_val, t_pg, t_box, t_lbl = terrace_candidates[0]
-            parapet_h = round(p_val - t_val, 3)
-            box = _union_bbox(p_box, t_box) if p_pg == t_pg else p_box
-            params["parapet_height_m"] = {
-                "value": parapet_h,
-                "unit": "m",
-                "source": "PDF Level",
-                "page_number": p_pg,
-                "bbox": box,
-                "location_label": f"Parapet Top UFL ({p_val:+.3f}) / Terrace Floor UFL ({t_val:+.3f})",
-            }
-
-        if terrace_candidates:
-            t_val, t_pg, t_box, t_lbl = terrace_candidates[0]
-            if ground_candidates:
-                g_val, g_pg, g_box, _ = ground_candidates[0]
-                src_tag = "PDF Level"
-                loc_lbl = f"Terrace Floor UFL ({t_val:+.3f}) / Ground Floor FFL ({g_val:+.3f})"
-            else:
-                g_val = 0.0
-                src_tag = "Inferred"
-                loc_lbl = f"Terrace Floor UFL ({t_val:+.3f}) / Ground FFL (0.000 inferred)"
-            params["building_height_m"] = {
-                "value": round(t_val - g_val, 3),
-                "unit": "m",
-                "source": src_tag,
-                "page_number": t_pg,
-                "bbox": t_box,
-                "location_label": loc_lbl,
-            }
-
-        if len(floor_markers) >= 2:
-            floor_markers.sort(key=lambda x: x[0])
-            diffs: list[tuple[float, int, list[float], str]] = []
-            for i in range(len(floor_markers) - 1):
-                f1, v1, p1, b1, _ = floor_markers[i]
-                f2, v2, p2, b2, _ = floor_markers[i + 1]
-                if f2 > f1:
-                    step_h = round((v2 - v1) / (f2 - f1), 3)
-                    if 1.8 <= step_h <= 6.5:
-                        u_box = _union_bbox(b1, b2) if p1 == p2 else b1
-                        diffs.append((step_h, p1, u_box, f"Floor {f1} ({v1:+.3f}) to Floor {f2} ({v2:+.3f})"))
-            if diffs:
-                val, pg, box, lbl = diffs[0]
-                params["floor_to_floor_height_m"] = {
-                    "value": val,
-                    "unit": "m",
-                    "source": "PDF Level",
-                    "page_number": pg,
-                    "bbox": box,
-                    "location_label": lbl,
-                }
-
-        if window_widths:
-            min_w = min(window_widths, key=lambda x: x[0])
-            sched_box = min_w[2]
-            loc_lbl = min_w[3]
-            plan_boxes: list[list[float]] = []
-            m_tag = re.search(r"Window Schedule\s+(W\d+[A-Za-z]?)\b", loc_lbl, re.I)
-            if m_tag:
-                w_tag = m_tag.group(1).upper()
-                for ln in all_lines:
-                    if int(ln.get("page_number", 1)) != int(min_w[1]):
-                        continue
-                    b = ln["bbox"]
-                    # Skip the schedule table itself (right margin) and look inside the drawing plan
-                    if b == sched_box or (b[0] > 1950 and b[1] > 1350):
-                        continue
-                    tokens = re.findall(r"\bW\d+[A-Za-z]?\b", ln["text"].upper())
-                    if w_tag in tokens:
-                        plan_boxes.append(b)
-                        if len(plan_boxes) >= 24:
-                            break
-
-            primary_box = plan_boxes[0] if plan_boxes else sched_box
-            extra_boxes = (plan_boxes[1:] + [sched_box]) if plan_boxes else []
-            params["window_min_width_m"] = {
-                "value": min_w[0],
-                "unit": "m",
-                "source": "PDF Schedule",
-                "page_number": min_w[1],
-                "bbox": primary_box,
-                "extra_bboxes": extra_boxes,
-                "location_label": f"{loc_lbl} ({len(plan_boxes)} plan tag(s))" if plan_boxes else loc_lbl,
-            }
-
-        if corridor_widths:
-            min_c = min(corridor_widths, key=lambda x: x[0])
-            params["corridor_width_m"] = {
-                "value": min_c[0],
-                "unit": "m",
-                "source": "PDF Plan",
-                "page_number": min_c[1],
-                "bbox": min_c[2],
-                "location_label": min_c[3],
-            }
-
-        if stair_widths:
-            min_s = min(stair_widths, key=lambda x: x[0])
-            params["staircase_width_m"] = {
-                "value": min_s[0],
-                "unit": "m",
-                "source": "PDF Plan",
-                "page_number": min_s[1],
-                "bbox": min_s[2],
-                "location_label": min_s[3],
-            }
-
-        if room_areas:
-            min_r = min(room_areas, key=lambda x: x[0])
-            params["habitable_room_area_sqm"] = {
-                "value": min_r[0],
-                "unit": "sqm",
-                "source": "PDF Plan",
-                "page_number": min_r[1],
-                "bbox": min_r[2],
-                "location_label": min_r[3],
-            }
-
-        if road_widths:
-            min_rd = min(road_widths, key=lambda x: x[0])
-            params["access_road_width_m"] = {
-                "value": min_rd[0],
-                "unit": "m",
-                "source": "PDF Site Plan",
-                "page_number": min_rd[1],
-                "bbox": min_rd[2],
-                "location_label": min_rd[3],
-            }
-
-        if buffer_vals:
-            min_bf = min(buffer_vals, key=lambda x: x[0])
-            params["buffer_setback_m"] = {
-                "value": min_bf[0],
-                "unit": "m",
-                "source": "PDF Site Plan",
-                "page_number": min_bf[1],
-                "bbox": min_bf[2],
-                "location_label": min_bf[3],
-            }
-
-        if parking_cars:
-            total_cars = sum(c[0] for c in parking_cars)
-            u_box = None
-            for c in parking_cars:
-                u_box = _union_bbox(u_box, c[2])
-            params["parking_ecs_total"] = {
-                "value": total_cars,
-                "unit": "count",
-                "source": "PDF Legend",
-                "page_number": parking_cars[0][1],
-                "bbox": u_box,
-                "location_label": f"Legend Parking Sum ({len(parking_cars)} lots = {total_cars} cars)",
-            }
-
-        if door_widths:
-            min_d = min(door_widths, key=lambda x: x[0])
-            params["door_min_width_m"] = {
-                "value": min_d[0],
-                "unit": "m",
-                "source": "PDF Schedule",
-                "page_number": min_d[1],
-                "bbox": min_d[2],
-                "location_label": min_d[3],
-            }
+                mapped_bbox, loc_label = _map_coordinate(entry, blocks_by_id)
+                if key not in params or (params[key].get("bbox") is None and mapped_bbox is not None):
+                    params[key] = {
+                        "value": num_val,
+                        "unit": pdef["unit"],
+                        "source": "Gemini Vision",
+                        "page_number": pno,
+                        "bbox": mapped_bbox,
+                        "location_label": loc_label or f"Page {pno}",
+                    }
 
         return {
             "page_count": page_count,
             "sheet_size": sheet_size,
             "title_meta": title_meta,
-            "lines": all_lines,
             "params": params,
+            "vlm_status": vlm_status,
         }
     finally:
         doc.close()
-
-
-def _parse_dxf_file(dxf_path: Path) -> dict[str, Any]:
-    doc = ezdxf.readfile(str(dxf_path))
-    texts: list[tuple[str, str]] = []
-    for ent in doc.modelspace():
-        dxftype = ent.dxftype()
-        layer = str(ent.dxf.layer or "0")
-        if dxftype == "TEXT":
-            txt = (ent.dxf.text or "").strip()
-            if txt:
-                texts.append((layer, txt))
-        elif dxftype == "MTEXT":
-            txt = re.sub(r"\\[A-Za-z][^;]*;", " ", ent.text or "").replace("{", "").replace("}", "").strip()
-            if txt:
-                texts.append((layer, txt))
-        elif dxftype == "INSERT":
-            for att in getattr(ent, "attribs", []):
-                txt = (att.dxf.text or "").strip()
-                if txt:
-                    texts.append((layer, txt))
-
-    parapet_vals: list[float] = []
-    terrace_vals: list[float] = []
-    floor_vals: list[tuple[int, float]] = []
-    dxf_corridors: list[tuple[float, str]] = []
-    dxf_stairs: list[tuple[float, str]] = []
-    dxf_roads: list[tuple[float, str]] = []
-    dxf_buffers: list[tuple[float, str]] = []
-    dxf_parking: list[int] = []
-
-    for layer, txt in texts:
-        low = txt.lower()
-        m_cor = re.search(r"\b(\d{3,4})\s*(?:mm)?\s*wide\s+(?:passage|corridor)\b", low)
-        if m_cor:
-            w_raw = float(m_cor.group(1))
-            dxf_corridors.append((round(w_raw / 1000.0, 3) if w_raw >= 300 else w_raw, txt))
-        m_sw = re.search(r"\bwidth\s*[-:=]\s*(\d{3,4})\b", low)
-        if m_sw:
-            w_raw = float(m_sw.group(1))
-            dxf_stairs.append((round(w_raw / 1000.0, 3) if w_raw >= 300 else w_raw, txt))
-        m_rd = re.search(r"\b(\d+(?:\.\d+)?)\s*m\s*wide\s*road\b", low)
-        if m_rd:
-            dxf_roads.append((float(m_rd.group(1)), txt))
-        m_bf = re.search(r"\b(\d+(?:\.\d+)?)\s*m\s*buffer\b", low)
-        if m_bf:
-            dxf_buffers.append((float(m_bf.group(1)), txt))
-        if "parking" in low:
-            mc = re.search(r"\b(\d+)\s*cars?\b", low)
-            if mc:
-                dxf_parking.append(int(mc.group(1)))
-
-        m_el = _ELEV_RE.search(txt)
-        if not m_el:
-            continue
-        val = float(m_el.group(1))
-        if "parapet" in low:
-            parapet_vals.append(val)
-        elif "terrace" in low:
-            terrace_vals.append(val)
-        else:
-            mf = _FLOOR_NUM_RE.search(low)
-            if mf:
-                floor_vals.append((int(mf.group(1)), val))
-
-    params: dict[str, dict[str, Any]] = {}
-    if parapet_vals and terrace_vals:
-        params["parapet_height_m"] = {
-            "value": round(parapet_vals[0] - terrace_vals[0], 3),
-            "unit": "m",
-            "source": "DWG Layer",
-            "page_number": 1,
-            "bbox": None,
-            "location_label": f"Parapet ({parapet_vals[0]:+.3f}) / Terrace ({terrace_vals[0]:+.3f})",
-        }
-    if len(floor_vals) >= 2:
-        floor_vals.sort(key=lambda x: x[0])
-        f1, v1 = floor_vals[0]
-        f2, v2 = floor_vals[1]
-        if f2 > f1:
-            params["floor_to_floor_height_m"] = {
-                "value": round((v2 - v1) / (f2 - f1), 3),
-                "unit": "m",
-                "source": "DWG Layer",
-                "page_number": 1,
-                "bbox": None,
-                "location_label": f"Floor {f1} ({v1:+.3f}) to Floor {f2} ({v2:+.3f})",
-            }
-    if dxf_corridors:
-        mc = min(dxf_corridors, key=lambda x: x[0])
-        params["corridor_width_m"] = {
-            "value": mc[0],
-            "unit": "m",
-            "source": "DWG Layer",
-            "page_number": 1,
-            "bbox": None,
-            "location_label": f"DWG ({mc[1]})",
-        }
-    if dxf_stairs:
-        ms = min(dxf_stairs, key=lambda x: x[0])
-        params["staircase_width_m"] = {
-            "value": ms[0],
-            "unit": "m",
-            "source": "DWG Layer",
-            "page_number": 1,
-            "bbox": None,
-            "location_label": f"DWG ({ms[1]})",
-        }
-    if dxf_roads:
-        mr = min(dxf_roads, key=lambda x: x[0])
-        params["access_road_width_m"] = {
-            "value": mr[0],
-            "unit": "m",
-            "source": "DWG Layer",
-            "page_number": 1,
-            "bbox": None,
-            "location_label": f"DWG ({mr[1]})",
-        }
-    if dxf_buffers:
-        mb = min(dxf_buffers, key=lambda x: x[0])
-        params["buffer_setback_m"] = {
-            "value": mb[0],
-            "unit": "m",
-            "source": "DWG Layer",
-            "page_number": 1,
-            "bbox": None,
-            "location_label": f"DWG ({mb[1]})",
-        }
-    if dxf_parking:
-        params["parking_ecs_total"] = {
-            "value": sum(dxf_parking),
-            "unit": "count",
-            "source": "DWG Layer",
-            "page_number": 1,
-            "bbox": None,
-            "location_label": f"DWG Parking Lots ({sum(dxf_parking)} cars)",
-        }
-    return {"params": params, "texts": texts}
 
 
 def _render_dxf_to_reference_pdf(dxf_path: Path, out_pdf: Path) -> None:
@@ -753,11 +411,10 @@ def parse_drawing_upload(
     dwg_filename: str | None,
     oda_converter_path: str | None = None,
 ) -> dict[str, Any]:
-    """Parse uploaded PDF, DWG/DXF, or both, returning merged parameters + PDF bounding boxes."""
+    """Parse uploaded PDF or DWG/DXF using Vision-Language Structured JSON extraction."""
     staging_dir.mkdir(parents=True, exist_ok=True)
     working_pdf_path: Path | None = None
     pdf_result: dict[str, Any] | None = None
-    dxf_result: dict[str, Any] | None = None
     oda_status = "not_needed"
 
     if pdf_bytes and pdf_filename:
@@ -790,32 +447,18 @@ def parse_drawing_upload(
                 else:
                     oda_status = "conversion_failed"
 
-        if dxf_path and dxf_path.is_file():
-            dxf_result = _parse_dxf_file(dxf_path)
-            if working_pdf_path is None:
-                working_pdf_path = staging_dir / "reference_from_dxf.pdf"
-                _render_dxf_to_reference_pdf(dxf_path, working_pdf_path)
-                pdf_result = _parse_pdf_pages(working_pdf_path)
+        if dxf_path and dxf_path.is_file() and working_pdf_path is None:
+            working_pdf_path = staging_dir / "reference_from_dxf.pdf"
+            _render_dxf_to_reference_pdf(dxf_path, working_pdf_path)
+            pdf_result = _parse_pdf_pages(working_pdf_path)
 
     merged_params: dict[str, dict[str, Any]] = {}
-    pdf_params = pdf_result["params"] if pdf_result else {}
-    dxf_params = dxf_result["params"] if dxf_result else {}
+    extracted = pdf_result["params"] if pdf_result else {}
 
     for pdef in CANONICAL_PARAMETERS:
         key = pdef["key"]
-        if key in dxf_params and key in pdf_params:
-            if key == "parking_ecs_total" and (pdf_params[key].get("value") or 0) > (dxf_params[key].get("value") or 0):
-                merged = dict(pdf_params[key])
-            else:
-                merged = dict(dxf_params[key])
-                merged["bbox"] = pdf_params[key].get("bbox")
-                merged["page_number"] = pdf_params[key].get("page_number", 1)
-                merged["location_label"] = pdf_params[key].get("location_label") or merged.get("location_label", "")
-            merged_params[key] = merged
-        elif key in pdf_params:
-            merged_params[key] = dict(pdf_params[key])
-        elif key in dxf_params:
-            merged_params[key] = dict(dxf_params[key])
+        if key in extracted:
+            merged_params[key] = dict(extracted[key])
         else:
             merged_params[key] = {
                 "value": None,
@@ -845,5 +488,6 @@ def parse_drawing_upload(
         "sheet_size": pdf_result["sheet_size"] if pdf_result else "A3",
         "oda_status": oda_status,
         "working_pdf_path": str(working_pdf_path) if working_pdf_path else "",
+        "vlm_status": pdf_result.get("vlm_status") if pdf_result else None,
         "parameters": merged_params,
     }
