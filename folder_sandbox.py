@@ -1941,6 +1941,7 @@ pre{margin:0;padding:12px;background:#0f172a;color:#e2e8f0;border-radius:6px;ove
 <a id="a1" download="manifest.json"><button class="s">manifest.json</button></a>
 <a id="a2" download="catalog.json"><button class="s">catalog.json</button></a>
 <a id="a3" download="all_text.jsonl"><button class="s">all_text.jsonl</button></a></div></div>
+<div class="card" id="mastercard" style="display:none"><div class="row" style="margin:0 0 8px;justify-content:space-between"><div><b>Master Output (<code>master_project_data.json</code>)</b> <span class="sub">Strict schema ready to copy</span></div><button id="copymaster" type="button">Copy Master JSON</button></div><pre id="masterout" style="max-height:42vh">{}</pre></div>
 <div class="cols"><div class="card"><div class="row" style="margin-top:0"><input class="grow" id="q" type="search" placeholder="Search ALL text in ALL files (e.g. WC, STAIR, EXIT, D1, 1500)"><button class="s" id="sb">Search</button></div>
 <div id="hits" style="margin-top:8px;max-height:30vh;overflow:auto"></div></div>
 <div class="card" style="overflow:auto;max-height:38vh"><b>Catalog</b> <span class="sub">(DWG paired with PDF)</span><pre id="cat" style="max-height:30vh">Nothing yet.</pre></div></div>
@@ -1949,7 +1950,7 @@ pre{margin:0;padding:12px;background:#0f172a;color:#e2e8f0;border-radius:6px;ove
 </div><script>
 const $=id=>document.getElementById(id);let job=null,timer=null,sel=null;
 const esc=s=>String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
-async function start(res){const j=await res.json();if(!res.ok){$("msg").textContent=j.detail||"Failed";return}job=j.job;$("dl").style.display="none";$("dlfile").style.display="none";$("odamsg").textContent="";poll();clearInterval(timer);timer=setInterval(poll,1000)}
+async function start(res){const j=await res.json();if(!res.ok){$("msg").textContent=j.detail||"Failed";return}job=j.job;$("dl").style.display="none";$("mastercard").style.display="none";$("dlfile").style.display="none";$("odamsg").textContent="";poll();clearInterval(timer);timer=setInterval(poll,1000)}
 $("go1").onclick=async()=>{$("msg").textContent="Starting...";start(await fetch("/api/scan_path",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:$("path").value,deep:$("deep").checked,oda_path:$("oda").value})}))};
 $("go2").onclick=async()=>{const fl=[...$("pick").files];if(!fl.length){$("msg").textContent="Pick a folder first.";return}
 const fd=new FormData();fl.forEach(f=>{fd.append("files",f,f.name);fd.append("paths",f.webkitRelativePath||f.name)});fd.append("deep",$("deep").checked?"1":"0");fd.append("oda_path",$("oda").value);
@@ -1958,8 +1959,9 @@ async function poll(){const s=await (await fetch("/api/status/"+job)).json();con
 $("msg").textContent=s.state==="running"?`${s.done}/${s.total}  ${s.current}`:(s.state==="failed"?"Failed: "+s.fatal:"Done "+s.finished);
 if(s.oda_message){$("odamsg").textContent=s.oda_message}
 $("stats").innerHTML=[["Files",s.total],["Done",s.done],["Errors",s.errors],["Text items",s.texts],["ODA",s.oda?"found":"not found"]].map(([k,v])=>`<div class="stat"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("");
-if(s.state!=="running"){clearInterval(timer);if(s.state==="done"){$("dl").style.display="block";$("outdir").textContent=s.out_dir;["manifest.json","catalog.json","all_text.jsonl","full_dump.json","TENDER_OVERVIEW.md","master_project_data.json"].forEach((n,i)=>$("a"+(i+1)).href=`/api/download/${job}/${n}`);
-render(s.manifest);fetch(`/api/download/${job}/catalog.json`).then(r=>r.ok?r.text():"").then(t=>$("cat").textContent=t.slice(0,60000)||"")}}}
+if(s.state!=="running"){clearInterval(timer);if(s.state==="done"){$("dl").style.display="block";$("mastercard").style.display="block";$("outdir").textContent=s.out_dir;["manifest.json","catalog.json","all_text.jsonl","full_dump.json","TENDER_OVERVIEW.md","master_project_data.json"].forEach((n,i)=>$("a"+(i+1)).href=`/api/download/${job}/${n}`);
+render(s.manifest);fetch(`/api/download/${job}/master_project_data.json`).then(r=>r.ok?r.text():"").then(t=>{$("masterout").textContent=t||"{}"});fetch(`/api/download/${job}/catalog.json`).then(r=>r.ok?r.text():"").then(t=>$("cat").textContent=t.slice(0,60000)||"")}}}
+$("copymaster").onclick=async()=>{await navigator.clipboard.writeText($("masterout").textContent);$("copymaster").textContent="Copied!";setTimeout(()=>$("copymaster").textContent="Copy Master JSON",1500)};
 function render(m){let h="",last=null;m.forEach(r=>{const g=r.package_no&&r.package?`${r.package_no} ${r.package}`:(r.package||"(no package folder)");if(g!==last){h+=`<tr class="g"><td colspan="3">${esc(g)}</td></tr>`;last=g}
 h+=`<tr class="f" data-i="${r.index}" data-p="${esc(r.path)}"><td><span class="tag ${esc(r.kind)}">${esc(r.kind)}</span> ${esc(r.path.split("/").slice(-1)[0])}<div class="sub">${esc(r.path)}</div></td><td class="${esc(r.status)}">${esc(r.status)}${r.error?`<div class="sub">${esc(r.error)}</div>`:""}</td><td>${esc(r.summary||"")}</td></tr>`});
 $("files").querySelector("tbody").innerHTML=h;$("files").querySelectorAll("tr.f").forEach(tr=>tr.onclick=()=>{sel=+tr.dataset.i;document.querySelectorAll("tr.sel").forEach(x=>x.classList.remove("sel"));tr.classList.add("sel");$("ft").textContent=tr.dataset.p;$("dlfile").href=`/api/file_raw/${job}?i=${sel}`;$("dlfile").style.display="inline-block";load()})}
