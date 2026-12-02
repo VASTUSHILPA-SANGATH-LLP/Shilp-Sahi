@@ -544,6 +544,22 @@ def pkg_label(package_no: str | None, package: str | None) -> str:
     return package or "(no package folder)"
 
 
+_FLOOR_NAME_KEYS = ("plan", "lvl", "level", "ground", "floor", "roof", "terrace", "basement")
+_ELEV_NAME_KEYS = ("elev", "front", "rear", "side", "facade")
+_SECT_NAME_KEYS = ("sec", "section")
+
+
+def _classify_name(name: str) -> str | None:
+    low = name.lower()
+    if any(k in low for k in _ELEV_NAME_KEYS):
+        return "elevations"
+    if any(k in low for k in _SECT_NAME_KEYS):
+        return "sections"
+    if any(k in low for k in _FLOOR_NAME_KEYS):
+        return "floor_plans"
+    return None
+
+
 def classify(rel: Path, root_name: str) -> dict[str, Any]:
     parts = [root_name] + list(rel.parts[:-1])
     package_no = package = category = fmt = None
@@ -559,29 +575,290 @@ def classify(rel: Path, root_name: str) -> dict[str, Any]:
         if i == pkg_index:
             continue
         u = p.upper()
-        if re.search(r"FLOOR\s*PLAN", u):
-            category = "floor_plans"
-        elif "ELEVATION" in u:
-            category = "elevations"
-        elif "SECTION" in u:
-            category = "sections"
+        cat = _classify_name(p)
+        if cat:
+            category = cat
         if u in ("DWG", "DWGS", "CAD"):
             fmt = "dwg"
         elif u in ("PDF", "PDFS"):
             fmt = "pdf"
     stem = rel.stem
-    if category is None:
-        su = stem.upper()
-        if re.search(r"FLOOR\s*PLAN", su):
-            category = "floor_plans"
-        elif "ELEVATION" in su:
-            category = "elevations"
-        elif "SECTION" in su:
-            category = "sections"
+    stem_cat = _classify_name(stem)
+    if stem_cat:
+        category = stem_cat
     m = SHEET_RE.search(stem)
     return {"package_no": package_no, "package": package, "category": category, "folder_format": fmt,
             "sheet_no": m.group(0).upper() if m else None,
             "pair_key": re.sub(r"[^a-z0-9]+", "", stem.lower())}
+
+
+# ----------------------------------------------------------------------------
+# universal sheet parameter extraction & project-wide aggregation
+# ----------------------------------------------------------------------------
+_UNIV_WC_RE = re.compile(r"(?:WC|W\.C\.|EWC|WATER\s+CLOSET|TOILET|URINAL|BATH)", re.I)
+_UNIV_EXIT_RE = re.compile(r"\b(EXIT|ENTRANCE|ENTRY|MAIN DOOR|FIRE DOOR)\b", re.I)
+_UNIV_STAIR_RE = re.compile(r"\b(UP|DN|STAIR|STAIRS|STAIRCASE|TREAD|RISER)\b", re.I)
+_ROOM_DIM_RE = re.compile(
+    r"([A-Za-z\s&]+)(?:\\n|\n)\s*(\d+(?:\.\d+)?)\s*(?:mm|m)?\s*[xX\*]\s*(\d+(?:\.\d+)?)\s*(?:mm|m)?",
+)
+_WIDE_RE = re.compile(r"(\d{3,4})\s*(?:MM)?\s*WIDE", re.I)
+_WIDTH_EQ_RE = re.compile(r"WIDTH\s*(?:-|:|=)?\s*(\d{3,4})", re.I)
+_LEVEL_NUM_RE = re.compile(r"[+-]\d{1,2}\.\d{2,3}")
+_LEVEL_KEYS = ("FFL", "UFL", "LVL", "TERRACE", "PARAPET", "TOP", "ROOF")
+
+
+def extract_sheet_parameters(cad_data: dict[str, Any], category: str | None) -> dict[str, Any]:
+    """Extract universal architectural parameters from CAD/PDF-normalized sheet data."""
+    params: dict[str, Any] = {}
+    text_items = cad_data.get("text") or []
+    inserts = cad_data.get("inserts") or []
+    dimensions = cad_data.get("dimensions") or []
+
+    if category == "floor_plans":
+        # 1. wc_count
+        wc_count = 0
+        for ins in inserts:
+            bname = str(ins.get("block") or "")
+            if _UNIV_WC_RE.search(bname):
+                wc_count += 1
+        for t in text_items:
+            txt = clean(t.get("text") or "")
+            if txt and len(txt) <= 80 and _UNIV_WC_RE.search(txt):
+                wc_count += len(_UNIV_WC_RE.findall(txt))
+        if wc_count > 0:
+            params["wc_count"] = wc_count
+
+        # 2. exit_count
+        exit_count = 0
+        for t in text_items:
+            txt = clean(t.get("text") or "")
+            if txt and len(txt) <= 80:
+                exit_count += len(_UNIV_EXIT_RE.findall(txt))
+        if exit_count > 0:
+            params["exit_count"] = exit_count
+
+        # 3. stair_count
+        stair_count = 0
+        for t in text_items:
+            txt = clean(t.get("text") or "")
+            if txt and len(txt) <= 80:
+                stair_count += len(_UNIV_STAIR_RE.findall(txt))
+        if stair_count > 0:
+            params["stair_count"] = stair_count
+
+        # 4. habitable_room_area_sqm
+        room_candidates: list[tuple[float, str]] = []
+        for t in text_items:
+            raw_txt = str(t.get("raw") or t.get("text") or "")
+            for m in _ROOM_DIM_RE.finditer(raw_txt):
+                rname = clean(m.group(1))
+                if not rname or len(rname) < 2:
+                    continue
+                try:
+                    l_val = float(m.group(2))
+                    w_val = float(m.group(3))
+                except ValueError:
+                    continue
+                if l_val > 100 or w_val > 100:
+                    area = (l_val * w_val) / 1_000_000.0
+                else:
+                    area = l_val * w_val
+                if area >= 5.0:
+                    room_candidates.append((round(area, 2), rname))
+        if room_candidates:
+            min_area, min_room = min(room_candidates, key=lambda x: x[0])
+            params["habitable_room_area_sqm"] = {"value": min_area, "room_name": min_room}
+
+    # 5. corridor_width_m & staircase_width_m (All Sheets)
+    corridor_widths: list[float] = []
+    stair_widths: list[float] = []
+    for idx, t in enumerate(text_items):
+        txt = clean(t.get("text") or "")
+        up = txt.upper()
+        near_ctx = up
+        if idx > 0:
+            near_ctx += " " + clean(text_items[idx - 1].get("text") or "").upper()
+        if idx + 1 < len(text_items):
+            near_ctx += " " + clean(text_items[idx + 1].get("text") or "").upper()
+
+        has_cor = any(w in near_ctx for w in ("PASSAGE", "CORRIDOR", "LOBBY"))
+        has_stair = "STAIR" in near_ctx
+        if not (has_cor or has_stair):
+            continue
+
+        for m in list(_WIDE_RE.finditer(txt)) + list(_WIDTH_EQ_RE.finditer(txt)):
+            val_m = round(float(m.group(1)) / 1000.0, 3)
+            if 0.75 <= val_m <= 5.0:
+                if "STAIR" in up or (has_stair and not any(w in up for w in ("PASSAGE", "CORRIDOR", "LOBBY"))):
+                    stair_widths.append(val_m)
+                if any(w in up for w in ("PASSAGE", "CORRIDOR", "LOBBY")) or (has_cor and "STAIR" not in up):
+                    corridor_widths.append(val_m)
+
+    dims_by_layer: dict[str, list[float]] = defaultdict(list)
+    for dim in dimensions:
+        meas = dim.get("measurement")
+        if meas is None:
+            continue
+        try:
+            mv = float(meas)
+        except (TypeError, ValueError):
+            continue
+        val_m = round(mv / 1000.0 if mv > 20.0 else mv, 3)
+        if 1.0 <= val_m <= 4.0:
+            dims_by_layer[str(dim.get("layer") or "0").lower()].append(val_m)
+
+    for lyr, vals in dims_by_layer.items():
+        if any(k in lyr for k in ("stair", "str")):
+            stair_widths.extend(vals)
+        elif any(k in lyr for k in ("pasg", "cor", "pass", "wd", "fire")):
+            corridor_widths.extend(vals)
+
+    if corridor_widths:
+        params["corridor_width_m"] = min(corridor_widths)
+    if stair_widths:
+        params["staircase_width_m"] = min(stair_widths)
+
+    # 6. levels (Elevations / Sections)
+    if category in ("elevations", "sections"):
+        levels: list[dict[str, Any]] = []
+        seen_lvls: set[tuple[str, float]] = set()
+        for idx, t in enumerate(text_items):
+            txt = clean(t.get("text") or "")
+            ctx = txt.upper()
+            if idx > 0:
+                ctx = clean(text_items[idx - 1].get("text") or "").upper() + " " + ctx
+            if idx + 1 < len(text_items):
+                ctx = ctx + " " + clean(text_items[idx + 1].get("text") or "").upper()
+            if not any(k in ctx for k in _LEVEL_KEYS):
+                continue
+            for m in _LEVEL_NUM_RE.finditer(txt):
+                elev = round(float(m.group(0)), 3)
+                lbl = txt
+                key = (lbl.lower(), elev)
+                if key not in seen_lvls:
+                    seen_lvls.add(key)
+                    levels.append({"label": lbl, "elevation_m": elev})
+        if levels:
+            levels.sort(key=lambda x: x["elevation_m"])
+            params["levels"] = levels
+
+            parapet_elevs = [l["elevation_m"] for l in levels if "PARAPET" in l["label"].upper()]
+            terrace_elevs = [l["elevation_m"] for l in levels if any(k in l["label"].upper() for k in ("TERRACE", "ROOF"))]
+            if parapet_elevs and terrace_elevs:
+                diffs = [
+                    round(p_e - t_e, 3)
+                    for p_e in parapet_elevs
+                    for t_e in terrace_elevs
+                    if 0.3 <= (p_e - t_e) <= 3.0
+                ]
+                if diffs:
+                    params["parapet_height_m"] = min(diffs)
+
+            floor_elevs = sorted({
+                l["elevation_m"]
+                for l in levels
+                if "PARAPET" not in l["label"].upper() and "TOP" not in l["label"].upper()
+            })
+            f2f_diffs = [
+                round(floor_elevs[i + 1] - floor_elevs[i], 3)
+                for i in range(len(floor_elevs) - 1)
+                if 2.4 <= (floor_elevs[i + 1] - floor_elevs[i]) <= 6.0
+            ]
+            if f2f_diffs:
+                params["floor_to_floor_height_m"] = min(f2f_diffs)
+
+    return params
+
+
+def _pdf_to_cad_like(pdf_data: dict[str, Any]) -> dict[str, Any]:
+    """Adapt PDF spans/lines into extract_sheet_parameters input when a sheet is PDF-only."""
+    text_items: list[dict[str, Any]] = []
+    for pg in pdf_data.get("pages") or []:
+        for sp in pg.get("spans") or []:
+            txt = sp.get("text") or ""
+            if txt.strip():
+                text_items.append({"text": txt, "raw": txt})
+    return {"text": text_items, "inserts": [], "dimensions": []}
+
+
+def aggregate_master_project_data(sheet_extractions: list[dict[str, Any]]) -> dict[str, Any]:
+    """Merge extracted per-sheet parameters into project-wide master_project_data."""
+    cumulative_keys = ("wc_count", "exit_count", "stair_count")
+    master: dict[str, Any] = {}
+
+    for key in cumulative_keys:
+        total = 0
+        sheets_found: list[str] = []
+        for item in sheet_extractions:
+            if item.get("category") != "floor_plans":
+                continue
+            val = item["params"].get(key)
+            if isinstance(val, (int, float)) and val > 0:
+                total += int(val)
+                sname = item["sheet_no"]
+                if sname not in sheets_found:
+                    sheets_found.append(sname)
+        master[key] = {"value": total if total > 0 else None, "unit": "count", "sheets": sheets_found}
+
+    # habitable_room_area_sqm: keep smallest >= 5.0 across floor_plans
+    room_hits: list[tuple[float, str, str]] = []
+    for item in sheet_extractions:
+        if item.get("category") != "floor_plans":
+            continue
+        rinfo = item["params"].get("habitable_room_area_sqm")
+        if isinstance(rinfo, dict) and rinfo.get("value") is not None:
+            room_hits.append((float(rinfo["value"]), str(rinfo.get("room_name") or ""), item["sheet_no"]))
+    if room_hits:
+        min_a, rname, _ = min(room_hits, key=lambda x: x[0])
+        master["habitable_room_area_sqm"] = {
+            "value": min_a,
+            "room_name": rname,
+            "unit": "sqm",
+            "sheets": list(dict.fromkeys(h[2] for h in room_hits)),
+        }
+    else:
+        master["habitable_room_area_sqm"] = {"value": None, "room_name": None, "unit": "sqm", "sheets": []}
+
+    for key, unit in (
+        ("corridor_width_m", "m"),
+        ("staircase_width_m", "m"),
+        ("parapet_height_m", "m"),
+        ("floor_to_floor_height_m", "m"),
+    ):
+        vals: list[float] = []
+        sheets_found = []
+        for item in sheet_extractions:
+            val = item["params"].get(key)
+            if isinstance(val, (int, float)):
+                vals.append(float(val))
+                sname = item["sheet_no"]
+                if sname not in sheets_found:
+                    sheets_found.append(sname)
+        master[key] = {
+            "value": min(vals) if vals else None,
+            "unit": unit,
+            "sheets": sheets_found,
+        }
+
+    # levels across elevations/sections
+    all_levels: list[dict[str, Any]] = []
+    lvl_sheets: list[str] = []
+    seen_lvl: set[tuple[str, float]] = set()
+    for item in sheet_extractions:
+        lvls = item["params"].get("levels")
+        if isinstance(lvls, list) and lvls:
+            sname = item["sheet_no"]
+            if sname not in lvl_sheets:
+                lvl_sheets.append(sname)
+            for lv in lvls:
+                k = (str(lv.get("label", "")).lower(), float(lv["elevation_m"]))
+                if k not in seen_lvl:
+                    seen_lvl.add(k)
+                    all_levels.append(lv)
+    all_levels.sort(key=lambda x: x["elevation_m"])
+    master["levels"] = {"value": all_levels, "unit": "m", "sheets": lvl_sheets}
+
+    return master
 
 
 def discover(root: Path) -> list[Path]:
@@ -608,7 +885,8 @@ def summarize(kind: str, data: dict[str, Any]) -> str:
 
 
 def write_tender_overview(out_dir: Path, root: Path, by_pkg: dict[str, list[dict[str, Any]]],
-                          details: dict[tuple, dict[str, Any]], oda_msg: str) -> None:
+                          details: dict[tuple, dict[str, Any]], oda_msg: str,
+                          master_project_data: dict[str, Any] | None = None) -> None:
     lines: list[str] = [
         "# TENDER OVERVIEW",
         "",
@@ -697,6 +975,23 @@ def write_tender_overview(out_dir: Path, root: Path, by_pkg: dict[str, list[dict
             lines.append("| " + label + " | " + " | ".join(str(kc[kw]) for kw in CENSUS_KEYWORDS) + " |")
         lines.append("")
 
+    if master_project_data:
+        lines.append("## Extracted Building Parameters (Aggregated)")
+        lines.append("")
+        lines.append("| Parameter | Value | Unit | Detail | Sheets |")
+        lines.append("|---|---|---|---|---|")
+        for pkey, info in master_project_data.items():
+            val = info.get("value")
+            if pkey == "levels":
+                val_str = f"{len(val)} level marker(s)" if isinstance(val, list) and val else "-"
+                detail_str = ", ".join(f"{lv['label']} ({lv['elevation_m']:+g}m)" for lv in (val or [])[:6]) or "-"
+            else:
+                val_str = str(val) if val is not None else "-"
+                detail_str = str(info.get("room_name") or "-")
+            sheets_str = ", ".join(info.get("sheets") or []) or "-"
+            lines.append(f"| `{pkey}` | {val_str} | {info.get('unit') or '-'} | {detail_str} | {sheets_str} |")
+        lines.append("")
+
     (out_dir / "TENDER_OVERVIEW.md").write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -760,7 +1055,7 @@ def run_job(job_id: str, root: Path, deep: bool, oda_override: str | None, clean
                                                  "category": cls["category"], "sheet_no": cls["sheet_no"],
                                                  "title_from_file": path.stem, "dwg": None, "pdf": None, "views": []})
                     d = details.setdefault(key, {"texts": [], "drawing_numbers": [], "scales": [],
-                                                 "schedules": [], "dwg_rows": []})
+                                                 "schedules": [], "dwg_rows": [], "cad_data": None, "pdf_data": None})
                     sh["dwg" if kind == "dwg" else "pdf"] = rec["path"]
                     d["texts"].extend(texts)
                     for v in extract_views(texts):
@@ -778,8 +1073,10 @@ def run_job(job_id: str, root: Path, deep: bool, oda_override: str | None, clean
                             d["scales"].append(scl)
                     if kind == "pdf" and data:
                         sh["pdf_hints"] = data["hints"]
+                        d["pdf_data"] = data
                     if kind == "dwg" and data:
                         sh["dwg_summary"] = data["summary"]
+                        d["cad_data"] = data
                         sm = data["summary"]
                         d["dwg_rows"].append({
                             "file": rec["path"],
@@ -796,7 +1093,24 @@ def run_job(job_id: str, root: Path, deep: bool, oda_override: str | None, clean
         for sh in sheets.values():
             by_pkg.setdefault(pkg_label(sh["package_no"], sh["package"]), []).append(sh)
 
-        write_tender_overview(out_dir, root, by_pkg, details, oda_msg)
+        sheet_extractions: list[dict[str, Any]] = []
+        for key, sh in sheets.items():
+            d = details[key]
+            src_data = d.get("cad_data") or (_pdf_to_cad_like(d["pdf_data"]) if d.get("pdf_data") else None)
+            if src_data is None:
+                continue
+            sheet_label = sh.get("sheet_no") or sh.get("title_from_file") or "unknown"
+            sheet_extractions.append({
+                "sheet_no": sheet_label,
+                "category": sh.get("category"),
+                "params": extract_sheet_parameters(src_data, sh.get("category")),
+            })
+        master_project_data = aggregate_master_project_data(sheet_extractions)
+        (out_dir / "master_project_data.json").write_text(
+            json.dumps(master_project_data, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+
+        write_tender_overview(out_dir, root, by_pkg, details, oda_msg, master_project_data=master_project_data)
 
         for sh in sheets.values():
             sh.pop("_key", None)
@@ -954,7 +1268,7 @@ def search(job_id: str, q: str, limit: int = 300) -> dict[str, Any]:
 
 @app.get("/api/download/{job_id}/{name}")
 def download(job_id: str, name: str) -> FileResponse:
-    if name not in ("manifest.json", "catalog.json", "all_text.jsonl", "full_dump.json", "TENDER_OVERVIEW.md"):
+    if name not in ("manifest.json", "catalog.json", "all_text.jsonl", "full_dump.json", "TENDER_OVERVIEW.md", "master_project_data.json"):
         raise HTTPException(404)
     p = get_job(job_id)["out_dir"] / name
     if not p.is_file():
@@ -998,6 +1312,7 @@ pre{margin:0;padding:12px;background:#0f172a;color:#e2e8f0;border-radius:6px;ove
 <div id="stats" class="stats"></div>
 <div class="card" id="dl" style="display:none"><div class="row" style="margin:0"><b>Saved to:</b> <code id="outdir"></code>
 <a id="a5" download="TENDER_OVERVIEW.md"><button>TENDER_OVERVIEW.md</button></a>
+<a id="a6" download="master_project_data.json"><button>master_project_data.json</button></a>
 <a id="a4" download="full_dump.json"><button class="s">full_dump.json</button></a>
 <a id="a1" download="manifest.json"><button class="s">manifest.json</button></a>
 <a id="a2" download="catalog.json"><button class="s">catalog.json</button></a>
@@ -1019,7 +1334,7 @@ async function poll(){const s=await (await fetch("/api/status/"+job)).json();con
 $("msg").textContent=s.state==="running"?`${s.done}/${s.total}  ${s.current}`:(s.state==="failed"?"Failed: "+s.fatal:"Done "+s.finished);
 if(s.oda_message){$("odamsg").textContent=s.oda_message}
 $("stats").innerHTML=[["Files",s.total],["Done",s.done],["Errors",s.errors],["Text items",s.texts],["ODA",s.oda?"found":"not found"]].map(([k,v])=>`<div class="stat"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("");
-if(s.state!=="running"){clearInterval(timer);if(s.state==="done"){$("dl").style.display="block";$("outdir").textContent=s.out_dir;["manifest.json","catalog.json","all_text.jsonl","full_dump.json","TENDER_OVERVIEW.md"].forEach((n,i)=>$("a"+(i+1)).href=`/api/download/${job}/${n}`);
+if(s.state!=="running"){clearInterval(timer);if(s.state==="done"){$("dl").style.display="block";$("outdir").textContent=s.out_dir;["manifest.json","catalog.json","all_text.jsonl","full_dump.json","TENDER_OVERVIEW.md","master_project_data.json"].forEach((n,i)=>$("a"+(i+1)).href=`/api/download/${job}/${n}`);
 render(s.manifest);fetch(`/api/download/${job}/catalog.json`).then(r=>r.ok?r.text():"").then(t=>$("cat").textContent=t.slice(0,60000)||"")}}}
 function render(m){let h="",last=null;m.forEach(r=>{const g=r.package_no&&r.package?`${r.package_no} ${r.package}`:(r.package||"(no package folder)");if(g!==last){h+=`<tr class="g"><td colspan="3">${esc(g)}</td></tr>`;last=g}
 h+=`<tr class="f" data-i="${r.index}" data-p="${esc(r.path)}"><td><span class="tag ${esc(r.kind)}">${esc(r.kind)}</span> ${esc(r.path.split("/").slice(-1)[0])}<div class="sub">${esc(r.path)}</div></td><td class="${esc(r.status)}">${esc(r.status)}${r.error?`<div class="sub">${esc(r.error)}</div>`:""}</td><td>${esc(r.summary||"")}</td></tr>`});
