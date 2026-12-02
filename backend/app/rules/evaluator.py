@@ -49,12 +49,20 @@ def _infer_missing_reason(param_key: str, sheet_type: str | None, param_data: di
     return "NEEDS_INPUT"
 
 
+def _as_param_dict(entry: Any) -> dict[str, Any]:
+    if isinstance(entry, dict):
+        return entry
+    if entry is None or entry == "":
+        return {}
+    return {"value": entry}
+
+
 def evaluate_drawing_run(
     conn: sqlite3.Connection,
     run_id: str,
     selected_packs: list[str],
     occupancy_group: str,
-    extracted_params: dict[str, dict[str, Any]],
+    extracted_params: dict[str, Any],
     sheet_type: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate all APPROVED rules in selected_packs deterministically against extracted_params."""
@@ -72,7 +80,7 @@ def evaluate_drawing_run(
     rule_rows = conn.execute(sql, selected_packs).fetchall()
 
     # Check if building_height_m is available for height applicability bounds
-    bh_entry = extracted_params.get("building_height_m") or {}
+    bh_entry = _as_param_dict(extracted_params.get("building_height_m"))
     bh_raw = bh_entry.get("value")
     try:
         building_height_m = float(bh_raw) if bh_raw is not None and bh_raw != "" else None
@@ -111,7 +119,7 @@ def evaluate_drawing_run(
 
         req_text = _format_required_text(operator, t_min, t_max, unit)
         remediation = row["remediation_note"] or row["notes"] or ""
-        param_data = extracted_params.get(param_key) or {}
+        param_data = _as_param_dict(extracted_params.get(param_key))
         raw_val = param_data.get("value")
         page_number = int(param_data.get("page_number") or 1)
         bbox = param_data.get("bbox")
@@ -140,7 +148,10 @@ def evaluate_drawing_run(
             issue_code = None
         elif int(row["visual_table_required"] or 0) == 1:
             status = "REVIEW_REQUIRED"
-            measured_num = float(raw_val) if raw_val not in (None, "") else None
+            try:
+                measured_num = float(raw_val) if raw_val not in (None, "") else None
+            except (TypeError, ValueError):
+                measured_num = None
             issue_seq += 1
             issue_code = f"ISS-{issue_seq:03d}"
         elif raw_val is None or raw_val == "":
@@ -149,25 +160,33 @@ def evaluate_drawing_run(
             measured_num = None
             issue_code = None
         else:
-            measured_num = float(raw_val)
-            eps = 1e-6
-            passed = False
-            if operator == ">=" and t_min is not None:
-                passed = measured_num + eps >= float(t_min)
-            elif operator == "<=" and t_min is not None:
-                passed = measured_num - eps <= float(t_min)
-            elif operator == "==" and t_min is not None:
-                passed = abs(measured_num - float(t_min)) <= 1e-4
-            elif operator == "between" and t_min is not None and t_max is not None:
-                passed = (float(t_min) - eps) <= measured_num <= (float(t_max) + eps)
-
-            if passed:
-                status = "PASS"
+            try:
+                measured_num = float(raw_val)
+            except (TypeError, ValueError):
+                measured_num = None
+            if measured_num is None:
+                status = "INSUFFICIENT_DATA"
+                missing_reason = _infer_missing_reason(param_key, sheet_type, param_data)
                 issue_code = None
             else:
-                status = "FAIL"
-                issue_seq += 1
-                issue_code = f"ISS-{issue_seq:03d}"
+                eps = 1e-6
+                passed = False
+                if operator == ">=" and t_min is not None:
+                    passed = measured_num + eps >= float(t_min)
+                elif operator == "<=" and t_min is not None:
+                    passed = measured_num - eps <= float(t_min)
+                elif operator == "==" and t_min is not None:
+                    passed = abs(measured_num - float(t_min)) <= 1e-4
+                elif operator == "between" and t_min is not None and t_max is not None:
+                    passed = (float(t_min) - eps) <= measured_num <= (float(t_max) + eps)
+
+                if passed:
+                    status = "PASS"
+                    issue_code = None
+                else:
+                    status = "FAIL"
+                    issue_seq += 1
+                    issue_code = f"ISS-{issue_seq:03d}"
 
         counts[status] += 1
         findings.append(

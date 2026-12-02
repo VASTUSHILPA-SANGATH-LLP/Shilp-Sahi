@@ -8,10 +8,18 @@ export async function apiFetch(path, options = {}) {
     data = await resp.text();
   }
   if (!resp.ok) {
-    const message =
-      (data && typeof data === "object" && (data.error || data.detail)) ||
-      `Request failed (${resp.status})`;
-    throw new Error(message);
+    let detailMsg = "";
+    if (data && typeof data === "object") {
+      const raw = data.error || data.detail;
+      if (typeof raw === "string") {
+        detailMsg = raw;
+      } else if (Array.isArray(raw)) {
+        detailMsg = raw.map((d) => (d && typeof d === "object" ? d.msg || JSON.stringify(d) : String(d))).join("; ");
+      } else if (raw && typeof raw === "object") {
+        detailMsg = [raw.error || raw.message, raw.hint].filter(Boolean).join(" - ") || JSON.stringify(raw);
+      }
+    }
+    throw new Error(detailMsg || `Request failed (${resp.status})`);
   }
   return data;
 }

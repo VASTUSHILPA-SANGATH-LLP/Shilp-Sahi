@@ -1,4 +1,4 @@
-import { apiFetch, showToast } from "./api.js?v=5";
+import { apiFetch, showToast } from "./api.js?v=7";
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -53,24 +53,26 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
   }
 
   function normalizeParameters(data) {
-    const master = Array.isArray(data?.master_parameters) ? data.master_parameters : [];
-    if (master.length) {
-      return master.map((item) => ({
-        name: item.name,
-        value: item.value ?? "",
-        unit: item.unit || "",
-        source: item.source || "Archicad BIM",
-        confidence: item.confidence ?? 1.0,
-      }));
-    }
-    const raw = data?.parameters || {};
-    return Object.entries(raw).map(([name, val]) => ({
-      name,
-      value: val ?? "",
-      unit: "",
-      source: "Archicad BIM",
-      confidence: 1.0,
-    }));
+    const src = data?.master_parameters || data?.parameters || {};
+    const entries = Array.isArray(src)
+      ? src.map((item) => [item.name || item.key, item])
+      : Object.entries(src);
+
+    return entries.map(([name, entry]) => {
+      const isObj = entry !== null && typeof entry === "object" && !Array.isArray(entry);
+      const rawVal = isObj ? entry.value : entry;
+      return {
+        name,
+        label: (isObj && entry.label) || name,
+        value: rawVal === null || rawVal === undefined ? "" : String(rawVal),
+        unit: (isObj && entry.unit) || "",
+        source: (isObj && entry.source) || "Archicad Live BIM",
+        sheet_name: (isObj && entry.sheet_name) || "Archicad Live Model",
+        page_number: (isObj && entry.page_number) || 1,
+        bbox: isObj && "bbox" in entry ? entry.bbox : null,
+        location_label: (isObj && entry.location_label) || "",
+      };
+    });
   }
 
   async function extractFromArchicad() {
@@ -111,29 +113,49 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
 
   function collectParamsPayload() {
     const out = {};
+    const metaByName = Object.fromEntries(editableParams.map((p) => [p.name, p]));
     const rows = root?.querySelectorAll(".nc-param-row") || [];
+
     rows.forEach((row) => {
       const key = row.getAttribute("data-param");
       const valInput = row.querySelector(".nc-param-val");
       if (!key || !valInput) return;
+
       const raw = valInput.value.trim();
-      if (raw === "") {
-        out[key] = null;
-        return;
+      let parsedVal = null;
+      if (raw !== "") {
+        const num = Number(raw);
+        parsedVal = Number.isFinite(num) && /^-?\d+(\.\d+)?$/.test(raw) ? num : raw;
       }
-      const num = Number(raw);
-      out[key] = Number.isFinite(num) && /^-?\d+(\.\d+)?$/.test(raw) ? num : raw;
+
+      const meta = metaByName[key] || {};
+      meta.value = raw;
+
+      const isManualEdit = raw !== "" && meta.source === "Not in BIM";
+      out[key] = {
+        value: parsedVal,
+        unit: meta.unit || "",
+        label: meta.label || key,
+        source: isManualEdit ? "Manual Entry" : meta.source || "Archicad Live BIM",
+        sheet_name: meta.sheet_name || "Archicad Live Model",
+        page_number: meta.page_number || 1,
+        bbox: meta.bbox ?? null,
+        location_label: meta.location_label || (isManualEdit ? "User Entered Value" : ""),
+      };
     });
     return out;
   }
 
   async function runComplianceCheck() {
     if (running || !parsed) return;
-    const project_name = root?.querySelector("#nc-meta-project")?.value.trim() || "Archicad BIM Project";
+    const project_name =
+      root?.querySelector("#nc-meta-project")?.value.trim() || "Archicad BIM Project";
     const drawing_no = root?.querySelector("#nc-meta-drawing")?.value.trim() || "BIM-MODEL";
-    const sheet_title = root?.querySelector("#nc-meta-title")?.value.trim() || "Archicad Live BIM";
+    const sheet_title =
+      root?.querySelector("#nc-meta-title")?.value.trim() || "Archicad Live BIM";
     const sheet_type = root?.querySelector("#nc-meta-sheet-type")?.value || "architectural_bim";
     const occupancy_group = root?.querySelector("#nc-meta-occupancy")?.value || "Residential";
+
     const checkedPacks = Array.from(root?.querySelectorAll(".nc-pack-chk:checked") || []).map(
       (el) => el.value
     );
@@ -178,21 +200,29 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
       return `
         <div class="muted" style="font-size:13px;">
           No guideline packs found.
-          <button type="button" class="btn btn-secondary btn-sm" id="nc-open-rules" style="margin-left:8px;">
+          <button type="button" class="btn btn-sm" id="nc-open-rules" style="margin-left:8px;">
             Open Rule Books
           </button>
         </div>
       `;
     }
     return `
-      <div class="nc-packs-grid" style="display:flex;flex-wrap:wrap;gap:10px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;">
         ${packs
           .map((p) => {
             const checked = selectedPacks.includes(p.id) ? "checked" : "";
+            const approvedCount = p.approved_rules ?? p.rule_count ?? "";
             return `
-              <label class="pack-chip" style="display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;cursor:pointer;background:var(--bg-elevated);">
+              <label class="pack-option">
                 <input type="checkbox" class="nc-pack-chk" value="${escapeHtml(p.id)}" ${checked} />
-                <span><strong>${escapeHtml(p.name || p.id)}</strong></span>
+                <div>
+                  <div style="font-weight:600;font-size:13px;">${escapeHtml(p.name || p.id)}</div>
+                  ${
+                    approvedCount !== ""
+                      ? `<div class="muted" style="font-size:12px;">${escapeHtml(approvedCount)} approved rules</div>`
+                      : ""
+                  }
+                </div>
               </label>
             `;
           })
@@ -203,19 +233,19 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
 
   function renderStep1() {
     return `
-      <div class="card" style="max-width:780px;margin:0 auto;">
-        <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
-          <div>
-            <h2 style="margin:0;">New Compliance Check (Live Archicad BIM)</h2>
-            <p class="muted" style="margin:4px 0 0 0;">
-              Extract geometry, openings, zones, and plumbing fixtures directly from your open Archicad model and check against active rule books.
-            </p>
-          </div>
+      <div class="card card-highlight" style="max-width:820px;margin:0 auto;">
+        <div style="margin-bottom:18px;">
+          <h2 class="card-title" style="font-size:18px;">New Compliance Check (Live Archicad BIM)</h2>
+          <p class="card-desc">
+            Extract geometry, openings, zones, and plumbing fixtures directly from your open Archicad model and check against active rule books.
+          </p>
         </div>
 
-        <div class="card-body" style="display:flex;flex-direction:column;gap:18px;">
-          <div class="form-group">
-            <label for="nc-project-name" style="display:block;font-weight:600;margin-bottom:6px;">Project Name (optional)</label>
+        <div style="display:flex;flex-direction:column;gap:18px;">
+          <div>
+            <label for="nc-project-name" class="field-label" style="display:block;margin-bottom:6px;">
+              Project Name (optional)
+            </label>
             <input
               id="nc-project-name"
               type="text"
@@ -226,13 +256,15 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
             />
           </div>
 
-          <div class="form-group">
-            <label style="display:block;font-weight:600;margin-bottom:8px;">Guideline Rule Books</label>
+          <div>
+            <label class="field-label" style="display:block;margin-bottom:8px;">
+              Guideline Rule Books
+            </label>
             ${renderPackCheckboxes()}
           </div>
 
-          <div class="info-box" style="padding:12px 14px;border-radius:8px;background:var(--bg-subtle, rgba(128,128,128,0.08));border:1px solid var(--border);font-size:13px;">
-            <strong>Prerequisite:</strong> Keep your <code>.pla</code> or <code>.pln</code> project open in Archicad with the Python API enabled before extracting.
+          <div class="dropzone" style="font-size:13px;">
+            <strong>Prerequisite:</strong> Keep your <code>.pla</code> or <code>.pln</code> project open in Archicad before extracting.
           </div>
 
           <div style="display:flex;gap:12px;align-items:center;">
@@ -258,13 +290,13 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
       { label: "Smallest Habitable Room", value: s.habitable_room_name || "N/A" },
     ];
     return `
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;">
         ${items
           .map(
             (item) => `
-          <div style="padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg-elevated);">
-            <div class="muted" style="font-size:12px;">${escapeHtml(item.label)}</div>
-            <div style="font-size:16px;font-weight:600;margin-top:2px;">${escapeHtml(item.value)}</div>
+          <div class="card" style="padding:12px;margin:0;">
+            <div class="field-label">${escapeHtml(item.label)}</div>
+            <div style="font-size:17px;font-weight:700;margin-top:4px;">${escapeHtml(item.value)}</div>
           </div>
         `
           )
@@ -276,45 +308,47 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
   function renderStep2() {
     const p = parsed || {};
     return `
-      <div class="card" style="max-width:1040px;margin:0 auto;">
-        <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
-          <div>
-            <h2 style="margin:0;">Review Extracted BIM Parameters</h2>
-            <p class="muted" style="margin:4px 0 0 0;">
-              Verify the values extracted from Archicad and run the deterministic rule-book compliance engine.
-            </p>
-          </div>
-          <div style="display:flex;gap:8px;">
-            <button type="button" id="nc-back-step1" class="btn btn-secondary" ${running ? "disabled" : ""}>
-              Back
-            </button>
-            <button type="button" id="nc-run-check" class="btn btn-primary" ${running ? "disabled" : ""}>
-              ${running ? "Running Compliance Check..." : "Run Compliance Check"}
-            </button>
+      <div style="max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:16px;">
+        <div class="card compact-banner">
+          <div class="pane-header" style="margin:0;border:0;padding:0;">
+            <div>
+              <h2 class="card-title" style="font-size:18px;">Review Extracted BIM Parameters</h2>
+              <p class="card-desc">
+                Verify values extracted from Archicad (or fill in site-level fields) and run the deterministic rule-book compliance engine.
+              </p>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button type="button" id="nc-back-step1" class="btn" ${running ? "disabled" : ""}>
+                Back
+              </button>
+              <button type="button" id="nc-run-check" class="btn btn-primary" ${running ? "disabled" : ""}>
+                ${running ? "Running Compliance Check..." : "Run Compliance Check"}
+              </button>
+            </div>
           </div>
         </div>
 
-        <div class="card-body" style="display:flex;flex-direction:column;gap:20px;">
-          <div>
-            <h3 style="margin:0 0 10px 0;font-size:15px;">BIM Element Summary</h3>
-            ${renderBimSummary(p.bim_summary)}
-          </div>
+        <div class="card">
+          <h3 class="card-title" style="margin-bottom:10px;">BIM Element Summary</h3>
+          ${renderBimSummary(p.bim_summary)}
+        </div>
 
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;">
+        <div class="card">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px;">
             <div>
-              <label for="nc-meta-project" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Project Name</label>
+              <label for="nc-meta-project" class="field-label" style="display:block;margin-bottom:4px;">Project Name</label>
               <input id="nc-meta-project" type="text" class="input" value="${escapeHtml(p.project_name || "Archicad BIM Project")}" style="width:100%;" />
             </div>
             <div>
-              <label for="nc-meta-drawing" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Model / Drawing No.</label>
+              <label for="nc-meta-drawing" class="field-label" style="display:block;margin-bottom:4px;">Model / Drawing No.</label>
               <input id="nc-meta-drawing" type="text" class="input" value="${escapeHtml(p.drawing_no || "BIM-MODEL")}" style="width:100%;" />
             </div>
             <div>
-              <label for="nc-meta-title" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Sheet / Model Title</label>
+              <label for="nc-meta-title" class="field-label" style="display:block;margin-bottom:4px;">Sheet / Model Title</label>
               <input id="nc-meta-title" type="text" class="input" value="${escapeHtml(p.sheet_title || "Archicad Live BIM")}" style="width:100%;" />
             </div>
             <div>
-              <label for="nc-meta-sheet-type" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Model Type</label>
+              <label for="nc-meta-sheet-type" class="field-label" style="display:block;margin-bottom:4px;">Model Type</label>
               <select id="nc-meta-sheet-type" class="input" style="width:100%;">
                 ${SHEET_TYPES.map(
                   (t) => `<option value="${escapeHtml(t.value)}">${escapeHtml(t.label)}</option>`
@@ -322,7 +356,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
               </select>
             </div>
             <div>
-              <label for="nc-meta-occupancy" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Occupancy Group</label>
+              <label for="nc-meta-occupancy" class="field-label" style="display:block;margin-bottom:4px;">Occupancy Group</label>
               <select id="nc-meta-occupancy" class="input" style="width:100%;">
                 ${OCCUPANCY_GROUPS.map(
                   (g) => `<option value="${escapeHtml(g.value)}">${escapeHtml(g.label)}</option>`
@@ -332,46 +366,53 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
           </div>
 
           <div>
-            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Active Rule Books</label>
+            <label class="field-label" style="display:block;margin-bottom:8px;">Active Rule Books</label>
             ${renderPackCheckboxes()}
           </div>
+        </div>
 
-          <div>
-            <h3 style="margin:0 0 10px 0;font-size:15px;">Compliance Parameters</h3>
-            <div style="overflow-x:auto;">
-              <table class="table" style="width:100%;border-collapse:collapse;">
-                <thead>
-                  <tr>
-                    <th style="text-align:left;padding:8px;">Parameter</th>
-                    <th style="text-align:left;padding:8px;">Value</th>
-                    <th style="text-align:left;padding:8px;">Unit</th>
-                    <th style="text-align:left;padding:8px;">Source</th>
+        <div class="card">
+          <h3 class="card-title" style="margin-bottom:10px;">Compliance Parameters</h3>
+          <div class="table-scroll-full">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Parameter</th>
+                  <th>Value</th>
+                  <th>Unit</th>
+                  <th>Source</th>
+                  <th>BIM Element / Location</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${editableParams
+                  .map((param) => {
+                    const hasVal = param.value !== "";
+                    const badgeCls = hasVal ? "badge-pass" : "badge-neutral";
+                    return `
+                  <tr class="nc-param-row" data-param="${escapeHtml(param.name)}">
+                    <td>
+                      <div style="font-weight:600;">${escapeHtml(param.label)}</div>
+                      <div class="path-code">${escapeHtml(param.name)}</div>
+                    </td>
+                    <td>
+                      <input
+                        type="text"
+                        class="input nc-param-val"
+                        value="${escapeHtml(param.value)}"
+                        placeholder="not set"
+                        style="width:120px;"
+                      />
+                    </td>
+                    <td class="muted">${escapeHtml(param.unit)}</td>
+                    <td><span class="badge ${badgeCls}">${escapeHtml(param.source)}</span></td>
+                    <td class="muted">${escapeHtml(param.location_label || "—")}</td>
                   </tr>
-                </thead>
-                <tbody>
-                  ${editableParams
-                    .map(
-                      (param) => `
-                    <tr class="nc-param-row" data-param="${escapeHtml(param.name)}">
-                      <td style="padding:8px;font-family:monospace;font-size:13px;">${escapeHtml(param.name)}</td>
-                      <td style="padding:8px;">
-                        <input
-                          type="text"
-                          class="input nc-param-val"
-                          value="${escapeHtml(param.value)}"
-                          placeholder="null"
-                          style="width:140px;"
-                        />
-                      </td>
-                      <td style="padding:8px;" class="muted">${escapeHtml(param.unit)}</td>
-                      <td style="padding:8px;" class="muted">${escapeHtml(param.source)}</td>
-                    </tr>
-                  `
-                    )
-                    .join("")}
-                </tbody>
-              </table>
-            </div>
+                `;
+                  })
+                  .join("")}
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -389,6 +430,23 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
       render();
     });
     root.querySelector("#nc-run-check")?.addEventListener("click", runComplianceCheck);
+
+    root.querySelectorAll(".nc-param-row").forEach((row) => {
+      const key = row.getAttribute("data-param");
+      const input = row.querySelector(".nc-param-val");
+      input?.addEventListener("input", () => {
+        const item = editableParams.find((p) => p.name === key);
+        if (item) item.value = input.value;
+      });
+    });
+
+    root.querySelectorAll(".nc-pack-chk").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        selectedPacks = Array.from(root.querySelectorAll(".nc-pack-chk:checked")).map(
+          (el) => el.value
+        );
+      });
+    });
   }
 
   function render() {

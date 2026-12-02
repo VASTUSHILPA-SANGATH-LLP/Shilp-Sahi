@@ -105,8 +105,12 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             wall_boxes_raw = acc.Get3DBoundingBoxes([w.elementId for w in walls])
             wall_boxes = [getattr(b, "boundingBox3D", b) for b in wall_boxes_raw if getattr(b, "boundingBox3D", b) is not None]
             if wall_boxes:
-                ground_z = min(b.zMin for b in wall_boxes)
-                gf_walls = [b for b in wall_boxes if b.zMin <= ground_z + 1.5] or wall_boxes
+                above_ground = [b.zMin for b in wall_boxes if b.zMin >= -0.3]
+                ground_z = min(above_ground) if above_ground else min(b.zMin for b in wall_boxes)
+                gf_walls = [
+                    b for b in wall_boxes
+                    if ground_z - 0.5 <= b.zMin <= ground_z + 2.0 and b.zMax >= ground_z + 1.0
+                ] or wall_boxes
                 min_x = min(b.xMin for b in gf_walls)
                 max_x = max(b.xMax for b in gf_walls)
                 min_y = min(b.yMin for b in gf_walls)
@@ -119,7 +123,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                     w = d.get("General_Width")
                     if db is None or not isinstance(w, (int, float)) or w < 0.9:
                         continue
-                    if db.zMin > ground_z + 1.5:
+                    if db.zMin < ground_z - 0.5 or db.zMin > ground_z + 2.0:
                         continue
                     cx = (db.xMin + db.xMax) / 2.0
                     cy = (db.yMin + db.yMax) / 2.0
