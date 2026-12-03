@@ -232,7 +232,7 @@ export function createResultsView(onOpenSource = null) {
           ${
             sel
               ? `
-                <div class="pane-header" style="margin-bottom:8px;">
+                <div class="pane-header">
                   <div>
                     <div class="clause-badges">
                       ${sel.issue_code ? `<span class="badge badge-fail">${escapeHtml(sel.issue_code)}</span>` : ""}
@@ -243,15 +243,15 @@ export function createResultsView(onOpenSource = null) {
                 </div>
                 ${
                   sel.location_label || sel.measured_value !== null
-                    ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
-                        <div class="card" style="padding:12px;margin:0;">
+                    ? `<div class="grid-2">
+                        <div class="card">
                           <div class="field-label">Measured vs Required</div>
                           <div style="font-size:15px;font-weight:700;margin-top:4px;">
                             ${escapeHtml(sel.measured_value !== null && sel.measured_value !== undefined ? `${sel.measured_value} ${sel.unit || ""}` : "—")}
                             <span class="muted" style="font-weight:400;font-size:13px;"> vs ${escapeHtml(sel.required_text || sel.required_value || "—")}</span>
                           </div>
                         </div>
-                        <div class="card" style="padding:12px;margin:0;">
+                        <div class="card">
                           <div class="field-label">Where to Fix in Archicad</div>
                           <div style="font-size:13px;font-weight:600;margin-top:4px;">${escapeHtml(sel.location_label || "—")}</div>
                         </div>
@@ -260,7 +260,7 @@ export function createResultsView(onOpenSource = null) {
                 }
                 ${
                   isBimRun
-                    ? `<div class="card" style="padding:12px;margin:0 0 12px 0;">
+                    ? `<div class="card" style="margin:0;">
                         <div class="field-label">What to Change</div>
                         <div style="font-size:13px;margin-top:4px;">${escapeHtml(sel.status === "PASS" ? "Compliant — no change required." : sel.remediation_note || sel.message || "Review this parameter in Archicad.")}</div>
                       </div>`
@@ -269,7 +269,7 @@ export function createResultsView(onOpenSource = null) {
                 ${
                   sel.status === "REVIEW_REQUIRED" || sel.status === "FAIL"
                     ? `
-                      <form id="res-signoff-form" class="search-form" style="margin-bottom:10px;">
+                      <form id="res-signoff-form" class="search-form" style="margin:0;">
                         <input type="text" id="res-signoff-note" class="input flex-1" style="height:32px;" placeholder="Add reviewer sign-off note..." value="${escapeHtml(sel.reviewer_signoff_note || "")}" />
                         <select id="res-signoff-status" class="input" style="height:32px;">
                           <option value="${escapeHtml(sel.status)}">Keep ${escapeHtml(formatStatus(sel.status))}</option>

@@ -3,7 +3,7 @@ import { apiFetch, showToast } from "./api.js?v=7";
 import { createSourceViewer } from "./source_viewer.js?v=6";
 import { createChecklistView } from "./checklist.js?v=6";
 import { createNewCheckView } from "./new_check.js?v=16";
-import { createResultsView } from "./results.js?v=11";
+import { createResultsView } from "./results.js?v=12";
 import { createRuleLibraryView } from "./rule_library.js?v=6";
 import { createReportsView } from "./reports.js?v=6";
 import { createSettingsView } from "./settings.js?v=6";
@@ -156,15 +156,19 @@ function renderHealth() {
   const rulesEl = document.getElementById("health-rules");
 
   if (!state.health) {
-    statusEl.textContent = "Offline";
-    statusEl.className = "status-pill status-warn";
-    ingestEl.textContent = "—";
-    rulesEl.textContent = "—";
+    if (statusEl) {
+      statusEl.textContent = "Offline";
+      statusEl.className = "status-pill status-warn";
+    }
+    if (ingestEl) ingestEl.textContent = "—";
+    if (rulesEl) rulesEl.textContent = "—";
     return;
   }
 
-  statusEl.textContent = state.health.status === "ok" ? "Online" : "Error";
-  statusEl.className = `status-pill ${state.health.status === "ok" ? "status-ok" : "status-warn"}`;
+  if (statusEl) {
+    statusEl.textContent = state.health.status === "ok" ? "Online" : "Error";
+    statusEl.className = `status-pill ${state.health.status === "ok" ? "status-ok" : "status-warn"}`;
+  }
   ingestEl.textContent = state.health.ingested
     ? `${state.health.ingest_meta?.clause_count?.toLocaleString() || ""} clauses`
     : "Pending Ingest";

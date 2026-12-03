@@ -376,14 +376,14 @@ html, body {
   min-height: 0;
   margin: 0;
 }
-.pane-left { padding: 12px; }
-.pane-right { padding: 14px 16px; }
+.pane-left { padding: 16px; gap: 12px; }
+.pane-right { padding: 16px; gap: var(--space-gap); overflow-y: auto; }
 .pane-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
+  gap: 12px;
+  margin-bottom: 0;
   flex-shrink: 0;
 }
 
