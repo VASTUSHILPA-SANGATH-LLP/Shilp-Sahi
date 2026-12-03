@@ -298,7 +298,7 @@ def _compute_parapet_height(
     walls_meta: list[dict[str, Any]],
     railings_meta: list[dict[str, Any]],
     stories: list[dict[str, Any]],
-) -> tuple[float | None, str, str]:
+) -> tuple[float | None, str, str, dict[str, Any] | None]:
     terrace_story = next((s for s in stories if any(rw in s["name"].lower() for rw in _TOP_ROOF_STOP_WORDS)), None)
     upper_slab_zs = sorted({round(b.zMax, 3) for b in major_slabs if b.zMax >= ground_z + 2.2})
     if terrace_story is not None:
@@ -345,7 +345,7 @@ def _compute_parapet_height(
     _scan_group(railing_boxes, railings_meta, is_railing=True)
 
     if not candidates:
-        return None, "", ""
+        return None, "", "", None
 
     top_only = [c for c in candidates if c[2]]
     pool = top_only if top_only else candidates
@@ -361,7 +361,8 @@ def _compute_parapet_height(
     sample = next((c for c in matching if c[0] == final_h), matching[0])
     loc = _fmt_loc(sample[3], sample[5], sample[4], f"{len(pool)} segment(s)")
     how = f"Dominant upper-slab Wall/Railing height (0.65-1.65 m) weighted by perimeter length across {len(pool)} segment(s)"
-    return final_h, loc, how
+    fbox = _compact_box(sample[4], sample[3], {"story": sample[5]}) if sample[4] is not None else None
+    return final_h, loc, how, fbox
 
 
 def _has_open_cardinal_ray(cx: float, cy: float, bldg_walls: list[Any]) -> bool:
@@ -695,7 +696,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             bh_how = f"3D Bounding Box max(zMax) - max(0, min(zMin)) across {len(walls_meta)} Walls, {len(slabs_meta)} Slabs, {len(roofs_meta)} Roofs (top at z={round(top_b.zMax, 3)}m)"
 
     floor_to_floor_height_m, f2f_loc, f2f_how, story_spans = _compute_floor_to_floor(stories, major_slabs)
-    parapet_height_m, parapet_loc, parapet_how = _compute_parapet_height(
+    parapet_height_m, parapet_loc, parapet_how, parapet_box = _compute_parapet_height(
         wall_boxes, railing_boxes, major_slabs, ground_z, walls_meta, railings_meta, non_template_stories
     )
 
@@ -914,7 +915,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             parapet_height_m,
             parapet_loc,
             parapet_how,
-            None,
+            parapet_box,
         ),
     }
 

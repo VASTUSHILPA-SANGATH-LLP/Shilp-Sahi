@@ -751,14 +751,26 @@ def _export_bim_annotated_pdf(
 
                 story_faults: list[tuple[sqlite3.Row, dict[str, Any]]] = []
                 for fr in flagged_rows:
+                    bobj = None
                     braw = fr["bbox_json"]
-                    if not braw:
-                        continue
-                    try:
-                        bobj = json.loads(braw)
-                    except Exception:
-                        continue
-                    if not isinstance(bobj, dict) or "xMin" not in bobj:
+                    if braw:
+                        try:
+                            parsed_b = json.loads(braw)
+                            if isinstance(parsed_b, dict) and "xMin" in parsed_b:
+                                bobj = parsed_b
+                        except Exception:
+                            pass
+                    # Fallback: extract Story and (X, Y) coordinates from location_label if bbox_json is absent
+                    if bobj is None and fr["location_label"]:
+                        loc_txt = str(fr["location_label"])
+                        m_st = re.search(r"Story:\s*([^·]+)", loc_txt)
+                        m_xy = re.search(r"\((-?\d+(?:\.\d+)?)m,\s*(-?\d+(?:\.\d+)?)m\)", loc_txt)
+                        if m_xy:
+                            cx_f, cy_f = float(m_xy.group(1)), float(m_xy.group(2))
+                            st_f = m_st.group(1).strip() if m_st else sname
+                            eid_f = loc_txt.split("·")[0].strip() if "·" in loc_txt else ""
+                            bobj = {"xMin": cx_f - 0.6, "xMax": cx_f + 0.6, "yMin": cy_f - 0.6, "yMax": cy_f + 0.6, "story": st_f, "eid": eid_f}
+                    if bobj is None:
                         continue
                     fstory = str(bobj.get("story") or "").strip().lower()
                     if fstory and fstory != sname.lower():
@@ -805,7 +817,7 @@ def _export_bim_annotated_pdf(
                 target_h = min(450.0, max(240.0, plan_w * (span_y / span_x) + 52.0))
                 plan_rect = fitz.Rect(32.0, 76.0, 32.0 + plan_w, 76.0 + target_h)
                 page.draw_rect(plan_rect, color=_BIM_PALETTE["frame"], fill=None, width=0.5)
-                _draw_story_viewport(page, sp, vb, plan_rect, story_faults, label_openings=True)
+                _draw_story_viewport(page, sp, vb, plan_rect, story_faults, label_openings=False)
 
                 # Full-width Issue Summary Table below the plan (localized + project-wide findings)
                 ty = plan_rect.y1 + 18.0
@@ -843,7 +855,7 @@ def _export_bim_annotated_pdf(
                 dpage.insert_text((32, 48), f"Story: {sp.get('name')} | Element: {fr['location_label'] or bobj.get('eid')} | Measured: {fr['measured_value']} {fr['unit'] or ''} vs Required: {fr['required_text']}", fontsize=9, fontname="helv", color=(0.20, 0.25, 0.32))
                 drect = fitz.Rect(32.0, 66.0, 1159.0, 792.0)
                 dpage.draw_rect(drect, color=(0.82, 0.85, 0.90), fill=None, width=0.6)
-                _draw_story_viewport(dpage, sp, z_bounds, drect, [(fr, bobj)], label_openings=True)
+                _draw_story_viewport(dpage, sp, z_bounds, drect, [(fr, bobj)], label_openings=False)
 
             out_path.write_bytes(doc.tobytes())
         finally:
