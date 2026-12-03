@@ -371,15 +371,12 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
             <div>
               <h2 class="card-title" style="font-size:18px;">Review Extracted BIM Parameters &amp; Architect Inputs</h2>
               <p class="card-desc">
-                Verify auto-extracted BIM measurements (with exact extraction logic &amp; element locations), enter Male/Female population and site data, then run compliance.
+                Verify auto-extracted BIM measurements (with exact extraction logic &amp; element locations), enter Male/Female population and site data, then run compliance at the bottom.
               </p>
             </div>
             <div style="display:flex;gap:8px;">
               <button type="button" id="nc-back-step1" class="btn" ${running ? "disabled" : ""}>
                 Back
-              </button>
-              <button type="button" id="nc-run-check" class="btn btn-primary" ${running ? "disabled" : ""}>
-                ${running ? "Running Compliance Check..." : "Run Compliance Check"}
               </button>
             </div>
           </div>
@@ -476,6 +473,20 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
             </table>
           </div>
         </div>
+
+        <div class="card compact-banner">
+          <div class="pane-header" style="margin:0;border:0;padding:0;">
+            <span class="muted" style="font-size:13px;">Ready to evaluate against selected rule books.</span>
+            <div style="display:flex;gap:8px;">
+              <button type="button" id="nc-back-step1-bottom" class="btn" ${running ? "disabled" : ""}>
+                Back
+              </button>
+              <button type="button" id="nc-run-check" class="btn btn-primary" ${running ? "disabled" : ""}>
+                ${running ? "Running Compliance Check..." : "Run Compliance Check"}
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     `;
   }
@@ -486,10 +497,12 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
     root.querySelector("#nc-open-rules")?.addEventListener("click", () => {
       if (typeof onOpenRules === "function") onOpenRules();
     });
-    root.querySelector("#nc-back-step1")?.addEventListener("click", () => {
+    const goBack = () => {
       step = 1;
       render();
-    });
+    };
+    root.querySelector("#nc-back-step1")?.addEventListener("click", goBack);
+    root.querySelector("#nc-back-step1-bottom")?.addEventListener("click", goBack);
     root.querySelector("#nc-run-check")?.addEventListener("click", runComplianceCheck);
 
     root.querySelectorAll(".nc-param-row").forEach((row) => {
