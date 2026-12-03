@@ -70,11 +70,17 @@ def _unpack_bbox(raw_box: Any) -> Any:
 def _elem_id(row: dict[str, Any]) -> str:
     for k in ("General_ElementID", "IdAndCategories_ElementID"):
         v = row.get(k)
-        if v:
+        if v and str(v).strip().lower() not in ("empty", "none", "n/a", "-", "null"):
             return str(v).strip()
     for k, v in row.items():
-        if "elementid" in k.lower() and v:
+        if "elementid" in k.lower() and v and str(v).strip().lower() not in ("empty", "none", "n/a", "-", "null"):
             return str(v).strip()
+    lib = str(row.get("IdAndCategories_LibraryPartName") or "").strip()
+    if lib:
+        return lib[:14]
+    w = row.get("General_Width")
+    if isinstance(w, (int, float)) and w > 0:
+        return f"W-{int(round(w * 1000))}"
     return ""
 
 
@@ -939,27 +945,42 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         z_lo = st["level"] - 0.15
         z_hi = (plan_stories_list[idx_s + 1]["level"] - 0.15) if idx_s + 1 < len(plan_stories_list) else (st["level"] + 4.5)
 
-        def _collect_story(rows: list[dict[str, Any]], bmap: dict[str, Any], limit: int = 500) -> list[dict[str, Any]]:
+        def _collect_story(rows: list[dict[str, Any]], bmap: dict[str, Any], limit: int = 500, merge_overlap: bool = False) -> list[dict[str, Any]]:
             out: list[dict[str, Any]] = []
             seen_boxes: set[tuple[float, float, float, float]] = set()
+            kept_raw: list[tuple[float, float, float, float]] = []
             for r in rows:
                 b = bmap.get(r["guid"])
                 if b is None or not _in_cluster(b):
                     continue
                 if abs(b.xMax - b.xMin) < 0.01 and abs(b.yMax - b.yMin) < 0.01:
                     continue
-                # Z-range overlap so multi-story walls, stairs, curtain walls appear on every story touched
                 if b.zMax >= z_lo and b.zMin <= z_hi:
                     sig = (round(b.xMin, 2), round(b.yMin, 2), round(b.xMax, 2), round(b.yMax, 2))
                     if sig in seen_boxes:
                         continue
+                    if merge_overlap:
+                        area_b = max(1e-6, (b.xMax - b.xMin) * (b.yMax - b.yMin))
+                        dup_overlap = False
+                        for kx0, ky0, kx1, ky1 in kept_raw:
+                            ix0, iy0 = max(b.xMin, kx0), max(b.yMin, ky0)
+                            ix1, iy1 = min(b.xMax, kx1), min(b.yMax, ky1)
+                            if ix1 > ix0 and iy1 > iy0:
+                                inter = (ix1 - ix0) * (iy1 - iy0)
+                                min_a = min(area_b, max(1e-6, (kx1 - kx0) * (ky1 - ky0)))
+                                if inter / min_a >= 0.90:
+                                    dup_overlap = True
+                                    break
+                        if dup_overlap:
+                            continue
                     seen_boxes.add(sig)
+                    kept_raw.append((b.xMin, b.yMin, b.xMax, b.yMax))
                     out.append(_compact_box(b, _elem_id(r)))
                     if len(out) >= limit:
                         break
             return out
 
-        s_walls = _collect_story(walls_meta, wall_boxes_map, 600)
+        s_walls = _collect_story(walls_meta, wall_boxes_map, 600, merge_overlap=True)
         s_cw = _collect_story(cw_meta, cw_boxes_map, 200)
         s_cols = _collect_story(col_meta, col_boxes_map, 250)
         s_beams = _collect_story(beam_meta, beam_boxes_map, 250)

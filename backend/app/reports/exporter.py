@@ -604,18 +604,33 @@ def _export_bim_annotated_pdf(
                 for rl in (sp.get("railings") or []):
                     if _in_v(rl):
                         page.draw_rect(_tx(rl), color=(0.50, 0.25, 0.72), fill=None, width=0.9, oc=oc_stairs)
+                placed_labels: list[tuple[float, float, str]] = []
+
+                def _draw_opening_label(rect_op: fitz.Rect, text_id: str, col_txt: tuple[float, float, float]) -> None:
+                    if not label_openings or not text_id or max(rect_op.width, rect_op.height) < 12.0:
+                        return
+                    lbl = str(text_id)[:10]
+                    lx = rect_op.x0
+                    ly = rect_op.y0 - 2.5 if rect_op.y0 - 11.0 >= plan_rect.y0 else rect_op.y1 + 8.5
+                    for px, py, pl in placed_labels:
+                        if pl == lbl and abs(px - lx) < 20.0 and abs(py - ly) < 16.0:
+                            return
+                    placed_labels.append((lx, ly, lbl))
+                    tw = max(14.0, len(lbl) * 3.8 + 4.0)
+                    halo = fitz.Rect(lx - 1.5, ly - 7.0, lx + tw, ly + 1.5)
+                    page.draw_rect(halo, color=None, fill=(1.0, 1.0, 1.0), fill_opacity=0.88, oc=oc_openings)
+                    page.insert_text((lx, ly), lbl, fontsize=6.0, fontname="helv", color=col_txt, oc=oc_openings)
+
                 for winb in (sp.get("windows") or []):
                     if _in_v(winb):
                         wr = _tx(winb)
                         page.draw_rect(wr, color=(0.05, 0.58, 0.55), fill=None, width=1.0, oc=oc_openings)
-                        if label_openings and winb.get("eid") and max(wr.width, wr.height) >= 14.0:
-                            page.insert_text((wr.x0, max(plan_rect.y0 + 8, wr.y0 - 2)), str(winb["eid"])[:8], fontsize=6.0, fontname="helv", color=(0.04, 0.45, 0.43), oc=oc_openings)
+                        _draw_opening_label(wr, winb.get("eid", ""), (0.04, 0.45, 0.43))
                 for db in (sp.get("doors") or []):
                     if _in_v(db):
                         dr = _tx(db)
                         page.draw_rect(dr, color=(0.15, 0.40, 0.85), fill=(0.88, 0.93, 1.0), width=1.0, oc=oc_openings)
-                        if label_openings and db.get("eid") and max(dr.width, dr.height) >= 12.0:
-                            page.insert_text((dr.x0, max(plan_rect.y0 + 8, dr.y0 - 2)), str(db["eid"])[:8], fontsize=6.0, fontname="helv", color=(0.10, 0.30, 0.70), oc=oc_openings)
+                        _draw_opening_label(dr, db.get("eid", ""), (0.10, 0.30, 0.70))
 
                 # Leader-line callouts for faults
                 red = (0.86, 0.12, 0.12)
@@ -625,7 +640,6 @@ def _export_bim_annotated_pdf(
                     r = _tx(bobj)
                     hl = fitz.Rect(r.x0 - 6, r.y0 - 6, r.x1 + 6, r.y1 + 6)
                     page.draw_rect(hl, color=red, width=2.2, fill=None, oc=oc_faults)
-                    # Offset callout label outside element
                     dy_off = -26.0 - (idx_f % 3) * 18.0
                     lx = min(plan_rect.x1 - 95.0, max(plan_rect.x0 + 4.0, hl.x0 + 14.0))
                     ly = max(plan_rect.y0 + 16.0, hl.y0 + dy_off)
@@ -637,20 +651,27 @@ def _export_bim_annotated_pdf(
                     page.draw_rect(tr, color=red, fill=red, width=0.5, oc=oc_faults)
                     page.insert_text((tr.x0 + 4.0, tr.y1 - 3.5), tag, fontsize=8.0, fontname="helv", color=(1.0, 1.0, 1.0), oc=oc_faults)
 
-                # Scale bar & North arrow
+                # Scale bar (bottom-left) & real North arrow (inside top-right of plan frame)
                 bar_m = 10.0 if span_x >= 25.0 else 2.0
                 bar_px = bar_m * scale
-                bx = plan_rect.x0 + 10.0
-                by = plan_rect.y1 + 18.0
+                bx = plan_rect.x0 + 14.0
+                by = plan_rect.y1 - 12.0
                 page.draw_line(fitz.Point(bx, by), fitz.Point(bx + bar_px, by), color=(0.15, 0.20, 0.28), width=1.8)
                 page.draw_line(fitz.Point(bx, by - 4), fitz.Point(bx, by + 4), color=(0.15, 0.20, 0.28), width=1.2)
                 page.draw_line(fitz.Point(bx + bar_px, by - 4), fitz.Point(bx + bar_px, by + 4), color=(0.15, 0.20, 0.28), width=1.2)
                 page.insert_text((bx + bar_px + 6, by + 3), f"{int(bar_m)} m", fontsize=8.5, fontname="helv", color=(0.15, 0.20, 0.28))
-                nx, ny = plan_rect.x1 - 24.0, by - 2.0
-                page.draw_line(fitz.Point(nx, ny + 8), fitz.Point(nx, ny - 10), color=(0.15, 0.20, 0.28), width=1.6)
-                page.insert_text((nx - 3.5, ny - 13), "N", fontsize=8.5, fontname="helv", color=(0.15, 0.20, 0.28))
+
+                nx, ny = plan_rect.x1 - 24.0, plan_rect.y0 + 30.0
+                page.draw_line(fitz.Point(nx, ny + 12), fitz.Point(nx, ny - 10), color=(0.15, 0.20, 0.28), width=1.6)
+                page.draw_line(fitz.Point(nx, ny - 10), fitz.Point(nx - 4.5, ny - 2), color=(0.15, 0.20, 0.28), width=1.6)
+                page.draw_line(fitz.Point(nx, ny - 10), fitz.Point(nx + 4.5, ny - 2), color=(0.15, 0.20, 0.28), width=1.6)
+                page.insert_text((nx - 3.5, ny - 14), "N", fontsize=9.0, fontname="helv", color=(0.15, 0.20, 0.28))
 
             detail_targets: list[tuple[dict[str, Any], sqlite3.Row, dict[str, Any]]] = []
+            no_box_count = sum(
+                1 for fr in flagged_rows
+                if not fr["bbox_json"] or "xMin" not in str(fr["bbox_json"])
+            )
             for sp in story_plans:
                 sname = str(sp.get("name") or "STORY")
                 walls = sp.get("walls") or []
@@ -681,45 +702,58 @@ def _export_bim_annotated_pdf(
                     detail_targets.append((sp, fr, bobj))
 
                 page = doc.new_page(width=1191.0, height=842.0)  # A3 landscape
-                page.insert_text((32, 32), f"Shilp Sahi BIM Plan — {sname} (El. {sp.get('level', 0)} m)", fontsize=14, fontname="helv", color=(0.06, 0.09, 0.16))
-                page.insert_text((32, 48), f"Project: {run_row['project_name']} | Run: {run_id} | Extent: {round(vb[1]-vb[0], 1)}m x {round(vb[3]-vb[2], 1)}m", fontsize=8.5, fontname="helv", color=(0.35, 0.42, 0.52))
+                page.insert_text((32, 30), f"Shilp Sahi BIM Plan — {sname} (El. {sp.get('level', 0)} m)", fontsize=14, fontname="helv", color=(0.06, 0.09, 0.16))
+                page.insert_text((32, 46), f"Project: {run_row['project_name']} | Run: {run_id} | Extent: {round(vb[1]-vb[0], 1)}m x {round(vb[3]-vb[2], 1)}m | Findings: {len(flagged_rows)} total, {len(story_faults)} on this story, {no_box_count} without element_box", fontsize=8.5, fontname="helv", color=(0.35, 0.42, 0.52))
 
-                plan_rect = fitz.Rect(32.0, 66.0, 845.0, 792.0)
+                # Single horizontal legend strip showing only non-zero layers with counts
+                legend_candidates = [
+                    ("Walls", len(walls), (0.38, 0.44, 0.52)),
+                    ("Curtain Walls", len(sp.get("curtain_walls") or []), (0.02, 0.52, 0.78)),
+                    ("Columns", len(sp.get("columns") or []), (0.12, 0.16, 0.22)),
+                    ("Stairs", len(sp.get("stairs") or []), (0.85, 0.50, 0.05)),
+                    ("Morphs", len(sp.get("morphs") or []), (0.75, 0.48, 0.08)),
+                    ("Railings", len(sp.get("railings") or []), (0.50, 0.25, 0.72)),
+                    ("Doors", len(doors), (0.15, 0.40, 0.85)),
+                    ("Windows", len(sp.get("windows") or []), (0.05, 0.58, 0.55)),
+                    ("Faults", len(story_faults), (0.86, 0.12, 0.12)),
+                ]
+                lx_cursor = 32.0
+                for lname, lcnt, lcol in legend_candidates:
+                    if lcnt <= 0:
+                        continue
+                    page.draw_rect(fitz.Rect(lx_cursor, 57, lx_cursor + 11, 66), color=lcol, fill=lcol, width=0.5)
+                    ltxt = f"{lname} ({lcnt})"
+                    page.insert_text((lx_cursor + 15, 65), ltxt, fontsize=8.0, fontname="helv", color=(0.15, 0.20, 0.28))
+                    lx_cursor += max(72.0, len(ltxt) * 4.7 + 26.0)
+
+                # Full-width plan frame sized proportionally to building aspect ratio
+                plan_w = 1127.0
+                span_x = max(1.0, vb[1] - vb[0])
+                span_y = max(1.0, vb[3] - vb[2])
+                target_h = min(460.0, max(240.0, plan_w * (span_y / span_x) + 56.0))
+                plan_rect = fitz.Rect(32.0, 76.0, 32.0 + plan_w, 76.0 + target_h)
                 page.draw_rect(plan_rect, color=(0.82, 0.85, 0.90), fill=None, width=0.6)
                 _draw_story_viewport(page, sp, vb, plan_rect, story_faults, label_openings=True)
 
-                # Right sidebar: Legend + Story Issues Table
-                sx = 862.0
-                page.insert_text((sx, 78), "LEGEND", fontsize=10, fontname="helv", color=(0.06, 0.09, 0.16))
-                legend_items = [
-                    ("Walls", (0.38, 0.44, 0.52)),
-                    ("Curtain Walls", (0.02, 0.52, 0.78)),
-                    ("Columns", (0.12, 0.16, 0.22)),
-                    ("Stairs / Morphs", (0.85, 0.50, 0.05)),
-                    ("Railings", (0.50, 0.25, 0.72)),
-                    ("Doors (ID)", (0.15, 0.40, 0.85)),
-                    ("Windows (ID)", (0.05, 0.58, 0.55)),
-                    ("FAIL / Issue", (0.86, 0.12, 0.12)),
-                ]
-                ly = 92.0
-                for lname, lcol in legend_items:
-                    page.draw_rect(fitz.Rect(sx, ly - 7, sx + 14, ly + 2), color=lcol, fill=lcol, width=0.6)
-                    page.insert_text((sx + 20, ly), lname, fontsize=8.5, fontname="helv", color=(0.15, 0.20, 0.28))
-                    ly += 15.0
-                page.insert_text((sx, ly + 4), "Note: Slab cutouts are not exposed by Archicad JSON API.", fontsize=7.0, fontname="helv", color=(0.45, 0.50, 0.58))
-
-                iy = ly + 28.0
-                page.insert_text((sx, iy), f"ISSUES ON {sname} ({len(story_faults)})", fontsize=10, fontname="helv", color=(0.06, 0.09, 0.16))
-                iy += 14.0
+                # Full-width Issue Summary Table below the plan
+                ty = plan_rect.y1 + 18.0
+                page.insert_text((32, ty), f"ISSUES ON {sname} — {len(story_faults)} localized | {no_box_count} project-wide/non-element", fontsize=10, fontname="helv", color=(0.06, 0.09, 0.16))
+                ty += 12.0
                 if not story_faults:
-                    page.insert_text((sx, iy), "No localized element faults on this story.", fontsize=8.0, fontname="helv", color=(0.40, 0.45, 0.55))
-                for fr, bobj in story_faults[:12]:
-                    card = fitz.Rect(sx, iy, 1160.0, iy + 52.0)
-                    page.draw_rect(card, color=(0.95, 0.75, 0.75), fill=(0.99, 0.96, 0.96), width=0.8)
-                    page.insert_text((sx + 6, iy + 13), f"{fr['issue_code'] or 'ISS'} — {str(fr['rule_title'])[:38]}", fontsize=8.5, fontname="helv", color=(0.72, 0.10, 0.10))
-                    page.insert_text((sx + 6, iy + 27), f"Measured: {fr['measured_value']} {fr['unit'] or ''} | Req: {fr['required_text']}", fontsize=7.8, fontname="helv", color=(0.15, 0.20, 0.28))
-                    page.insert_text((sx + 6, iy + 41), f"Loc: {str(fr['location_label'] or bobj.get('eid') or '')[:46]}", fontsize=7.5, fontname="helv", color=(0.35, 0.42, 0.52))
-                    iy += 58.0
+                    page.insert_text((32, ty + 8), "No localized element faults on this story.", fontsize=8.5, fontname="helv", color=(0.40, 0.45, 0.55))
+                else:
+                    for fr, bobj in story_faults[:5]:
+                        if ty + 28.0 > 812.0:
+                            break
+                        row_r = fitz.Rect(32.0, ty, 1159.0, ty + 26.0)
+                        page.draw_rect(row_r, color=(0.95, 0.75, 0.75), fill=(0.99, 0.96, 0.96), width=0.7)
+                        page.insert_text((40, ty + 16), f"{fr['issue_code'] or 'ISS'}", fontsize=8.5, fontname="helv", color=(0.72, 0.10, 0.10))
+                        page.insert_text((95, ty + 16), f"{str(fr['rule_title'])[:42]}", fontsize=8.2, fontname="helv", color=(0.06, 0.09, 0.16))
+                        page.insert_text((380, ty + 16), f"Meas: {fr['measured_value']} {fr['unit'] or ''} | Req: {fr['required_text']}", fontsize=8.0, fontname="helv", color=(0.15, 0.20, 0.28))
+                        page.insert_text((670, ty + 16), f"Loc: {str(fr['location_label'] or bobj.get('eid') or '')[:64]}", fontsize=7.8, fontname="helv", color=(0.35, 0.42, 0.52))
+                        ty += 30.0
+
+                page.insert_text((32, 826), "Note: Archicad JSON API provides 3D bounding boxes; slab void cutouts and door swing arcs are not exposed.", fontsize=7.5, fontname="helv", color=(0.45, 0.50, 0.58))
 
             # Zoomed detail pages for localized faults (+/- 8m around failing element)
             for sp, fr, bobj in detail_targets[:4]:
