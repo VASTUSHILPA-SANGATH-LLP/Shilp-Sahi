@@ -632,14 +632,14 @@ def _export_bim_annotated_pdf(
                             continue
                         pts = [_tx_pt(x, y) for x, y in poly.exterior.coords]
                         if len(pts) >= 3:
-                            shape.draw_polyline(pts, closePath=True)
+                            shape.draw_polyline(pts)
                             has_poly = True
                             for interior in poly.interiors:
                                 hpts = [_tx_pt(x, y) for x, y in interior.coords]
                                 if len(hpts) >= 3:
-                                    shape.draw_polyline(hpts, closePath=True)
+                                    shape.draw_polyline(hpts)
                     if has_poly:
-                        shape.finish(color=None, fill=_BIM_PALETTE["wall"], fill_opacity=dim_op, width=0, even_odd=True)
+                        shape.finish(color=None, fill=_BIM_PALETTE["wall"], fill_opacity=dim_op, width=0, closePath=True, even_odd=True)
                         shape.commit(oc=oc_walls)
                 for ww in wrap_walls:
                     page.draw_rect(_tx(ww, 0.0), color=_BIM_PALETTE["wall"], fill=None, width=1.4, oc=oc_walls)
