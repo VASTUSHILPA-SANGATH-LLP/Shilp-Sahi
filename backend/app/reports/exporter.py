@@ -625,12 +625,22 @@ def _export_bim_annotated_pdf(
                 if wall_geoms:
                     merged = unary_union(wall_geoms)
                     polys = list(merged.geoms) if hasattr(merged, "geoms") else [merged]
+                    shape = page.new_shape()
+                    has_poly = False
                     for poly in polys:
                         if poly.geom_type != "Polygon":
                             continue
                         pts = [_tx_pt(x, y) for x, y in poly.exterior.coords]
                         if len(pts) >= 3:
-                            page.draw_polyline(pts, color=None, fill=_BIM_PALETTE["wall"], fill_opacity=dim_op, width=0, closePath=True, oc=oc_walls)
+                            shape.draw_polyline(pts, closePath=True)
+                            has_poly = True
+                            for interior in poly.interiors:
+                                hpts = [_tx_pt(x, y) for x, y in interior.coords]
+                                if len(hpts) >= 3:
+                                    shape.draw_polyline(hpts, closePath=True)
+                    if has_poly:
+                        shape.finish(color=None, fill=_BIM_PALETTE["wall"], fill_opacity=dim_op, width=0, even_odd=True)
+                        shape.commit(oc=oc_walls)
                 for ww in wrap_walls:
                     page.draw_rect(_tx(ww, 0.0), color=_BIM_PALETTE["wall"], fill=None, width=1.4, oc=oc_walls)
 
