@@ -103,6 +103,8 @@ export function createResultsView(onOpenSource = null) {
   }
 
   function render(root) {
+    const prevListScroll = root.querySelector(".results-list")?.scrollTop || 0;
+    const prevWinY = window.scrollY;
     if (rState.loading && !rState.runDetail) {
       root.innerHTML = `<div class="card"><div class="empty-state">Loading compliance check results...</div></div>`;
       return;
@@ -380,6 +382,10 @@ export function createResultsView(onOpenSource = null) {
       stepZoom(1);
       render(root);
     });
+
+    const listEl = root.querySelector(".results-list");
+    if (listEl && prevListScroll > 0) listEl.scrollTop = prevListScroll;
+    if (prevWinY > 0) window.scrollTo(0, prevWinY);
   }
 
   return {
