@@ -97,16 +97,74 @@ def _story_for_z(z: float | None, stories: list[dict[str, Any]]) -> str:
     return best["name"]
 
 
-def _fmt_loc(eid: str, story: str, bb: Any = None, fallback: str = "") -> str:
+def _wing_label(bb: Any, ref_bounds: tuple[float, float, float, float] | None) -> str:
+    if bb is None or ref_bounds is None:
+        return ""
+    min_x, max_x, min_y, max_y = ref_bounds
+    dx = max(1.0, max_x - min_x)
+    dy = max(1.0, max_y - min_y)
+    cx = (bb.xMin + bb.xMax) / 2.0
+    cy = (bb.yMin + bb.yMax) / 2.0
+    rx = (cx - min_x) / dx
+    ry = (cy - min_y) / dy
+    ns = "south" if ry < 0.33 else ("north" if ry > 0.67 else "central")
+    ew = "west" if rx < 0.33 else ("east" if rx > 0.67 else "central")
+    if ns == "central" and ew == "central":
+        return "central core"
+    if ns == "central":
+        return f"{ew} wing"
+    if ew == "central":
+        return f"{ns} side"
+    return f"{ns}-{ew} corner"
+
+
+def _connected_cluster_bounds(boxes: list[Any], seed_boxes: list[Any] | None = None, gap_m: float = 12.0) -> tuple[float, float, float, float] | None:
+    """Grow a connected building footprint around the densest Door/Wall core without fixed grid sizes."""
+    valid = [b for b in boxes if b is not None]
+    if not valid:
+        return None
+    seeds = [b for b in (seed_boxes or valid) if b is not None] or valid
+    # Pick seed element with highest neighbor count within 20m
+    best_seed = seeds[0]
+    best_cnt = -1
+    for cand in seeds[:250]:
+        cx = (cand.xMin + cand.xMax) / 2.0
+        cy = (cand.yMin + cand.yMax) / 2.0
+        cnt = sum(
+            1 for o in seeds
+            if abs((o.xMin + o.xMax) / 2.0 - cx) <= 20.0 and abs((o.yMin + o.yMax) / 2.0 - cy) <= 20.0
+        )
+        if cnt > best_cnt:
+            best_cnt = cnt
+            best_seed = cand
+
+    bx0, bx1, by0, by1 = best_seed.xMin, best_seed.xMax, best_seed.yMin, best_seed.yMax
+    changed = True
+    while changed:
+        changed = False
+        for b in valid:
+            if b.xMax >= bx0 - gap_m and b.xMin <= bx1 + gap_m and b.yMax >= by0 - gap_m and b.yMin <= by1 + gap_m:
+                nx0, nx1 = min(bx0, b.xMin), max(bx1, b.xMax)
+                ny0, ny1 = min(by0, b.yMin), max(by1, b.yMax)
+                if (nx0, nx1, ny0, ny1) != (bx0, bx1, by0, by1):
+                    bx0, bx1, by0, by1 = nx0, nx1, ny0, ny1
+                    changed = True
+    return bx0, bx1, by0, by1
+
+
+def _fmt_loc(eid: str, story: str, bb: Any = None, fallback: str = "", ref_bounds: tuple[float, float, float, float] | None = None) -> str:
     parts: list[str] = []
     if eid:
         parts.append(eid)
     if story:
         parts.append(f"Story: {story}")
+    wing = _wing_label(bb, ref_bounds)
+    if wing:
+        parts.append(wing)
     if bb is not None:
         cx = round((bb.xMin + bb.xMax) / 2.0, 2)
         cy = round((bb.yMin + bb.yMax) / 2.0, 2)
-        parts.append(f"Loc: ({cx}m, {cy}m)")
+        parts.append(f"({cx}m, {cy}m)")
     return " · ".join(parts) if parts else fallback
 
 
@@ -503,6 +561,19 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
     slabs_all = _get_elements("Slab", common_meta_props)
     roofs_all = _get_elements("Roof", common_meta_props)
     railings_all = _get_elements("Railing", common_meta_props)
+    curtain_walls_all = _get_elements("CurtainWall", common_meta_props)
+    columns_all = _get_elements("Column", common_meta_props)
+    beams_all = _get_elements("Beam", common_meta_props)
+    morphs_all = _get_elements("Morph", common_meta_props)
+
+    tapir_details_available = False
+    if hasattr(acc, "IsAddOnCommandAvailable") and hasattr(conn, "types"):
+        try:
+            tapir_details_available = bool(
+                acc.IsAddOnCommandAvailable(conn.types.AddOnCommandId("TapirCommand", "GetDetailsOfElements"))
+            )
+        except Exception:
+            tapir_details_available = False
 
     def _get_boxes_map(rows: list[dict[str, Any]]) -> dict[str, Any]:
         if not rows or not hasattr(acc, "Get3DBoundingBoxes"):
@@ -522,6 +593,10 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
     roof_boxes_map = _get_boxes_map(roofs_all)
     railing_boxes_map = _get_boxes_map(railings_all)
     zone_boxes_map = _get_boxes_map(zones_all)
+    cw_boxes_map = _get_boxes_map(curtain_walls_all)
+    col_boxes_map = _get_boxes_map(columns_all)
+    beam_boxes_map = _get_boxes_map(beams_all)
+    morph_boxes_map = _get_boxes_map(morphs_all)
 
     def _filter_non_template(rows: list[dict[str, Any]], bmap: dict[str, Any]) -> list[dict[str, Any]]:
         return [
@@ -538,6 +613,28 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
     slabs_meta = _filter_non_template(slabs_all, slab_boxes_map)
     roofs_meta = _filter_non_template(roofs_all, roof_boxes_map)
     railings_meta = _filter_non_template(railings_all, railing_boxes_map)
+    cw_meta = _filter_non_template(curtain_walls_all, cw_boxes_map)
+    col_meta = _filter_non_template(columns_all, col_boxes_map)
+    beam_meta = _filter_non_template(beams_all, beam_boxes_map)
+    morph_meta = _filter_non_template(morphs_all, morph_boxes_map)
+
+    logger.info(
+        "Archicad BIM raw->filtered counts: Tapir=%s Wall=%d->%d CW=%d->%d Col=%d->%d Beam=%d->%d Slab=%d->%d Stair=%d->%d Railing=%d->%d Morph=%d->%d Door=%d->%d Win=%d->%d Zone=%d->%d",
+        tapir_details_available,
+        len(walls_all), len(walls_meta),
+        len(curtain_walls_all), len(cw_meta),
+        len(columns_all), len(col_meta),
+        len(beams_all), len(beam_meta),
+        len(slabs_all), len(slabs_meta),
+        len(stairs_all), len(stairs),
+        len(railings_all), len(railings_meta),
+        len(morphs_all), len(morph_meta),
+        len(doors_all), len(doors),
+        len(windows_all), len(windows),
+        len(zones_all), len(zones),
+    )
+    if not stairs:
+        logger.warning("Archicad Stair elements returned 0 (check Morphs/Slabs for stair core).")
 
     wall_boxes = [wall_boxes_map.get(r["guid"]) for r in walls_meta]
     slab_boxes = [slab_boxes_map.get(r["guid"]) for r in slabs_meta]
@@ -818,42 +915,77 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             "element_box": fbox,
         }
 
-    # Build compact per-story 2D plan geometry for visual red-annotated PDF export
+    # Build compact per-story 2D plan geometry using Z-range overlap and connected-footprint clustering
     plan_stories_list = non_template_stories or [{"name": "GROUND FLOOR", "level": ground_z, "number": 0}]
+    cluster_bounds = _connected_cluster_bounds(
+        valid_wall_boxes + [door_boxes_map.get(d["guid"]) for d in doors],
+        [door_boxes_map.get(d["guid"]) for d in doors] or valid_wall_boxes,
+        gap_m=12.0,
+    )
+    if cluster_bounds:
+        cb_x0, cb_x1, cb_y0, cb_y1 = cluster_bounds
+        logger.info("Archicad connected cluster extent: %.1fm x %.1fm", cb_x1 - cb_x0, cb_y1 - cb_y0)
+
+    def _in_cluster(bb: Any) -> bool:
+        if bb is None or cluster_bounds is None:
+            return True
+        x0, x1, y0, y1 = cluster_bounds
+        return bb.xMax >= x0 - 2.0 and bb.xMin <= x1 + 2.0 and bb.yMax >= y0 - 2.0 and bb.yMin <= y1 + 2.0
+
     story_plans: list[dict[str, Any]] = []
     for idx_s, st in enumerate(plan_stories_list):
         if any(aw in st["name"].lower() for aw in _ABOVE_TERRACE_WORDS):
             continue
-        z_lo = st["level"] - 0.5
-        z_hi = (plan_stories_list[idx_s + 1]["level"] - 0.2) if idx_s + 1 < len(plan_stories_list) else (st["level"] + 4.0)
+        z_lo = st["level"] - 0.15
+        z_hi = (plan_stories_list[idx_s + 1]["level"] - 0.15) if idx_s + 1 < len(plan_stories_list) else (st["level"] + 4.5)
 
-        def _collect_story(rows: list[dict[str, Any]], bmap: dict[str, Any], limit: int = 400) -> list[dict[str, Any]]:
+        def _collect_story(rows: list[dict[str, Any]], bmap: dict[str, Any], limit: int = 500) -> list[dict[str, Any]]:
             out: list[dict[str, Any]] = []
+            seen_boxes: set[tuple[float, float, float, float]] = set()
             for r in rows:
                 b = bmap.get(r["guid"])
-                if b is None:
+                if b is None or not _in_cluster(b):
                     continue
-                if z_lo <= b.zMin <= z_hi:
+                if abs(b.xMax - b.xMin) < 0.01 and abs(b.yMax - b.yMin) < 0.01:
+                    continue
+                # Z-range overlap so multi-story walls, stairs, curtain walls appear on every story touched
+                if b.zMax >= z_lo and b.zMin <= z_hi:
+                    sig = (round(b.xMin, 2), round(b.yMin, 2), round(b.xMax, 2), round(b.yMax, 2))
+                    if sig in seen_boxes:
+                        continue
+                    seen_boxes.add(sig)
                     out.append(_compact_box(b, _elem_id(r)))
                     if len(out) >= limit:
                         break
             return out
 
-        s_walls = _collect_story(walls_meta, wall_boxes_map, 500)
+        s_walls = _collect_story(walls_meta, wall_boxes_map, 600)
+        s_cw = _collect_story(cw_meta, cw_boxes_map, 200)
+        s_cols = _collect_story(col_meta, col_boxes_map, 250)
+        s_beams = _collect_story(beam_meta, beam_boxes_map, 250)
         s_slabs = _collect_story(slabs_meta, slab_boxes_map, 100)
-        s_doors = _collect_story(doors, door_boxes_map, 200)
-        s_wins = _collect_story(windows, window_boxes_map, 200)
-        s_stairs = _collect_story(stairs, stair_boxes_map, 50)
-        if s_walls or s_slabs or s_doors:
+        s_doors = _collect_story(doors, door_boxes_map, 250)
+        s_wins = _collect_story(windows, window_boxes_map, 250)
+        s_stairs = _collect_story(stairs, stair_boxes_map, 80)
+        s_railings = _collect_story(railings_meta, railing_boxes_map, 150)
+        s_morphs = _collect_story(morph_meta, morph_boxes_map, 150)
+
+        if s_walls or s_slabs or s_doors or s_cw:
             story_plans.append(
                 {
                     "name": st["name"],
                     "level": st["level"],
+                    "bounds": list(cluster_bounds) if cluster_bounds else None,
                     "walls": s_walls,
+                    "curtain_walls": s_cw,
+                    "columns": s_cols,
+                    "beams": s_beams,
                     "slabs": s_slabs,
                     "doors": s_doors,
                     "windows": s_wins,
                     "stairs": s_stairs,
+                    "railings": s_railings,
+                    "morphs": s_morphs,
                 }
             )
 

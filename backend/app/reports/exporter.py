@@ -516,7 +516,226 @@ def _export_bim_annotated_pdf(
             story.draw(dev, None)
             writer.end_page()
         writer.close()
-        out_path.write_bytes(bio.getvalue())
+
+        story_plans = bim_plan.get("stories") or []
+        if not story_plans:
+            out_path.write_bytes(bio.getvalue())
+            return out_path
+
+        doc = fitz.open(stream=bio.getvalue(), filetype="pdf")
+        try:
+            # PDF Optional Content Groups (Layers) for CAD-style toggling
+            oc_walls = doc.add_ocg("Walls & Slabs", on=True)
+            oc_cw_cols = doc.add_ocg("Curtain Walls, Columns & Beams", on=True)
+            oc_openings = doc.add_ocg("Doors & Windows", on=True)
+            oc_stairs = doc.add_ocg("Stairs, Morphs & Railings", on=True)
+            oc_faults = doc.add_ocg("Fault Annotations", on=True)
+
+            def _dense_cluster(boxes: list[dict[str, Any]], seeds: list[dict[str, Any]] | None = None) -> tuple[float, float, float, float]:
+                seed_pool = seeds if seeds else boxes
+                best = seed_pool[0]
+                best_cnt = -1
+                for c in seed_pool[:200]:
+                    cx = (c["xMin"] + c["xMax"]) / 2.0
+                    cy = (c["yMin"] + c["yMax"]) / 2.0
+                    cnt = sum(1 for o in seed_pool if abs((o["xMin"] + o["xMax"]) / 2.0 - cx) <= 20.0 and abs((o["yMin"] + o["yMax"]) / 2.0 - cy) <= 20.0)
+                    if cnt > best_cnt:
+                        best_cnt = cnt
+                        best = c
+                bx0, bx1, by0, by1 = best["xMin"], best["xMax"], best["yMin"], best["yMax"]
+                changed = True
+                while changed:
+                    changed = False
+                    for b in boxes:
+                        if b["xMax"] >= bx0 - 12.0 and b["xMin"] <= bx1 + 12.0 and b["yMax"] >= by0 - 12.0 and b["yMin"] <= by1 + 12.0:
+                            nx0, nx1 = min(bx0, b["xMin"]), max(bx1, b["xMax"])
+                            ny0, ny1 = min(by0, b["yMin"]), max(by1, b["yMax"])
+                            if (nx0, nx1, ny0, ny1) != (bx0, bx1, by0, by1):
+                                bx0, bx1, by0, by1 = nx0, nx1, ny0, ny1
+                                changed = True
+                return bx0, bx1, by0, by1
+
+            def _draw_story_viewport(
+                page: fitz.Page,
+                sp: dict[str, Any],
+                view_bounds: tuple[float, float, float, float],
+                plan_rect: fitz.Rect,
+                story_faults: list[tuple[sqlite3.Row, dict[str, Any]]],
+                label_openings: bool = True,
+            ) -> None:
+                min_x, max_x, min_y, max_y = view_bounds
+                span_x = max(1.0, max_x - min_x)
+                span_y = max(1.0, max_y - min_y)
+                scale = min(plan_rect.width / span_x, plan_rect.height / span_y)
+                ox = plan_rect.x0 + (plan_rect.width - span_x * scale) / 2.0
+                oy = plan_rect.y0 + (plan_rect.height - span_y * scale) / 2.0
+
+                def _tx(b: dict[str, Any]) -> fitz.Rect:
+                    x0 = ox + (b["xMin"] - min_x) * scale
+                    x1 = ox + (b["xMax"] - min_x) * scale
+                    y0 = oy + (max_y - b["yMax"]) * scale
+                    y1 = oy + (max_y - b["yMin"]) * scale
+                    return fitz.Rect(x0, y0, max(x0 + 1.5, x1), max(y0 + 1.5, y1))
+
+                def _in_v(b: dict[str, Any]) -> bool:
+                    return b["xMax"] >= min_x - 2.0 and b["xMin"] <= max_x + 2.0 and b["yMax"] >= min_y - 2.0 and b["yMin"] <= max_y + 2.0
+
+                for sb in (sp.get("slabs") or []):
+                    if _in_v(sb):
+                        page.draw_rect(_tx(sb), color=(0.82, 0.85, 0.90), fill=(0.96, 0.97, 0.99), width=0.5, oc=oc_walls)
+                for wb in (sp.get("walls") or []):
+                    if _in_v(wb):
+                        page.draw_rect(_tx(wb), color=(0.20, 0.25, 0.32), fill=(0.38, 0.44, 0.52), width=0.5, oc=oc_walls)
+                for bm in (sp.get("beams") or []):
+                    if _in_v(bm):
+                        page.draw_rect(_tx(bm), color=(0.55, 0.60, 0.68), fill=None, width=0.5, dashes="[3 2]", oc=oc_cw_cols)
+                for cw in (sp.get("curtain_walls") or []):
+                    if _in_v(cw):
+                        page.draw_rect(_tx(cw), color=(0.02, 0.52, 0.78), fill=(0.88, 0.96, 1.0), width=1.1, oc=oc_cw_cols)
+                for col in (sp.get("columns") or []):
+                    if _in_v(col):
+                        page.draw_rect(_tx(col), color=(0.12, 0.16, 0.22), fill=(0.12, 0.16, 0.22), width=0.8, oc=oc_cw_cols)
+                for mp in (sp.get("morphs") or []):
+                    if _in_v(mp):
+                        page.draw_rect(_tx(mp), color=(0.75, 0.48, 0.08), fill=(0.99, 0.95, 0.85), width=0.8, oc=oc_stairs)
+                for stb in (sp.get("stairs") or []):
+                    if _in_v(stb):
+                        page.draw_rect(_tx(stb), color=(0.85, 0.50, 0.05), fill=(0.99, 0.92, 0.72), width=1.1, oc=oc_stairs)
+                for rl in (sp.get("railings") or []):
+                    if _in_v(rl):
+                        page.draw_rect(_tx(rl), color=(0.50, 0.25, 0.72), fill=None, width=0.9, oc=oc_stairs)
+                for winb in (sp.get("windows") or []):
+                    if _in_v(winb):
+                        wr = _tx(winb)
+                        page.draw_rect(wr, color=(0.05, 0.58, 0.55), fill=None, width=1.0, oc=oc_openings)
+                        if label_openings and winb.get("eid") and max(wr.width, wr.height) >= 14.0:
+                            page.insert_text((wr.x0, max(plan_rect.y0 + 8, wr.y0 - 2)), str(winb["eid"])[:8], fontsize=6.0, fontname="helv", color=(0.04, 0.45, 0.43), oc=oc_openings)
+                for db in (sp.get("doors") or []):
+                    if _in_v(db):
+                        dr = _tx(db)
+                        page.draw_rect(dr, color=(0.15, 0.40, 0.85), fill=(0.88, 0.93, 1.0), width=1.0, oc=oc_openings)
+                        if label_openings and db.get("eid") and max(dr.width, dr.height) >= 12.0:
+                            page.insert_text((dr.x0, max(plan_rect.y0 + 8, dr.y0 - 2)), str(db["eid"])[:8], fontsize=6.0, fontname="helv", color=(0.10, 0.30, 0.70), oc=oc_openings)
+
+                # Leader-line callouts for faults
+                red = (0.86, 0.12, 0.12)
+                for idx_f, (fr, bobj) in enumerate(story_faults):
+                    if not _in_v(bobj):
+                        continue
+                    r = _tx(bobj)
+                    hl = fitz.Rect(r.x0 - 6, r.y0 - 6, r.x1 + 6, r.y1 + 6)
+                    page.draw_rect(hl, color=red, width=2.2, fill=None, oc=oc_faults)
+                    # Offset callout label outside element
+                    dy_off = -26.0 - (idx_f % 3) * 18.0
+                    lx = min(plan_rect.x1 - 95.0, max(plan_rect.x0 + 4.0, hl.x0 + 14.0))
+                    ly = max(plan_rect.y0 + 16.0, hl.y0 + dy_off)
+                    if ly > hl.y0 - 10.0 and ly < hl.y1 + 10.0:
+                        ly = min(plan_rect.y1 - 16.0, hl.y1 + 22.0)
+                    page.draw_line(fitz.Point((hl.x0 + hl.x1) / 2.0, hl.y0), fitz.Point(lx + 18.0, ly + 8.0), color=red, width=1.3, oc=oc_faults)
+                    tag = f"{fr['issue_code'] or 'ISS'}: {bobj.get('eid') or ''}".strip(": ")
+                    tr = fitz.Rect(lx, ly - 7.0, lx + max(64.0, len(tag) * 5.4 + 10.0), ly + 8.0)
+                    page.draw_rect(tr, color=red, fill=red, width=0.5, oc=oc_faults)
+                    page.insert_text((tr.x0 + 4.0, tr.y1 - 3.5), tag, fontsize=8.0, fontname="helv", color=(1.0, 1.0, 1.0), oc=oc_faults)
+
+                # Scale bar & North arrow
+                bar_m = 10.0 if span_x >= 25.0 else 2.0
+                bar_px = bar_m * scale
+                bx = plan_rect.x0 + 10.0
+                by = plan_rect.y1 + 18.0
+                page.draw_line(fitz.Point(bx, by), fitz.Point(bx + bar_px, by), color=(0.15, 0.20, 0.28), width=1.8)
+                page.draw_line(fitz.Point(bx, by - 4), fitz.Point(bx, by + 4), color=(0.15, 0.20, 0.28), width=1.2)
+                page.draw_line(fitz.Point(bx + bar_px, by - 4), fitz.Point(bx + bar_px, by + 4), color=(0.15, 0.20, 0.28), width=1.2)
+                page.insert_text((bx + bar_px + 6, by + 3), f"{int(bar_m)} m", fontsize=8.5, fontname="helv", color=(0.15, 0.20, 0.28))
+                nx, ny = plan_rect.x1 - 24.0, by - 2.0
+                page.draw_line(fitz.Point(nx, ny + 8), fitz.Point(nx, ny - 10), color=(0.15, 0.20, 0.28), width=1.6)
+                page.insert_text((nx - 3.5, ny - 13), "N", fontsize=8.5, fontname="helv", color=(0.15, 0.20, 0.28))
+
+            detail_targets: list[tuple[dict[str, Any], sqlite3.Row, dict[str, Any]]] = []
+            for sp in story_plans:
+                sname = str(sp.get("name") or "STORY")
+                walls = sp.get("walls") or []
+                doors = sp.get("doors") or []
+                core = walls or (sp.get("slabs") or []) or doors
+                if not core:
+                    continue
+                if sp.get("bounds") and len(sp["bounds"]) == 4:
+                    vb = tuple(float(x) for x in sp["bounds"])
+                else:
+                    vb = _dense_cluster(core, doors or walls)
+
+                story_faults: list[tuple[sqlite3.Row, dict[str, Any]]] = []
+                for fr in flagged_rows:
+                    braw = fr["bbox_json"]
+                    if not braw:
+                        continue
+                    try:
+                        bobj = json.loads(braw)
+                    except Exception:
+                        continue
+                    if not isinstance(bobj, dict) or "xMin" not in bobj:
+                        continue
+                    fstory = str(bobj.get("story") or "").strip().lower()
+                    if fstory and fstory != sname.lower():
+                        continue
+                    story_faults.append((fr, bobj))
+                    detail_targets.append((sp, fr, bobj))
+
+                page = doc.new_page(width=1191.0, height=842.0)  # A3 landscape
+                page.insert_text((32, 32), f"Shilp Sahi BIM Plan — {sname} (El. {sp.get('level', 0)} m)", fontsize=14, fontname="helv", color=(0.06, 0.09, 0.16))
+                page.insert_text((32, 48), f"Project: {run_row['project_name']} | Run: {run_id} | Extent: {round(vb[1]-vb[0], 1)}m x {round(vb[3]-vb[2], 1)}m", fontsize=8.5, fontname="helv", color=(0.35, 0.42, 0.52))
+
+                plan_rect = fitz.Rect(32.0, 66.0, 845.0, 792.0)
+                page.draw_rect(plan_rect, color=(0.82, 0.85, 0.90), fill=None, width=0.6)
+                _draw_story_viewport(page, sp, vb, plan_rect, story_faults, label_openings=True)
+
+                # Right sidebar: Legend + Story Issues Table
+                sx = 862.0
+                page.insert_text((sx, 78), "LEGEND", fontsize=10, fontname="helv", color=(0.06, 0.09, 0.16))
+                legend_items = [
+                    ("Walls", (0.38, 0.44, 0.52)),
+                    ("Curtain Walls", (0.02, 0.52, 0.78)),
+                    ("Columns", (0.12, 0.16, 0.22)),
+                    ("Stairs / Morphs", (0.85, 0.50, 0.05)),
+                    ("Railings", (0.50, 0.25, 0.72)),
+                    ("Doors (ID)", (0.15, 0.40, 0.85)),
+                    ("Windows (ID)", (0.05, 0.58, 0.55)),
+                    ("FAIL / Issue", (0.86, 0.12, 0.12)),
+                ]
+                ly = 92.0
+                for lname, lcol in legend_items:
+                    page.draw_rect(fitz.Rect(sx, ly - 7, sx + 14, ly + 2), color=lcol, fill=lcol, width=0.6)
+                    page.insert_text((sx + 20, ly), lname, fontsize=8.5, fontname="helv", color=(0.15, 0.20, 0.28))
+                    ly += 15.0
+                page.insert_text((sx, ly + 4), "Note: Slab cutouts are not exposed by Archicad JSON API.", fontsize=7.0, fontname="helv", color=(0.45, 0.50, 0.58))
+
+                iy = ly + 28.0
+                page.insert_text((sx, iy), f"ISSUES ON {sname} ({len(story_faults)})", fontsize=10, fontname="helv", color=(0.06, 0.09, 0.16))
+                iy += 14.0
+                if not story_faults:
+                    page.insert_text((sx, iy), "No localized element faults on this story.", fontsize=8.0, fontname="helv", color=(0.40, 0.45, 0.55))
+                for fr, bobj in story_faults[:12]:
+                    card = fitz.Rect(sx, iy, 1160.0, iy + 52.0)
+                    page.draw_rect(card, color=(0.95, 0.75, 0.75), fill=(0.99, 0.96, 0.96), width=0.8)
+                    page.insert_text((sx + 6, iy + 13), f"{fr['issue_code'] or 'ISS'} — {str(fr['rule_title'])[:38]}", fontsize=8.5, fontname="helv", color=(0.72, 0.10, 0.10))
+                    page.insert_text((sx + 6, iy + 27), f"Measured: {fr['measured_value']} {fr['unit'] or ''} | Req: {fr['required_text']}", fontsize=7.8, fontname="helv", color=(0.15, 0.20, 0.28))
+                    page.insert_text((sx + 6, iy + 41), f"Loc: {str(fr['location_label'] or bobj.get('eid') or '')[:46]}", fontsize=7.5, fontname="helv", color=(0.35, 0.42, 0.52))
+                    iy += 58.0
+
+            # Zoomed detail pages for localized faults (+/- 8m around failing element)
+            for sp, fr, bobj in detail_targets[:4]:
+                cx = (bobj["xMin"] + bobj["xMax"]) / 2.0
+                cy = (bobj["yMin"] + bobj["yMax"]) / 2.0
+                z_bounds = (cx - 8.0, cx + 8.0, cy - 8.0, cy + 8.0)
+                dpage = doc.new_page(width=1191.0, height=842.0)
+                dpage.insert_text((32, 32), f"Fault Detail Zoom — {fr['issue_code'] or 'ISS'}: {fr['rule_title']}", fontsize=14, fontname="helv", color=(0.72, 0.10, 0.10))
+                dpage.insert_text((32, 48), f"Story: {sp.get('name')} | Element: {fr['location_label'] or bobj.get('eid')} | Measured: {fr['measured_value']} {fr['unit'] or ''} vs Required: {fr['required_text']}", fontsize=9, fontname="helv", color=(0.20, 0.25, 0.32))
+                drect = fitz.Rect(32.0, 66.0, 1159.0, 792.0)
+                dpage.draw_rect(drect, color=(0.82, 0.85, 0.90), fill=None, width=0.6)
+                _draw_story_viewport(dpage, sp, z_bounds, drect, [(fr, bobj)], label_openings=True)
+
+            out_path.write_bytes(doc.tobytes())
+        finally:
+            doc.close()
 
     return out_path
 
