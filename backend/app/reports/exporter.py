@@ -440,6 +440,15 @@ def _export_bim_annotated_pdf(
     female_pop = attrs.get("female_population")
     pop_str = f"Male: {male_pop or 0}, Female: {female_pop or 0}" if (male_pop or female_pop) else "Not specified"
 
+    flagged_rows = [r for r in finding_rows if r["status"] in ("FAIL", "REVIEW_REQUIRED")]
+    action_html_rows = "".join(
+        f"<tr style='background:#fef2f2;'><td><b style='color:#b91c1c;'>{html_esc.escape(str(r['issue_code'] or '—'))}</b></td>"
+        f"<td><b>{html_esc.escape(str(r['rule_title']))}</b><br/><span style='color:#64748b;'>{html_esc.escape(str(r['remediation_note'] or ''))}</span></td>"
+        f"<td><b style='color:#b91c1c;'>{html_esc.escape(str(r['measured_value'] if r['measured_value'] is not None else '—'))} {html_esc.escape(str(r['unit'] or ''))}</b></td>"
+        f"<td><b>{html_esc.escape(str(r['required_text'] or ''))}</b></td>"
+        f"<td>{html_esc.escape(str(r['location_label'] or '—'))}</td></tr>"
+        for r in flagged_rows
+    )
     stories_rows = "".join(
         f"<tr><td>{html_esc.escape(str(s.get('number', '')))}</td>"
         f"<td>{html_esc.escape(str(s.get('name', '')))}</td>"
@@ -472,7 +481,7 @@ def _export_bim_annotated_pdf(
       .meta {{ margin: 0 0 2pt 0; }}
       .rule {{ border-bottom: 1pt solid #cbd5e1; margin: 5pt 0 8pt 0; }}
       table {{ width: 100%; border-collapse: collapse; margin: 3pt 0 7pt 0; font-size: 8pt; }}
-      th, td {{ border: 0.6pt solid #cbd5e1; padding: 3pt 5pt; text-align: left; vertical-align: top; }}
+      th, td {{ border: 0.6pt solid #cbd5e1; padding: 3.5pt 5pt; text-align: left; vertical-align: top; }}
       th {{ background-color: #f8fafc; font-weight: bold; color: #0f172a; }}
     </style>
     <h1>Shilp Sahi &mdash; Archicad BIM Compliance Audit</h1>
@@ -481,10 +490,11 @@ def _export_bim_annotated_pdf(
     <p class="meta"><b>Rule Books:</b> {html_esc.escape(pack_labels)}</p>
     <p class="meta"><b>Summary:</b> Pass: {counts.get('PASS', 0)} &nbsp;|&nbsp; Fail: {counts.get('FAIL', 0)} &nbsp;|&nbsp; Review: {counts.get('REVIEW_REQUIRED', 0)} &nbsp;|&nbsp; Missing: {counts.get('INSUFFICIENT_DATA', 0)} &nbsp;|&nbsp; N/A: {counts.get('NOT_APPLICABLE', 0)}</p>
     <div class="rule"></div>
-    {"<h2>1. Story Levels</h2><table><tr><th>#</th><th>Story Name</th><th>Elevation</th></tr>" + stories_rows + "</table>" if stories_rows else ""}
-    <h2>2. Extracted BIM Parameters &amp; Method</h2>
+    {"<h2>1. Required Changes (Where to Fix in Archicad)</h2><table><tr><th>Issue</th><th>Rule &amp; What to Change</th><th>Measured</th><th>Required</th><th>Exact Element / Story / Location</th></tr>" + action_html_rows + "</table>" if action_html_rows else ""}
+    {"<h2>2. Story Levels</h2><table><tr><th>#</th><th>Story Name</th><th>Elevation</th></tr>" + stories_rows + "</table>" if stories_rows else ""}
+    <h2>3. Extracted BIM Parameters &amp; Method</h2>
     <table><tr><th>Parameter</th><th>Value</th><th>How It Was Found</th><th>Limiting Element / Story</th></tr>{param_rows}</table>
-    <h2>3. Compliance Findings</h2>
+    <h2>4. Full Compliance Findings</h2>
     <table><tr><th>Issue</th><th>Status</th><th>Rule</th><th>Measured</th><th>Required</th><th>Fault Location</th></tr>{finding_html_rows}</table>
     """
 
@@ -494,9 +504,6 @@ def _export_bim_annotated_pdf(
     out_path = target_dir / f"marked_{dwg_slug}_{run_id}.pdf"
 
     with _PDF_GEN_LOCK:
-        if out_path.is_file() and out_path.stat().st_size > 0:
-            return out_path
-
         bio = io.BytesIO()
         mediabox = fitz.paper_rect("a4")
         where = mediabox + (38, 34, -38, -34)
@@ -509,90 +516,7 @@ def _export_bim_annotated_pdf(
             story.draw(dev, None)
             writer.end_page()
         writer.close()
-
-        # Append 2D vector floor plans per story with red fault annotations
-        story_plans = bim_plan.get("stories") or []
-        flagged = [r for r in finding_rows if r["status"] in ("FAIL", "REVIEW_REQUIRED")]
-
-        if story_plans:
-            doc = fitz.open(stream=bio.getvalue(), filetype="pdf")
-            try:
-                for sp in story_plans:
-                    page = doc.new_page(width=1191.0, height=842.0)  # A3 landscape
-                    sname = str(sp.get("name") or "STORY")
-                    slevel = sp.get("level", 0.0)
-                    page.insert_text((36, 36), f"Shilp Sahi BIM Plan — {sname} (Elevation: {slevel} m)", fontsize=14, fontname="helv", color=(0.06, 0.09, 0.16))
-                    page.insert_text((36, 54), f"Project: {run_row['project_name']} | Run: {run_id} | Red boxes indicate FAIL / REVIEW_REQUIRED elements", fontsize=9, fontname="helv", color=(0.35, 0.42, 0.52))
-
-                    all_boxes = (
-                        (sp.get("slabs") or [])
-                        + (sp.get("walls") or [])
-                        + (sp.get("doors") or [])
-                        + (sp.get("windows") or [])
-                        + (sp.get("stairs") or [])
-                    )
-                    if not all_boxes:
-                        continue
-                    min_x = min(b["xMin"] for b in all_boxes)
-                    max_x = max(b["xMax"] for b in all_boxes)
-                    min_y = min(b["yMin"] for b in all_boxes)
-                    max_y = max(b["yMax"] for b in all_boxes)
-                    span_x = max(1.0, max_x - min_x)
-                    span_y = max(1.0, max_y - min_y)
-
-                    pad_l, pad_t, pad_r, pad_b = 50.0, 80.0, 50.0, 60.0
-                    draw_w = 1191.0 - pad_l - pad_r
-                    draw_h = 842.0 - pad_t - pad_b
-                    scale = min(draw_w / span_x, draw_h / span_y)
-                    ox = pad_l + (draw_w - span_x * scale) / 2.0
-                    oy = pad_t + (draw_h - span_y * scale) / 2.0
-
-                    def _tx(b: dict[str, Any]) -> fitz.Rect:
-                        x0 = ox + (b["xMin"] - min_x) * scale
-                        x1 = ox + (b["xMax"] - min_x) * scale
-                        y0 = oy + (max_y - b["yMax"]) * scale
-                        y1 = oy + (max_y - b["yMin"]) * scale
-                        return fitz.Rect(x0, y0, max(x0 + 2.0, x1), max(y0 + 2.0, y1))
-
-                    for sb in (sp.get("slabs") or []):
-                        page.draw_rect(_tx(sb), color=(0.82, 0.85, 0.90), fill=(0.96, 0.97, 0.99), width=0.5)
-                    for wb in (sp.get("walls") or []):
-                        page.draw_rect(_tx(wb), color=(0.25, 0.30, 0.38), fill=(0.45, 0.50, 0.58), width=0.6)
-                    for st_b in (sp.get("stairs") or []):
-                        page.draw_rect(_tx(st_b), color=(0.85, 0.55, 0.10), fill=(0.99, 0.94, 0.80), width=1.0)
-                    for win_b in (sp.get("windows") or []):
-                        page.draw_rect(_tx(win_b), color=(0.05, 0.58, 0.55), fill=None, width=1.1)
-                    for d_b in (sp.get("doors") or []):
-                        page.draw_rect(_tx(d_b), color=(0.15, 0.40, 0.85), fill=(0.88, 0.93, 1.0), width=1.0)
-
-                    red = (0.86, 0.12, 0.12)
-                    for fr in flagged:
-                        braw = fr["bbox_json"]
-                        if not braw:
-                            continue
-                        try:
-                            bobj = json.loads(braw)
-                        except Exception:
-                            continue
-                        if not isinstance(bobj, dict) or "xMin" not in bobj:
-                            continue
-                        fstory = str(bobj.get("story") or "").strip().lower()
-                        if fstory and fstory != sname.lower():
-                            continue
-                        rect = _tx(bobj)
-                        pad_r_px = 6.0
-                        hl = fitz.Rect(rect.x0 - pad_r_px, rect.y0 - pad_r_px, rect.x1 + pad_r_px, rect.y1 + pad_r_px)
-                        page.draw_rect(hl, color=red, width=2.2, fill=None)
-                        tag = f"{fr['issue_code'] or 'ISS'}: {bobj.get('eid') or ''}".strip(": ")
-                        tag_rect = fitz.Rect(hl.x0, max(62.0, hl.y0 - 15.0), hl.x0 + max(58.0, len(tag) * 5.8 + 8.0), max(76.0, hl.y0 - 1.0))
-                        page.draw_rect(tag_rect, color=red, fill=red, width=0.5)
-                        page.insert_text((tag_rect.x0 + 4.0, tag_rect.y1 - 3.5), tag, fontsize=8.5, fontname="helv", color=(1.0, 1.0, 1.0))
-
-                out_path.write_bytes(doc.tobytes())
-            finally:
-                doc.close()
-        else:
-            out_path.write_bytes(bio.getvalue())
+        out_path.write_bytes(bio.getvalue())
 
     return out_path
 

@@ -127,8 +127,9 @@ export function createResultsView(onOpenSource = null) {
     const list = rawList.filter((f) => rState.showNotExpected || f.missing_reason !== "NOT_EXPECTED_ON_SHEET");
     const sel = allFindings.find((f) => f.id === rState.selectedFindingId) || list[0] || null;
     const isBimRun = d?.file_type === "archicad_bim";
-    const pageNum = rState.previewPage || (isBimRun ? 2 : sel?.page_number || 1);
-    const hasPdf = Boolean(d?.working_pdf_path) || isBimRun;
+    const pageNum = rState.previewPage || sel?.page_number || 1;
+    const hasWorkingPdf = Boolean(d?.working_pdf_path);
+    const hasDownloadPdf = hasWorkingPdf || isBimRun;
 
     root.innerHTML = `
       <div class="card compact-banner">
@@ -147,8 +148,8 @@ export function createResultsView(onOpenSource = null) {
           <div class="page-nav">
             <a class="btn btn-sm" href="/api/reports/${encodeURIComponent(rState.selectedRunId)}/excel" target="_blank">Download Excel (.xlsx)</a>
             ${
-              hasPdf
-                ? `<a class="btn btn-primary btn-sm" href="/api/reports/${encodeURIComponent(rState.selectedRunId)}/pdf" target="_blank">Download Marked PDF (.pdf)</a>`
+              hasDownloadPdf
+                ? `<a class="btn btn-primary btn-sm" href="/api/reports/${encodeURIComponent(rState.selectedRunId)}/pdf" target="_blank">Download Audit PDF (.pdf)</a>`
                 : ""
             }
           </div>
@@ -240,9 +241,26 @@ export function createResultsView(onOpenSource = null) {
                 </div>
                 ${
                   sel.location_label || sel.measured_value !== null
-                    ? `<div class="dropzone" style="margin-bottom:10px;padding:10px 12px;font-size:12.5px;">
-                        <div><strong>Fault Location:</strong> ${escapeHtml(sel.location_label || "—")}</div>
-                        <div style="margin-top:3px;"><strong>Measured:</strong> ${escapeHtml(sel.measured_value !== null && sel.measured_value !== undefined ? `${sel.measured_value} ${sel.unit || ""}` : "—")} &nbsp;|&nbsp; <strong>Required:</strong> ${escapeHtml(sel.required_text || sel.required_value || "—")}</div>
+                    ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+                        <div class="card" style="padding:12px;margin:0;">
+                          <div class="field-label">Measured vs Required</div>
+                          <div style="font-size:15px;font-weight:700;margin-top:4px;">
+                            ${escapeHtml(sel.measured_value !== null && sel.measured_value !== undefined ? `${sel.measured_value} ${sel.unit || ""}` : "—")}
+                            <span class="muted" style="font-weight:400;font-size:13px;"> vs ${escapeHtml(sel.required_text || sel.required_value || "—")}</span>
+                          </div>
+                        </div>
+                        <div class="card" style="padding:12px;margin:0;">
+                          <div class="field-label">Where to Fix in Archicad</div>
+                          <div style="font-size:13px;font-weight:600;margin-top:4px;">${escapeHtml(sel.location_label || "—")}</div>
+                        </div>
+                      </div>`
+                    : ""
+                }
+                ${
+                  isBimRun
+                    ? `<div class="card" style="padding:12px;margin:0 0 12px 0;">
+                        <div class="field-label">What to Change</div>
+                        <div style="font-size:13px;margin-top:4px;">${escapeHtml(sel.status === "PASS" ? "Compliant — no change required." : sel.remediation_note || sel.message || "Review this parameter in Archicad.")}</div>
                       </div>`
                     : ""
                 }
@@ -264,32 +282,32 @@ export function createResultsView(onOpenSource = null) {
               `
               : ""
           }
-          <div class="pdf-frame">
-            <div class="page-viewer-bar">
-              <div class="meta-inline">
-                <strong>Annotated Drawing Preview</strong>
-                <button type="button" class="zoom-btn" id="res-page-prev">Prev</button>
-                <span>Page ${pageNum}</span>
-                <button type="button" class="zoom-btn" id="res-page-next">Next</button>
-              </div>
-              <div class="zoom-controls">
-                <button type="button" class="zoom-btn" id="res-zoom-out">-</button>
-                <button type="button" class="zoom-btn ${rState.zoomMode === "fit" ? "is-active" : ""}" data-res-zoom="fit">Fit Width</button>
-                <button type="button" class="zoom-btn ${rState.zoomMode === 100 ? "is-active" : ""}" data-res-zoom="100">100%</button>
-                <button type="button" class="zoom-btn ${rState.zoomMode === 140 ? "is-active" : ""}" data-res-zoom="140">140%</button>
-                <button type="button" class="zoom-btn" id="res-zoom-in">+</button>
-              </div>
-            </div>
-            <div class="pdf-image-wrap">
-              ${
-                hasPdf
-                  ? `<div class="pdf-stage" style="${stageWidthStyle()}">
-                      <img src="/api/reports/${encodeURIComponent(rState.selectedRunId)}/page/${pageNum}/image?dpi=150" alt="Annotated Drawing" class="pdf-page-img" onerror="this.parentElement.innerHTML='<div class=&quot;empty-state&quot;>Page ${pageNum} not available. Click Prev or download the PDF above.</div>';" />
-                    </div>`
-                  : `<div class="empty-state">No PDF preview available for this run (Excel-only run). Download the Excel report above.</div>`
-              }
-            </div>
-          </div>
+          ${
+            hasWorkingPdf
+              ? `<div class="pdf-frame">
+                  <div class="page-viewer-bar">
+                    <div class="meta-inline">
+                      <strong>Annotated Drawing Preview</strong>
+                      <button type="button" class="zoom-btn" id="res-page-prev">Prev</button>
+                      <span>Page ${pageNum}</span>
+                      <button type="button" class="zoom-btn" id="res-page-next">Next</button>
+                    </div>
+                    <div class="zoom-controls">
+                      <button type="button" class="zoom-btn" id="res-zoom-out">-</button>
+                      <button type="button" class="zoom-btn ${rState.zoomMode === "fit" ? "is-active" : ""}" data-res-zoom="fit">Fit Width</button>
+                      <button type="button" class="zoom-btn ${rState.zoomMode === 100 ? "is-active" : ""}" data-res-zoom="100">100%</button>
+                      <button type="button" class="zoom-btn ${rState.zoomMode === 140 ? "is-active" : ""}" data-res-zoom="140">140%</button>
+                      <button type="button" class="zoom-btn" id="res-zoom-in">+</button>
+                    </div>
+                  </div>
+                  <div class="pdf-image-wrap">
+                    <div class="pdf-stage" style="${stageWidthStyle()}">
+                      <img src="/api/reports/${encodeURIComponent(rState.selectedRunId)}/page/${pageNum}/image?dpi=150" alt="Annotated Drawing" class="pdf-page-img" />
+                    </div>
+                  </div>
+                </div>`
+              : ""
+          }
         </div>
       </div>
     `;
