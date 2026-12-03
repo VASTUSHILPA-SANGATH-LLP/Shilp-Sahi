@@ -77,6 +77,8 @@ def _elem_id(row: dict[str, Any]) -> str:
             return str(v).strip()
     lib = str(row.get("IdAndCategories_LibraryPartName") or "").strip()
     if lib:
+        if "double" in lib.lower() and "door" in lib.lower():
+            return "DD"
         return lib[:14]
     w = row.get("General_Width")
     if isinstance(w, (int, float)) and w > 0:
@@ -648,6 +650,11 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
     )
     if not stairs:
         logger.warning("Archicad Stair elements returned 0 (check Morphs/Slabs for stair core).")
+    else:
+        logger.info(
+            "Archicad stairs boxes: %s",
+            [( _elem_id(s), round(sb.zMin, 2), round(sb.zMax, 2), round(sb.xMin, 1), round(sb.yMin, 1) ) for s in stairs for sb in [stair_boxes_map.get(s["guid"])] if sb is not None],
+        )
 
     wall_boxes = [wall_boxes_map.get(r["guid"]) for r in walls_meta]
     slab_boxes = [slab_boxes_map.get(r["guid"]) for r in slabs_meta]
@@ -998,7 +1005,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         s_railings = _collect_story(railings_meta, railing_boxes_map, 150)
         s_morphs = _collect_story(morph_meta, morph_boxes_map, 150)
 
-        if s_walls or s_slabs or s_doors or s_cw:
+        if s_doors or s_wins or s_stairs:
             story_plans.append(
                 {
                     "name": st["name"],
