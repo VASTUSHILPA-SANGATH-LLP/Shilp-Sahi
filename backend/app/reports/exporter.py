@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import math
 from pathlib import Path
@@ -151,9 +152,9 @@ def export_run_excel(
         ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=12)
 
         f_cols = [
-            ("Issue ID", 14),
-            ("Status", 18),
-            ("Severity", 12),
+            ("Issue ID", 16),
+            ("Status", 20),
+            ("Severity", 24),
             ("Guideline Pack", 24),
             ("Rule Code", 18),
             ("Rule Title", 34),
@@ -252,8 +253,8 @@ def export_run_excel(
                     if p_row_idx % 2 == 1:
                         cell.fill = zebra_fill
                 lines_needed = max(
-                    math.ceil(len(str(p_label)) / 28),
-                    math.ceil(len(str(pkey)) / 14),
+                    math.ceil(len(str(p_label)) / 32),
+                    math.ceil(len(str(pkey)) / 22),
                     math.ceil(len(str(p_how)) / 62),
                     math.ceil(len(str(p_loc)) / 66),
                     1,
@@ -496,11 +497,11 @@ def _export_bim_annotated_pdf(
         if out_path.is_file() and out_path.stat().st_size > 0:
             return out_path
 
-        stage_pdf = target_dir / f"_build_{run_id}.pdf"
+        bio = io.BytesIO()
         mediabox = fitz.paper_rect("a4")
         where = mediabox + (38, 34, -38, -34)
         story = fitz.Story(html=audit_html)
-        writer = fitz.DocumentWriter(str(stage_pdf))
+        writer = fitz.DocumentWriter(bio)
         more = True
         while more:
             dev = writer.begin_page(mediabox)
@@ -514,7 +515,7 @@ def _export_bim_annotated_pdf(
         flagged = [r for r in finding_rows if r["status"] in ("FAIL", "REVIEW_REQUIRED")]
 
         if story_plans:
-            doc = fitz.open(str(stage_pdf))
+            doc = fitz.open(stream=bio.getvalue(), filetype="pdf")
             try:
                 for sp in story_plans:
                     page = doc.new_page(width=1191.0, height=842.0)  # A3 landscape
@@ -587,15 +588,11 @@ def _export_bim_annotated_pdf(
                         page.draw_rect(tag_rect, color=red, fill=red, width=0.5)
                         page.insert_text((tag_rect.x0 + 4.0, tag_rect.y1 - 3.5), tag, fontsize=8.5, fontname="helv", color=(1.0, 1.0, 1.0))
 
-                tmp_out = target_dir / f"_merged_{run_id}.pdf"
-                doc.save(str(tmp_out))
+                out_path.write_bytes(doc.tobytes())
             finally:
                 doc.close()
-            if stage_pdf.is_file():
-                stage_pdf.unlink(missing_ok=True)
-            tmp_out.replace(out_path)
         else:
-            stage_pdf.replace(out_path)
+            out_path.write_bytes(bio.getvalue())
 
     return out_path
 

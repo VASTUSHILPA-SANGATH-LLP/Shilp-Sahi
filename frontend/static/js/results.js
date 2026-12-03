@@ -21,6 +21,7 @@ export function createResultsView(onOpenSource = null) {
     showNotExpected: false,
     selectedFindingId: null,
     zoomMode: "fit",
+    previewPage: null,
     loading: false,
   };
 
@@ -46,6 +47,7 @@ export function createResultsView(onOpenSource = null) {
 
   async function loadRunDetail(runId, root) {
     rState.selectedRunId = runId;
+    rState.previewPage = null;
     try {
       rState.runDetail = await apiFetch(`/api/checks/runs/${encodeURIComponent(runId)}`);
       const firstIssue = (rState.runDetail.findings || []).find(
@@ -124,8 +126,9 @@ export function createResultsView(onOpenSource = null) {
     const rawList = filteredFindings();
     const list = rawList.filter((f) => rState.showNotExpected || f.missing_reason !== "NOT_EXPECTED_ON_SHEET");
     const sel = allFindings.find((f) => f.id === rState.selectedFindingId) || list[0] || null;
-    const pageNum = sel?.page_number || 1;
-    const hasPdf = Boolean(d?.working_pdf_path) || d?.file_type === "archicad_bim";
+    const isBimRun = d?.file_type === "archicad_bim";
+    const pageNum = rState.previewPage || (isBimRun ? 2 : sel?.page_number || 1);
+    const hasPdf = Boolean(d?.working_pdf_path) || isBimRun;
 
     root.innerHTML = `
       <div class="card compact-banner">
@@ -236,6 +239,14 @@ export function createResultsView(onOpenSource = null) {
                   </div>
                 </div>
                 ${
+                  sel.location_label || sel.measured_value !== null
+                    ? `<div class="dropzone" style="margin-bottom:10px;padding:10px 12px;font-size:12.5px;">
+                        <div><strong>Fault Location:</strong> ${escapeHtml(sel.location_label || "—")}</div>
+                        <div style="margin-top:3px;"><strong>Measured:</strong> ${escapeHtml(sel.measured_value !== null && sel.measured_value !== undefined ? `${sel.measured_value} ${sel.unit || ""}` : "—")} &nbsp;|&nbsp; <strong>Required:</strong> ${escapeHtml(sel.required_text || sel.required_value || "—")}</div>
+                      </div>`
+                    : ""
+                }
+                ${
                   sel.status === "REVIEW_REQUIRED" || sel.status === "FAIL"
                     ? `
                       <form id="res-signoff-form" class="search-form" style="margin-bottom:10px;">
@@ -257,7 +268,9 @@ export function createResultsView(onOpenSource = null) {
             <div class="page-viewer-bar">
               <div class="meta-inline">
                 <strong>Annotated Drawing Preview</strong>
+                <button type="button" class="zoom-btn" id="res-page-prev">Prev</button>
                 <span>Page ${pageNum}</span>
+                <button type="button" class="zoom-btn" id="res-page-next">Next</button>
               </div>
               <div class="zoom-controls">
                 <button type="button" class="zoom-btn" id="res-zoom-out">-</button>
@@ -271,7 +284,7 @@ export function createResultsView(onOpenSource = null) {
               ${
                 hasPdf
                   ? `<div class="pdf-stage" style="${stageWidthStyle()}">
-                      <img src="/api/reports/${encodeURIComponent(rState.selectedRunId)}/page/${pageNum}/image?dpi=150" alt="Annotated Drawing" class="pdf-page-img" onerror="this.closest('.pdf-frame').style.display='none';" />
+                      <img src="/api/reports/${encodeURIComponent(rState.selectedRunId)}/page/${pageNum}/image?dpi=150" alt="Annotated Drawing" class="pdf-page-img" onerror="this.parentElement.innerHTML='<div class=&quot;empty-state&quot;>Page ${pageNum} not available. Click Prev or download the PDF above.</div>';" />
                     </div>`
                   : `<div class="empty-state">No PDF preview available for this run (Excel-only run). Download the Excel report above.</div>`
               }
@@ -323,6 +336,16 @@ export function createResultsView(onOpenSource = null) {
         root.querySelector("#res-signoff-status").value,
         root
       );
+    });
+    root.querySelector("#res-page-prev")?.addEventListener("click", () => {
+      const cur = rState.previewPage || pageNum;
+      rState.previewPage = Math.max(1, cur - 1);
+      render(root);
+    });
+    root.querySelector("#res-page-next")?.addEventListener("click", () => {
+      const cur = rState.previewPage || pageNum;
+      rState.previewPage = cur + 1;
+      render(root);
     });
     root.querySelectorAll("[data-res-zoom]").forEach((btn) => {
       btn.addEventListener("click", () => {
