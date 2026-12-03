@@ -66,7 +66,7 @@ On the `main` branch, the application connects directly to a **live, open Archic
 ## How to Run Locally
 
 1. Open your `.pla` or `.pln` project in **Archicad** (with the Python API enabled).
-2. Start the backend server from `D:\Sangath Intenship\Project 1\nbc-checker`:
+2. Start the backend server from `D:\Sangath Intenship\Project 1\shilp-sahi`:
    ```powershell
    .\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
    ```
