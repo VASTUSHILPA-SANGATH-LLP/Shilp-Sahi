@@ -639,8 +639,8 @@ def _export_bim_annotated_pdf(
                                 if len(hpts) >= 3:
                                     shape.draw_polyline(hpts)
                     if has_poly:
-                        shape.finish(color=None, fill=_BIM_PALETTE["wall"], fill_opacity=dim_op, width=0, closePath=True, even_odd=True)
-                        shape.commit(oc=oc_walls)
+                        shape.finish(color=None, fill=_BIM_PALETTE["wall"], fill_opacity=dim_op, width=0, closePath=True, even_odd=True, oc=oc_walls)
+                        shape.commit()
                 for ww in wrap_walls:
                     page.draw_rect(_tx(ww, 0.0), color=_BIM_PALETTE["wall"], fill=None, width=1.4, oc=oc_walls)
 
