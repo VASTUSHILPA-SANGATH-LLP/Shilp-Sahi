@@ -610,12 +610,18 @@ def _export_bim_annotated_pdf(
                     if _in_v(sb):
                         page.draw_rect(_tx(sb, 0.2), color=None, fill=_BIM_PALETTE["slab"], fill_opacity=dim_op, width=0, oc=oc_walls)
 
-                # 2. Walls (merged poché via shapely unary_union, fills-only, no outline)
-                wall_geoms = [
-                    shp_box(wb["xMin"], wb["yMin"], wb["xMax"], wb["yMax"])
-                    for wb in (sp.get("walls") or [])
-                    if _in_v(wb) and wb["xMax"] > wb["xMin"] and wb["yMax"] > wb["yMin"]
-                ]
+                # 2. Walls (straight walls <= 0.85m thick merged via unary_union; wrap-around/L-wall boxes stroked only)
+                wall_geoms = []
+                wrap_walls = []
+                for wb in (sp.get("walls") or []):
+                    if not _in_v(wb) or wb["xMax"] <= wb["xMin"] or wb["yMax"] <= wb["yMin"]:
+                        continue
+                    dx_w = wb["xMax"] - wb["xMin"]
+                    dy_w = wb["yMax"] - wb["yMin"]
+                    if min(dx_w, dy_w) <= 0.85:
+                        wall_geoms.append(shp_box(wb["xMin"], wb["yMin"], wb["xMax"], wb["yMax"]))
+                    else:
+                        wrap_walls.append(wb)
                 if wall_geoms:
                     merged = unary_union(wall_geoms)
                     polys = list(merged.geoms) if hasattr(merged, "geoms") else [merged]
@@ -625,6 +631,8 @@ def _export_bim_annotated_pdf(
                         pts = [_tx_pt(x, y) for x, y in poly.exterior.coords]
                         if len(pts) >= 3:
                             page.draw_polyline(pts, color=None, fill=_BIM_PALETTE["wall"], fill_opacity=dim_op, width=0, closePath=True, oc=oc_walls)
+                for ww in wrap_walls:
+                    page.draw_rect(_tx(ww, 0.0), color=_BIM_PALETTE["wall"], fill=None, width=1.4, oc=oc_walls)
 
                 # 3. Beams (optional dashed) & Curtain Walls (~70% opacity, fills-only)
                 for bm in (sp.get("beams") or []):
