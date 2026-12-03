@@ -539,38 +539,45 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         dedup = [n for n in dict.fromkeys(prop_names) if n in builtin_map]
         if not dedup:
             return [{"guid": e.elementId.guid, "_elem": e} for e in elems]
-        pids = acc.GetPropertyIds([builtin_map[n] for n in dedup])
-        missing_enum = [n for n in dedup if n not in enum_cache]
-        if missing_enum:
-            _build_enum_lookup(pids, dedup)
-        vals = acc.GetPropertyValuesOfElements(elems, pids)
-        rows: list[dict[str, Any]] = []
-        for elem, prop_list in zip(elems, vals):
-            row: dict[str, Any] = {"guid": elem.elementId.guid, "_elem": elem}
-            for name, item in zip(dedup, prop_list.propertyValues):
-                pv = getattr(item, "propertyValue", None)
-                row[name] = _resolve_pv(name, pv)
-            rows.append(row)
-        return rows
+        try:
+            pids = acc.GetPropertyIds([builtin_map[n] for n in dedup])
+            missing_enum = [n for n in dedup if n not in enum_cache]
+            if missing_enum:
+                _build_enum_lookup(pids, dedup)
+            rows: list[dict[str, Any]] = []
+            for start in range(0, len(elems), 150):
+                chunk = elems[start:start + 150]
+                vals = acc.GetPropertyValuesOfElements(chunk, pids)
+                for elem, prop_list in zip(chunk, vals):
+                    row: dict[str, Any] = {"guid": elem.elementId.guid, "_elem": elem}
+                    for name, item in zip(dedup, prop_list.propertyValues):
+                        pv = getattr(item, "propertyValue", None)
+                        row[name] = _resolve_pv(name, pv)
+                    rows.append(row)
+            return rows
+        except Exception as exc:
+            logger.warning("Property fetch failed for %s (%d elems), using bare elements: %s", elem_type, len(elems), exc)
+            return [{"guid": e.elementId.guid, "_elem": e} for e in elems]
 
     stories = _extract_stories(conn)
     template_stories = [s for s in stories if any(tw in s["name"].lower() for tw in _TEMPLATE_STORY_WORDS)]
     non_template_stories = [s for s in stories if s not in template_stories]
     min_valid_story_z = min((s["level"] for s in non_template_stories if s["level"] >= -0.5), default=None)
 
-    zones_all = _get_elements("Zone", zone_name_candidates + zone_area_candidates + common_meta_props)
+    light_meta_props = [n for n in ("General_ElementID", "IdAndCategories_ElementID", "General_HomeStoryName") if n in builtin_map]
+    zones_all = _get_elements("Zone", zone_name_candidates + zone_area_candidates + light_meta_props)
     doors_all = _get_elements("Door", ["General_Width", "General_Height"] + common_meta_props)
-    windows_all = _get_elements("Window", ["General_Width", "General_Height"] + common_meta_props)
-    stairs_all = _get_elements("Stair", stair_prop_names + ["General_Width"] + common_meta_props)
-    objects_all = _get_elements("Object", ["IdAndCategories_LibraryPartName"] + common_meta_props)
+    windows_all = _get_elements("Window", ["General_Width", "General_Height"] + light_meta_props)
+    stairs_all = _get_elements("Stair", stair_prop_names + ["General_Width"] + light_meta_props)
+    objects_all = _get_elements("Object", ["IdAndCategories_LibraryPartName"] + light_meta_props)
     walls_all = _get_elements("Wall", common_meta_props)
-    slabs_all = _get_elements("Slab", common_meta_props)
-    roofs_all = _get_elements("Roof", common_meta_props)
-    railings_all = _get_elements("Railing", common_meta_props)
-    curtain_walls_all = _get_elements("CurtainWall", common_meta_props)
-    columns_all = _get_elements("Column", common_meta_props)
-    beams_all = _get_elements("Beam", common_meta_props)
-    morphs_all = _get_elements("Morph", common_meta_props)
+    slabs_all = _get_elements("Slab", light_meta_props)
+    roofs_all = _get_elements("Roof", light_meta_props)
+    railings_all = _get_elements("Railing", light_meta_props)
+    curtain_walls_all = _get_elements("CurtainWall", light_meta_props)
+    columns_all = _get_elements("Column", light_meta_props)
+    beams_all = _get_elements("Beam", light_meta_props)
+    morphs_all = _get_elements("Morph", light_meta_props)
 
     tapir_details_available = False
     if hasattr(acc, "IsAddOnCommandAvailable") and hasattr(conn, "types"):
