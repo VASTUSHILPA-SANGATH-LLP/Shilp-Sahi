@@ -1,4 +1,4 @@
-# NBC 2026 & Archicad BIM Compliance Checker
+# Shilp Sahi — NBC 2026 & Archicad BIM Compliance Checker
 
 Built for **Sangath** during an architectural technology internship as the first application in a modular BIM & compliance toolset.
 
