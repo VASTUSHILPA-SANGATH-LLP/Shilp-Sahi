@@ -29,10 +29,10 @@ export function createHelpView() {
           <p class="card-desc" style="margin-bottom:10px;">
             The Source Viewer draws transparent, border-only outlines directly over the page image so drawings, dimensions, and table values remain unobscured.
           </p>
-          <div class="overlay-legend" style="flex-wrap:wrap;gap:20px;">
-            <span class="legend-item"><i class="swatch swatch-clause"></i>Solid Blue Border — Selected clause prose</span>
-            <span class="legend-item"><i class="swatch swatch-table"></i>Dashed Orange Border — Detected table region</span>
-            <span class="legend-item"><i class="swatch swatch-figure"></i>Dashed Green Border — Detected figure or diagram</span>
+          <div class="overlay-legend" style="flex-wrap:wrap;gap:24px;margin-top:4px;">
+            <span class="legend-item" style="gap:8px;"><i class="swatch swatch-clause" style="width:16px;height:16px;"></i>Solid Blue Border — Selected clause prose</span>
+            <span class="legend-item" style="gap:8px;"><i class="swatch swatch-table" style="width:16px;height:16px;"></i>Dashed Orange Border — Detected table region</span>
+            <span class="legend-item" style="gap:8px;"><i class="swatch swatch-figure" style="width:16px;height:16px;"></i>Dashed Green Border — Detected figure or diagram</span>
           </div>
         </div>
 

@@ -3,11 +3,11 @@ import { apiFetch, showToast } from "./api.js?v=7";
 import { createSourceViewer } from "./source_viewer.js?v=6";
 import { createChecklistView } from "./checklist.js?v=6";
 import { createNewCheckView } from "./new_check.js?v=16";
-import { createResultsView } from "./results.js?v=12";
+import { createResultsView } from "./results.js?v=13";
 import { createRuleLibraryView } from "./rule_library.js?v=6";
 import { createReportsView } from "./reports.js?v=6";
 import { createSettingsView } from "./settings.js?v=6";
-import { createHelpView } from "./help.js?v=6";
+import { createHelpView } from "./help.js?v=7";
 import { createParserDebugView } from "./parser_debug.js?v=6";
 
 const NAV_ITEMS = [

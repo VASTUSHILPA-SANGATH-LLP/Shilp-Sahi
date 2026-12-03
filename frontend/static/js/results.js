@@ -159,28 +159,32 @@ export function createResultsView(onOpenSource = null) {
       </div>
 
       <div class="grid-5">
-        <div class="card"><div class="stat-label">Meets rule</div><div class="stat-value" style="color:var(--ok-ink);">${c.PASS ?? c.pass ?? 0}</div></div>
-        <div class="card"><div class="stat-label">Does not meet rule</div><div class="stat-value" style="color:var(--fail-ink);">${c.FAIL ?? c.fail ?? 0}</div></div>
-        <div class="card"><div class="stat-label">Check manually</div><div class="stat-value" style="color:var(--warn-ink);">${c.REVIEW_REQUIRED ?? c.review_required ?? 0}</div></div>
-        <div class="card"><div class="stat-label">Missing data</div><div class="stat-value" style="color:var(--info-ink);">${c.INSUFFICIENT_DATA ?? c.insufficient_data ?? 0}</div></div>
-        <div class="card"><div class="stat-label">Not applicable</div><div class="stat-value" style="color:var(--neutral-ink);">${c.NOT_APPLICABLE ?? c.not_applicable ?? 0}</div></div>
+        <div class="card kpi-card kpi-pass"><div class="stat-label">Meets rule</div><div class="stat-value" style="color:var(--ok-ink);">${c.PASS ?? c.pass ?? 0}</div></div>
+        <div class="card kpi-card kpi-fail"><div class="stat-label">Does not meet rule</div><div class="stat-value" style="color:var(--fail-ink);">${c.FAIL ?? c.fail ?? 0}</div></div>
+        <div class="card kpi-card kpi-warn"><div class="stat-label">Check manually</div><div class="stat-value" style="color:var(--warn-ink);">${c.REVIEW_REQUIRED ?? c.review_required ?? 0}</div></div>
+        <div class="card kpi-card kpi-info"><div class="stat-label">Missing data</div><div class="stat-value" style="color:var(--info-ink);">${c.INSUFFICIENT_DATA ?? c.insufficient_data ?? 0}</div></div>
+        <div class="card kpi-card kpi-neutral"><div class="stat-label">Not applicable</div><div class="stat-value" style="color:var(--neutral-ink);">${c.NOT_APPLICABLE ?? c.not_applicable ?? 0}</div></div>
       </div>
 
-      <div class="card compact-banner">
-        <div class="quick-jumps" style="gap:8px;flex-wrap:wrap;">
-          <span class="muted" style="font-size:12px;">Missing data breakdown:</span>
-          <button type="button" class="chip-btn ${rState.missingReasonFilter === "ALL" ? "is-active" : ""}" data-mr-filter="ALL">All</button>
-          <button type="button" class="chip-btn ${rState.missingReasonFilter === "NOT_DRAWN" ? "is-active" : ""}" data-mr-filter="NOT_DRAWN">Not drawn (${mrCounts.NOT_DRAWN})</button>
-          <button type="button" class="chip-btn ${rState.missingReasonFilter === "NEEDS_INPUT" ? "is-active" : ""}" data-mr-filter="NEEDS_INPUT">Needs input (${mrCounts.NEEDS_INPUT})</button>
-          <button type="button" class="chip-btn ${rState.missingReasonFilter === "COULD_NOT_READ" ? "is-active" : ""}" data-mr-filter="COULD_NOT_READ">Could not read (${mrCounts.COULD_NOT_READ})</button>
-          <button type="button" class="chip-btn ${rState.missingReasonFilter === "NEEDS_MEASURING" ? "is-active" : ""}" data-mr-filter="NEEDS_MEASURING">Needs measuring (${mrCounts.NEEDS_MEASURING})</button>
-          ${
-            mrCounts.NOT_EXPECTED_ON_SHEET > 0
-              ? `<button type="button" class="chip-btn" id="res-tog-not-expected" style="opacity:0.75;">${rState.showNotExpected ? "Hide" : "Show"} ${mrCounts.NOT_EXPECTED_ON_SHEET} not expected on sheet</button>`
-              : ""
-          }
-        </div>
-      </div>
+      ${
+        mrCounts.NOT_DRAWN + mrCounts.NEEDS_INPUT + mrCounts.COULD_NOT_READ + mrCounts.NEEDS_MEASURING + mrCounts.NOT_EXPECTED_ON_SHEET > 0
+          ? `<div class="card compact-banner">
+              <div class="quick-jumps" style="gap:8px;flex-wrap:wrap;">
+                <span class="muted" style="font-size:12px;">Missing data breakdown:</span>
+                <button type="button" class="chip-btn ${rState.missingReasonFilter === "ALL" ? "is-active" : ""}" data-mr-filter="ALL">All</button>
+                ${mrCounts.NOT_DRAWN > 0 ? `<button type="button" class="chip-btn ${rState.missingReasonFilter === "NOT_DRAWN" ? "is-active" : ""}" data-mr-filter="NOT_DRAWN">Not drawn (${mrCounts.NOT_DRAWN})</button>` : ""}
+                ${mrCounts.NEEDS_INPUT > 0 ? `<button type="button" class="chip-btn ${rState.missingReasonFilter === "NEEDS_INPUT" ? "is-active" : ""}" data-mr-filter="NEEDS_INPUT">Needs input (${mrCounts.NEEDS_INPUT})</button>` : ""}
+                ${mrCounts.COULD_NOT_READ > 0 ? `<button type="button" class="chip-btn ${rState.missingReasonFilter === "COULD_NOT_READ" ? "is-active" : ""}" data-mr-filter="COULD_NOT_READ">Could not read (${mrCounts.COULD_NOT_READ})</button>` : ""}
+                ${mrCounts.NEEDS_MEASURING > 0 ? `<button type="button" class="chip-btn ${rState.missingReasonFilter === "NEEDS_MEASURING" ? "is-active" : ""}" data-mr-filter="NEEDS_MEASURING">Needs measuring (${mrCounts.NEEDS_MEASURING})</button>` : ""}
+                ${
+                  mrCounts.NOT_EXPECTED_ON_SHEET > 0
+                    ? `<button type="button" class="chip-btn" id="res-tog-not-expected" style="opacity:0.75;">${rState.showNotExpected ? "Hide" : "Show"} ${mrCounts.NOT_EXPECTED_ON_SHEET} not expected on sheet</button>`
+                    : ""
+                }
+              </div>
+            </div>`
+          : ""
+      }
 
       <div class="split-pane">
         <div class="card pane-left">
@@ -205,17 +209,19 @@ export function createResultsView(onOpenSource = null) {
                       const srcText = f.source_page ? `SP 7 ${f.clause_id || ""} (p. ${f.source_page})` : (f.pack_name || "Local rule");
                       return `
                         <div class="clause-item ${active}" style="${isNotExp ? "opacity:0.6;background:#f8fafc;" : ""}" data-finding-id="${escapeHtml(f.id)}">
-                          <div class="clause-item-top">
-                            <div class="clause-badges">
+                          <div class="clause-item-top" style="flex-direction:column;align-items:stretch;gap:4px;">
+                            <div class="clause-badges" style="flex-wrap:nowrap;">
                               ${f.issue_code ? `<span class="badge badge-fail">${escapeHtml(f.issue_code)}</span>` : ""}
                               <span class="badge ${statusBadgeClass(f.status)}">${escapeHtml(formatStatus(f.status, f.missing_reason))}</span>
                               <span class="badge badge-neutral">${escapeHtml(f.severity)}</span>
                             </div>
-                            ${
-                              f.source_page
-                                ? `<a href="#" class="badge badge-neutral" data-open-nbc-page="${f.source_page}" data-open-nbc-clause="${escapeHtml(f.clause_id || "")}">${escapeHtml(srcText)}</a>`
-                                : `<span class="muted" style="font-size:11px;">${escapeHtml(srcText)}</span>`
-                            }
+                            <div style="text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                              ${
+                                f.source_page
+                                  ? `<a href="#" class="badge badge-neutral" data-open-nbc-page="${f.source_page}" data-open-nbc-clause="${escapeHtml(f.clause_id || "")}">${escapeHtml(srcText)}</a>`
+                                  : `<span class="muted" style="font-size:11px;">${escapeHtml(srcText)}</span>`
+                              }
+                            </div>
                           </div>
                           <div class="clause-item-title">${escapeHtml(f.rule_title)}</div>
                           <div class="clause-item-path">Measured: <strong>${escapeHtml(measuredStr)}</strong> &middot; Required: ${escapeHtml(f.required_text || f.required_value || "")}</div>
@@ -238,7 +244,6 @@ export function createResultsView(onOpenSource = null) {
                       ${sel.issue_code ? `<span class="badge badge-fail">${escapeHtml(sel.issue_code)}</span>` : ""}
                       <h2 class="card-title" style="margin:0;">${escapeHtml(sel.rule_title)}</h2>
                     </div>
-                    <p class="card-meta">${escapeHtml(sel.remediation_note || sel.message || "")}</p>
                   </div>
                 </div>
                 ${
@@ -269,7 +274,7 @@ export function createResultsView(onOpenSource = null) {
                 ${
                   sel.status === "REVIEW_REQUIRED" || sel.status === "FAIL"
                     ? `
-                      <form id="res-signoff-form" class="search-form" style="margin:0;">
+                      <form id="res-signoff-form" class="search-form" style="margin-top:auto;padding-top:16px;border-top:1px solid var(--border);">
                         <input type="text" id="res-signoff-note" class="input flex-1" style="height:32px;" placeholder="Add reviewer sign-off note..." value="${escapeHtml(sel.reviewer_signoff_note || "")}" />
                         <select id="res-signoff-status" class="input" style="height:32px;">
                           <option value="${escapeHtml(sel.status)}">Keep ${escapeHtml(formatStatus(sel.status))}</option>
