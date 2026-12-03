@@ -408,7 +408,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
               <label for="nc-meta-sheet-type" class="field-label" style="display:block;margin-bottom:4px;">Model Type</label>
               <select id="nc-meta-sheet-type" class="input" style="width:100%;">
                 ${SHEET_TYPES.map(
-                  (t) => `<option value="${escapeHtml(t.value)}">${escapeHtml(t.label)}</option>`
+                  (t) => `<option value="${escapeHtml(t.value)}" ${t.value === (p.suggested_sheet_type || "architectural_bim") ? "selected" : ""}>${escapeHtml(t.label)}</option>`
                 ).join("")}
               </select>
             </div>

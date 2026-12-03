@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter
+import ctypes
+import re
 from typing import Any
 
 from ..logging_config import logger
@@ -327,6 +329,56 @@ def _suggest_occupancy(objects: list[dict[str, Any]], zones: list[dict[str, Any]
     if best_score > 0:
         return best_occ, f"Inferred from {best_occ.lower()} BIM fixtures/objects ({best_score} matches)"
     return "Residential", "Default architectural occupancy (verify in dropdown)"
+
+
+def _detect_archicad_window_project_name() -> str | None:
+    """Read the open Archicad project name from the OS window title (e.g. 'Guest House - Archicad 29')."""
+    try:
+        user32 = ctypes.windll.user32
+        titles: list[str] = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def _enum_cb(hwnd, _lparam):
+            if user32.IsWindowVisible(hwnd):
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length > 0:
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    user32.GetWindowTextW(hwnd, buf, length + 1)
+                    if "archicad" in buf.value.lower():
+                        titles.append(buf.value)
+            return True
+
+        user32.EnumWindows(_enum_cb, 0)
+        for t in titles:
+            m = re.match(r"^(.*?)\s*-\s*Archicad\b", t, flags=re.IGNORECASE)
+            if m:
+                cand = m.group(1).strip()
+                if cand and cand.lower() not in ("untitled", "archicad"):
+                    return cand
+    except Exception:
+        pass
+    return None
+
+
+def _extract_layout_summary(conn: Any) -> tuple[str | None, int]:
+    """Return (first_layout_label, total_layouts) from Archicad LayoutBook."""
+    acc = conn.commands
+    act = getattr(conn, "types", None)
+    acu = getattr(conn, "utilities", None)
+    if not (act and acu and hasattr(acc, "GetNavigatorItemTree")):
+        return None, 0
+    try:
+        tree = acc.GetNavigatorItemTree(act.NavigatorTreeId("LayoutBook"))
+        layouts = acu.FindInNavigatorItemTree(tree.rootItem, lambda item: getattr(item, "type", "") == "LayoutItem")
+        if not layouts:
+            return None, 0
+        first = layouts[0]
+        prefix = str(getattr(first, "prefix", "") or "").strip()
+        name = str(getattr(first, "name", "") or "").strip()
+        label = f"{prefix} {name}".strip() if (prefix or name) else None
+        return label, len(layouts)
+    except Exception:
+        return None, 0
 
 
 def _compact_box(bb: Any, eid: str = "", extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -805,14 +857,28 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                 }
             )
 
-    project_name = (project_name_override or "").strip() or "Archicad BIM Project"
+    meshes = _get_elements("Mesh", common_meta_props)
+    has_site_mesh = len(meshes) > 0 or any((b.xMax - b.xMin) * (b.yMax - b.yMin) >= 600.0 for b in valid_slab_boxes)
+    suggested_sheet_type = "site_and_building_bim" if has_site_mesh else "architectural_bim"
+
+    ac_ver = getattr(conn, "version", "") or ""
+    ac_build = getattr(conn, "build", "") or ""
+    win_proj = _detect_archicad_window_project_name()
+    project_name = (project_name_override or "").strip() or win_proj or f"Archicad {ac_ver} Project".strip()
+    first_layout, layout_count = _extract_layout_summary(conn)
+    drawing_no = f"AC{ac_ver} ({layout_count} layouts)" if layout_count else (f"AC{ac_ver}-BIM" if ac_ver else "BIM-MODEL")
+    sheet_title = f"{project_name} — Archicad {ac_ver} (Build {ac_build})".strip() if ac_ver else f"{project_name} (Live Archicad Model)"
+
     return {
         "project_name": project_name,
-        "drawing_no": "BIM-MODEL",
-        "sheet_title": f"{project_name} (Live Archicad Model)",
+        "drawing_no": drawing_no,
+        "sheet_title": sheet_title,
         "suggested_packs": ["national_nbc_2026"],
+        "suggested_sheet_type": suggested_sheet_type,
         "suggested_occupancy": suggested_occupancy,
         "occupancy_reason": occ_reason,
+        "first_layout": first_layout,
+        "layout_count": layout_count,
         "page_count": max(1, len(story_plans) + 1),
         "sheet_size": "BIM",
         "oda_status": "not_needed",
