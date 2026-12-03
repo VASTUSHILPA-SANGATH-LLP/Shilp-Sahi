@@ -159,6 +159,8 @@ async def extract_bim_endpoint(payload: dict[str, Any] = Body(default_factory=di
         "dwg_filename": None,
         "working_pdf_path": "",
         "selected_packs": packs,
+        "bim_summary": parsed.get("bim_summary"),
+        "bim_plan_geometry": parsed.get("bim_plan_geometry"),
     }
     (staging_dir / "staging_meta.json").write_text(json.dumps(meta_to_save), encoding="utf-8")
 
@@ -326,6 +328,10 @@ def _run_phase4_staged_check(payload: dict[str, Any]) -> dict[str, Any]:
     working_pdf_path = str(payload.get("working_pdf_path") or staging_meta.get("working_pdf_path") or "")
     pdf_filename = payload.get("pdf_filename") or staging_meta.get("pdf_filename")
     dwg_filename = payload.get("dwg_filename") or staging_meta.get("dwg_filename")
+    bim_summary = payload.get("bim_summary") or staging_meta.get("bim_summary")
+    bim_plan_geometry = payload.get("bim_plan_geometry") or staging_meta.get("bim_plan_geometry")
+    male_pop = payload.get("male_population")
+    female_pop = payload.get("female_population")
 
     now = datetime.now(timezone.utc)
     run_id = f"RUN-{now.strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
@@ -396,7 +402,15 @@ def _run_phase4_staged_check(payload: dict[str, Any]) -> dict[str, Any]:
                 project_name,
                 pdf_filename or dwg_filename or "Archicad Live BIM",
                 "pdf+dwg" if (pdf_filename and dwg_filename) else ("pdf" if pdf_filename else ("dwg" if dwg_filename else "archicad_bim")),
-                json.dumps({"occupancy_group": occupancy_group}),
+                json.dumps(
+                    {
+                        "occupancy_group": occupancy_group,
+                        "male_population": male_pop,
+                        "female_population": female_pop,
+                        "bim_summary": bim_summary,
+                        "bim_plan_geometry": bim_plan_geometry,
+                    }
+                ),
                 json.dumps(parameters),
                 json.dumps({"summary": eval_res["summary_counts"]}),
                 created_at,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from typing import Any
 import uuid
@@ -55,6 +56,38 @@ def _as_param_dict(entry: Any) -> dict[str, Any]:
     if entry is None or entry == "":
         return {}
     return {"value": entry}
+
+
+def _compute_sanitary_requirements(
+    occ_norm: str,
+    male_pop: int,
+    female_pop: int,
+) -> dict[str, tuple[int, str]]:
+    """Return required (wc_min, urinal_min, basin_min) with NBC SP 7 basis text."""
+    total = male_pop + female_pop
+    if "business" in occ_norm or "mercantile" in occ_norm or "office" in occ_norm:
+        m_wc = max(1, math.ceil(male_pop / 25)) if male_pop > 0 else 0
+        f_wc = max(1, math.ceil(female_pop / 15)) if female_pop > 0 else 0
+        urinals = 0 if male_pop <= 6 else (1 if male_pop <= 20 else (2 if male_pop <= 45 else math.ceil(male_pop / 25)))
+        basins = max(1, math.ceil(total / 25))
+        basis = f"Office/Business ({male_pop}M + {female_pop}F)"
+    elif any(k in occ_norm for k in ("educational", "institutional", "assembly")):
+        m_wc = max(1, math.ceil(male_pop / 40)) if male_pop > 0 else 0
+        f_wc = max(1, math.ceil(female_pop / 25)) if female_pop > 0 else 0
+        urinals = max(1, math.ceil(male_pop / 25)) if male_pop > 6 else 0
+        basins = max(1, math.ceil(total / 40))
+        basis = f"Public/Institutional ({male_pop}M + {female_pop}F)"
+    else:
+        wc_req = max(1, math.ceil(total / 4))
+        m_wc, f_wc = math.ceil(wc_req / 2), math.floor(wc_req / 2)
+        urinals = 0
+        basins = max(1, math.ceil(total / 6))
+        basis = f"Residential ({male_pop}M + {female_pop}F)"
+    return {
+        "wc_count": (m_wc + f_wc, f">= {m_wc + f_wc} ({m_wc}M + {f_wc}F, {basis})"),
+        "urinal_count": (urinals, f">= {urinals} ({basis})"),
+        "wash_basin_count": (basins, f">= {basins} ({basis})"),
+    }
 
 
 def evaluate_drawing_run(
@@ -122,7 +155,7 @@ def evaluate_drawing_run(
         param_data = _as_param_dict(extracted_params.get(param_key))
         raw_val = param_data.get("value")
         page_number = int(param_data.get("page_number") or 1)
-        bbox = param_data.get("bbox")
+        bbox = param_data.get("bbox") or param_data.get("element_box")
         location_label = param_data.get("location_label") or ""
 
         # 1. Applicability check
@@ -216,9 +249,77 @@ def evaluate_drawing_run(
             }
         )
 
+    # Population-based NBC SP 7 Sanitary Fixture Checks (when Male/Female population is provided)
+    male_raw = _as_param_dict(extracted_params.get("male_population")).get("value")
+    female_raw = _as_param_dict(extracted_params.get("female_population")).get("value")
+    try:
+        male_pop = int(float(male_raw)) if male_raw not in (None, "") else 0
+    except (TypeError, ValueError):
+        male_pop = 0
+    try:
+        female_pop = int(float(female_raw)) if female_raw not in (None, "") else 0
+    except (TypeError, ValueError):
+        female_pop = 0
+
+    if male_pop > 0 or female_pop > 0:
+        san_reqs = _compute_sanitary_requirements(occ_norm, male_pop, female_pop)
+        san_meta = [
+            ("wc_count", "NBC-SAN-WC", "Population-based WC fixture requirement (Male + Female)"),
+            ("urinal_count", "NBC-SAN-URINAL", "Population-based Male Urinal requirement"),
+            ("wash_basin_count", "NBC-SAN-BASIN", "Population-based Wash Basin requirement"),
+        ]
+        for pkey, rcode, rtitle in san_meta:
+            req_cnt, req_desc = san_reqs[pkey]
+            if req_cnt == 0 and pkey == "urinal_count":
+                continue
+            pdata = _as_param_dict(extracted_params.get(pkey))
+            raw_c = pdata.get("value")
+            try:
+                meas_c = float(raw_c) if raw_c not in (None, "") else None
+            except (TypeError, ValueError):
+                meas_c = None
+            if meas_c is None:
+                st = "INSUFFICIENT_DATA"
+                iss = None
+                mr = "NOT_DRAWN"
+            elif meas_c >= req_cnt:
+                st = "PASS"
+                iss = None
+                mr = None
+            else:
+                st = "FAIL"
+                issue_seq += 1
+                iss = f"ISS-{issue_seq:03d}"
+                mr = None
+            counts[st] += 1
+            findings.append(
+                {
+                    "id": f"FND-{uuid.uuid4().hex[:10].upper()}",
+                    "run_id": run_id,
+                    "issue_code": iss,
+                    "rule_id": rcode,
+                    "pack_name": "National - NBC 2026 (SP 7)",
+                    "rule_code": rcode,
+                    "rule_title": rtitle,
+                    "severity": "Major",
+                    "status": st,
+                    "missing_reason": mr,
+                    "clause_id": "Part 9 / Sec 1",
+                    "source_page": None,
+                    "measured_value": meas_c,
+                    "required_text": req_desc,
+                    "unit": "count",
+                    "page_number": 1,
+                    "bbox_json": None,
+                    "location_label": pdata.get("location_label") or "Plumbing Objects in BIM",
+                    "remediation_note": f"Provide at least {req_cnt} {pkey.replace('_count', '').replace('_', ' ')} fixtures for {male_pop}M / {female_pop}F.",
+                    "reviewer_signoff_note": None,
+                }
+            )
+
     return {
         "findings": findings,
         "summary_counts": counts,
-        "total_rules_evaluated": len(rule_rows),
+        "total_rules_evaluated": len(findings),
         "issues_flagged": issue_seq,
     }

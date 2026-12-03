@@ -29,6 +29,17 @@ const OCCUPANCY_GROUPS = [
   { value: "Storage", label: "Storage (Group H)" },
 ];
 
+const ARCHITECT_INPUT_KEYS = new Set([
+  "male_population",
+  "female_population",
+  "plot_area_sqm",
+  "access_road_width_m",
+  "front_setback_m",
+  "buffer_setback_m",
+  "parking_ecs_total",
+  "max_travel_distance_m",
+]);
+
 export function createNewCheckView(onRunComplete, onOpenRules) {
   let root = null;
   let step = 1;
@@ -71,7 +82,9 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
         sheet_name: (isObj && entry.sheet_name) || "Archicad Live Model",
         page_number: (isObj && entry.page_number) || 1,
         bbox: isObj && "bbox" in entry ? entry.bbox : null,
+        element_box: isObj && "element_box" in entry ? entry.element_box : null,
         location_label: (isObj && entry.location_label) || "",
+        how_found: (isObj && entry.how_found) || "",
       };
     });
   }
@@ -141,7 +154,9 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
         sheet_name: meta.sheet_name || "Archicad Live Model",
         page_number: meta.page_number || 1,
         bbox: meta.bbox ?? null,
-        location_label: meta.location_label || (isManualEdit ? "User Entered Value" : ""),
+        element_box: meta.element_box ?? null,
+        location_label: meta.location_label || (isManualEdit ? "Architect Input" : ""),
+        how_found: meta.how_found || (isManualEdit ? "Entered by architect in Step 2" : ""),
       };
     });
     return out;
@@ -181,6 +196,8 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
           sheet_type,
           occupancy_group,
           selected_packs: packsToRun,
+          male_population: parameters.male_population?.value ?? null,
+          female_population: parameters.female_population?.value ?? null,
           parameters,
         }),
       });
@@ -238,7 +255,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
         <div style="margin-bottom:18px;">
           <h2 class="card-title" style="font-size:18px;">New Compliance Check (Live Archicad BIM)</h2>
           <p class="card-desc">
-            Extract geometry, openings, zones, and plumbing fixtures directly from your open Archicad model and check against active rule books.
+            Extract geometry, stories, openings, exits, and plumbing fixtures directly from your open Archicad model and evaluate against active rule books.
           </p>
         </div>
 
@@ -287,18 +304,18 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
       { label: "Doors", value: s.total_door_count ?? 0 },
       { label: "Windows", value: s.total_window_count ?? 0 },
       { label: "WCs", value: s.wc_count ?? 0 },
-      { label: "Wash Basins", value: s.wash_basin_count ?? 0 },
       { label: "Urinals", value: s.urinal_count ?? 0 },
+      { label: "Wash Basins", value: s.wash_basin_count ?? 0 },
       { label: "Smallest Habitable Room", value: s.habitable_room_name || "N/A" },
     ];
     return `
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;">
         ${items
           .map(
             (item) => `
-          <div class="card" style="padding:12px;margin:0;">
+          <div class="card" style="padding:10px 12px;margin:0;">
             <div class="field-label">${escapeHtml(item.label)}</div>
-            <div style="font-size:17px;font-weight:700;margin-top:4px;">${escapeHtml(item.value)}</div>
+            <div style="font-size:16px;font-weight:700;margin-top:4px;">${escapeHtml(item.value)}</div>
           </div>
         `
           )
@@ -307,16 +324,54 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
     `;
   }
 
+  function renderParamTableRows(list) {
+    return list
+      .map((param) => {
+        const hasVal = param.value !== "";
+        const badgeCls = hasVal && param.source !== "Not in BIM" ? "badge-pass" : "badge-neutral";
+        return `
+          <tr class="nc-param-row" data-param="${escapeHtml(param.name)}">
+            <td>
+              <div style="font-weight:600;">${escapeHtml(param.label)}</div>
+              <div class="path-code">${escapeHtml(param.name)}</div>
+            </td>
+            <td>
+              <input
+                type="text"
+                class="input nc-param-val"
+                value="${escapeHtml(param.value)}"
+                placeholder="not set"
+                style="width:110px;"
+              />
+            </td>
+            <td class="muted">${escapeHtml(param.unit)}</td>
+            <td><span class="badge ${badgeCls}">${escapeHtml(param.source)}</span></td>
+            <td style="font-size:12px;color:var(--ink-muted);">${escapeHtml(param.how_found || "—")}</td>
+            <td style="font-size:12px;">${escapeHtml(param.location_label || "—")}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
   function renderStep2() {
     const p = parsed || {};
+    const suggestedOcc = p.suggested_occupancy || "Residential";
+    const bimExtracted = editableParams.filter(
+      (item) => !ARCHITECT_INPUT_KEYS.has(item.name) && item.source !== "Not in BIM"
+    );
+    const architectInputs = editableParams.filter(
+      (item) => ARCHITECT_INPUT_KEYS.has(item.name) || item.source === "Not in BIM"
+    );
+
     return `
-      <div style="max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:16px;">
+      <div style="max-width:1160px;margin:0 auto;display:flex;flex-direction:column;gap:16px;">
         <div class="card compact-banner">
           <div class="pane-header" style="margin:0;border:0;padding:0;">
             <div>
-              <h2 class="card-title" style="font-size:18px;">Review Extracted BIM Parameters</h2>
+              <h2 class="card-title" style="font-size:18px;">Review Extracted BIM Parameters &amp; Architect Inputs</h2>
               <p class="card-desc">
-                Verify values extracted from Archicad (or fill in site-level fields) and run the deterministic rule-book compliance engine.
+                Verify auto-extracted BIM measurements (with exact extraction logic &amp; element locations), enter Male/Female population and site data, then run compliance.
               </p>
             </div>
             <div style="display:flex;gap:8px;">
@@ -361,9 +416,10 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
               <label for="nc-meta-occupancy" class="field-label" style="display:block;margin-bottom:4px;">Occupancy Group</label>
               <select id="nc-meta-occupancy" class="input" style="width:100%;">
                 ${OCCUPANCY_GROUPS.map(
-                  (g) => `<option value="${escapeHtml(g.value)}">${escapeHtml(g.label)}</option>`
+                  (g) => `<option value="${escapeHtml(g.value)}" ${g.value === suggestedOcc ? "selected" : ""}>${escapeHtml(g.label)}</option>`
                 ).join("")}
               </select>
+              ${p.occupancy_reason ? `<div class="muted" style="font-size:11px;margin-top:3px;">${escapeHtml(p.occupancy_reason)}</div>` : ""}
             </div>
           </div>
 
@@ -374,7 +430,10 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
         </div>
 
         <div class="card">
-          <h3 class="card-title" style="margin-bottom:10px;">Compliance Parameters</h3>
+          <h3 class="card-title" style="margin-bottom:4px;">Auto-Extracted from Archicad BIM</h3>
+          <p class="card-desc" style="margin-bottom:10px;">
+            Values extracted directly from live Archicad elements, showing how each value was computed and the limiting element ID / story / coordinates.
+          </p>
           <div class="table-scroll-full">
             <table class="data-table">
               <thead>
@@ -383,36 +442,36 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                   <th>Value</th>
                   <th>Unit</th>
                   <th>Source</th>
-                  <th>BIM Element / Location</th>
+                  <th>How It Was Found</th>
+                  <th>Element ID / Story / Location</th>
                 </tr>
               </thead>
               <tbody>
-                ${editableParams
-                  .map((param) => {
-                    const hasVal = param.value !== "";
-                    const badgeCls = hasVal ? "badge-pass" : "badge-neutral";
-                    return `
-                  <tr class="nc-param-row" data-param="${escapeHtml(param.name)}">
-                    <td>
-                      <div style="font-weight:600;">${escapeHtml(param.label)}</div>
-                      <div class="path-code">${escapeHtml(param.name)}</div>
-                    </td>
-                    <td>
-                      <input
-                        type="text"
-                        class="input nc-param-val"
-                        value="${escapeHtml(param.value)}"
-                        placeholder="not set"
-                        style="width:120px;"
-                      />
-                    </td>
-                    <td class="muted">${escapeHtml(param.unit)}</td>
-                    <td><span class="badge ${badgeCls}">${escapeHtml(param.source)}</span></td>
-                    <td class="muted">${escapeHtml(param.location_label || "—")}</td>
-                  </tr>
-                `;
-                  })
-                  .join("")}
+                ${renderParamTableRows(bimExtracted)}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title" style="margin-bottom:4px;">Architect &amp; Site Inputs (Population, Site &amp; Unmodeled Items)</h3>
+          <p class="card-desc" style="margin-bottom:10px;">
+            Enter Male / Female population for NBC sanitary fixture checks, plus site/corridor values not stored in the building BIM model.
+          </p>
+          <div class="table-scroll-full">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Parameter</th>
+                  <th>Value</th>
+                  <th>Unit</th>
+                  <th>Source</th>
+                  <th>Notes / Requirement</th>
+                  <th>Location</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${renderParamTableRows(architectInputs)}
               </tbody>
             </table>
           </div>

@@ -26,7 +26,7 @@ def export_run_excel(
     run_id: str,
     out_dir: Path | None = None,
 ) -> Path:
-    """Create a styled 2-sheet Excel report (Summary + Issues & Findings)."""
+    """Create a styled Excel report (single detailed sheet for BIM runs)."""
     run_row = conn.execute("SELECT * FROM check_runs WHERE run_id = ?", (run_id,)).fetchone()
     if run_row is None:
         raise KeyError(f"Check run '{run_id}' not found.")
@@ -47,8 +47,209 @@ def export_run_excel(
     }
     selected_pack_labels = [pack_names_map.get(pid, pid) for pid in selected_pack_ids]
     counts = json.loads(run_row["summary_counts_json"] or "{}")
+    attrs = json.loads(run_row["project_attrs_json"] or "{}")
+    extracted_params = json.loads(run_row["extracted_params_json"] or "{}")
 
     wb = Workbook()
+    header_fill = PatternFill(start_color="1F3A5F", end_color="1F3A5F", fill_type="solid")
+    subhdr_fill = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True, size=10.5)
+    section_font = Font(color="0F172A", bold=True, size=11)
+    bold_font = Font(bold=True, size=10)
+    thin_border = Border(
+        left=Side(style="thin", color="CBD5E1"),
+        right=Side(style="thin", color="CBD5E1"),
+        top=Side(style="thin", color="CBD5E1"),
+        bottom=Side(style="thin", color="CBD5E1"),
+    )
+    fills = {
+        "FAIL": PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid"),
+        "REVIEW_REQUIRED": PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid"),
+        "PASS": PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid"),
+        "INSUFFICIENT_DATA": PatternFill(start_color="F0F9FF", end_color="F0F9FF", fill_type="solid"),
+        "NOT_APPLICABLE": PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid"),
+    }
+    status_display = {
+        "PASS": "Pass",
+        "FAIL": "Fail",
+        "REVIEW_REQUIRED": "Review Required",
+        "INSUFFICIENT_DATA": "Insufficient Data",
+        "NOT_APPLICABLE": "Not Applicable",
+    }
+
+    if run_row["file_type"] == "archicad_bim":
+        ws = wb.active
+        ws.title = "Compliance Audit Report"
+        ws.views.sheetView[0].showGridLines = True
+
+        # Banner
+        ws.append(["SHILP SAHI — Archicad BIM & NBC 2026 Compliance Audit Report"])
+        ws["A1"].font = Font(bold=True, size=14, color="0F172A")
+        ws.merge_cells("A1:L1")
+        ws.row_dimensions[1].height = 26
+
+        # Section 1: Project & Population Summary
+        ws.append(["1. PROJECT, POPULATION & SUMMARY"])
+        ws.cell(row=ws.max_row, column=1).font = section_font
+        ws.cell(row=ws.max_row, column=1).fill = subhdr_fill
+        ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=12)
+
+        male_pop = attrs.get("male_population")
+        female_pop = attrs.get("female_population")
+        pop_text = (
+            f"Male: {male_pop or 0}, Female: {female_pop or 0}, Total: {(male_pop or 0) + (female_pop or 0)}"
+            if (male_pop or female_pop)
+            else "Not specified"
+        )
+        meta_pairs = [
+            ("Project Name", run_row["project_name"], "Run ID", run_row["run_id"]),
+            ("Model / Drawing", run_row["drawing_no"] or "BIM-MODEL", "Occupancy Group", attrs.get("occupancy_group") or "Residential"),
+            ("Design Population", pop_text, "Run Timestamp", run_row["created_at"]),
+            ("Guideline Packs", ", ".join(selected_pack_labels) or "National - NBC 2026 (SP 7)", "Summary Counts", f"Pass: {counts.get('PASS', 0)} | Fail: {counts.get('FAIL', 0)} | Review: {counts.get('REVIEW_REQUIRED', 0)} | Missing: {counts.get('INSUFFICIENT_DATA', 0)} | N/A: {counts.get('NOT_APPLICABLE', 0)}"),
+        ]
+        for k1, v1, k2, v2 in meta_pairs:
+            ws.append([k1, v1, "", "", k2, v2])
+            r = ws.max_row
+            ws.cell(row=r, column=1).font = bold_font
+            ws.cell(row=r, column=5).font = bold_font
+            ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=4)
+            ws.merge_cells(start_row=r, start_column=6, end_row=r, end_column=12)
+            for c_i in range(1, 13):
+                ws.cell(row=r, column=c_i).border = thin_border
+                ws.cell(row=r, column=c_i).alignment = Alignment(vertical="center", wrap_text=True)
+
+        # Section 2: Archicad Story Levels
+        bim_summary = attrs.get("bim_summary") or {}
+        stories = bim_summary.get("stories") or []
+        if stories:
+            ws.append([""])
+            ws.append(["2. ARCHICAD STORY LEVELS"])
+            ws.cell(row=ws.max_row, column=1).font = section_font
+            ws.cell(row=ws.max_row, column=1).fill = subhdr_fill
+            ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=12)
+
+            ws.append(["Story #", "Story Name", "Elevation (m)"])
+            hr = ws.max_row
+            for c_i in range(1, 4):
+                cell = ws.cell(row=hr, column=c_i)
+                cell.fill = header_fill
+                cell.font = header_font
+            for st_item in stories:
+                ws.append([st_item.get("number"), st_item.get("name"), st_item.get("level")])
+                rr = ws.max_row
+                for c_i in range(1, 4):
+                    ws.cell(row=rr, column=c_i).border = thin_border
+
+        # Section 3: Compliance Findings
+        ws.append([""])
+        ws.append(["3. COMPLIANCE ISSUES & FINDINGS"])
+        ws.cell(row=ws.max_row, column=1).font = section_font
+        ws.cell(row=ws.max_row, column=1).fill = subhdr_fill
+        ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=12)
+
+        f_cols = [
+            ("Issue ID", 11),
+            ("Status", 17),
+            ("Severity", 11),
+            ("Guideline Pack", 24),
+            ("Rule Code", 16),
+            ("Rule Title", 34),
+            ("Element ID / Story / (X, Y) Fault Location", 36),
+            ("Measured", 13),
+            ("Required", 20),
+            ("Unit", 9),
+            ("Recommended Remediation", 42),
+            ("Reviewer Sign-Off", 24),
+        ]
+        ws.append([c[0] for c in f_cols])
+        f_hdr_row = ws.max_row
+        for idx, (_, width) in enumerate(f_cols, start=1):
+            c = ws.cell(row=f_hdr_row, column=idx)
+            c.fill = header_fill
+            c.font = header_font
+            c.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+            ws.column_dimensions[get_column_letter(idx)].width = width
+        ws.row_dimensions[f_hdr_row].height = 24
+
+        for row in finding_rows:
+            st = row["status"]
+            rem_text = "Compliant — no action required." if st == "PASS" else (row["remediation_note"] or "")
+            vals = [
+                row["issue_code"] or "—",
+                status_display.get(st, st),
+                row["severity"],
+                row["pack_name"],
+                row["rule_code"],
+                row["rule_title"],
+                row["location_label"] or "—",
+                row["measured_value"] if row["measured_value"] is not None else "—",
+                row["required_text"],
+                row["unit"] or "",
+                rem_text,
+                row["reviewer_signoff_note"] or "",
+            ]
+            ws.append(vals)
+            r_idx = ws.max_row
+            fill = fills.get(st)
+            max_lines = 1
+            for c_idx, val in enumerate(vals, start=1):
+                cell = ws.cell(row=r_idx, column=c_idx)
+                cell.border = thin_border
+                cell.alignment = Alignment(vertical="top", wrap_text=True)
+                if c_idx in (2, 3) and fill is not None:
+                    cell.fill = fill
+                    cell.font = bold_font
+                col_w = f_cols[c_idx - 1][1]
+                max_lines = max(max_lines, math.ceil(len(str(val or "")) / max(col_w - 3, 8)))
+            ws.row_dimensions[r_idx].height = max(20, min(95, max_lines * 14 + 6))
+
+        # Section 4: Extracted BIM Parameters & How Found
+        if extracted_params:
+            ws.append([""])
+            ws.append(["4. EXTRACTED BIM PARAMETERS & EXTRACTION METHOD (HOW FOUND)"])
+            ws.cell(row=ws.max_row, column=1).font = section_font
+            ws.cell(row=ws.max_row, column=1).fill = subhdr_fill
+            ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=12)
+
+            ws.append(["Parameter", "Key", "Value", "Unit", "Source", "How It Was Found", "", "", "Element ID / Story / Location"])
+            p_hdr = ws.max_row
+            ws.merge_cells(start_row=p_hdr, start_column=6, end_row=p_hdr, end_column=8)
+            ws.merge_cells(start_row=p_hdr, start_column=9, end_row=p_hdr, end_column=12)
+            for c_i in range(1, 13):
+                cell = ws.cell(row=p_hdr, column=c_i)
+                cell.fill = header_fill
+                cell.font = header_font
+
+            for pkey, pinfo in extracted_params.items():
+                if not isinstance(pinfo, dict):
+                    continue
+                ws.append([
+                    pinfo.get("label") or pkey,
+                    pkey,
+                    pinfo.get("value") if pinfo.get("value") is not None else "—",
+                    pinfo.get("unit") or "",
+                    pinfo.get("source") or "",
+                    pinfo.get("how_found") or "—",
+                    "",
+                    "",
+                    pinfo.get("location_label") or "—",
+                ])
+                pr = ws.max_row
+                ws.merge_cells(start_row=pr, start_column=6, end_row=pr, end_column=8)
+                ws.merge_cells(start_row=pr, start_column=9, end_row=pr, end_column=12)
+                for c_i in range(1, 13):
+                    ws.cell(row=pr, column=c_i).border = thin_border
+                    ws.cell(row=pr, column=c_i).alignment = Alignment(vertical="top", wrap_text=True)
+                ws.row_dimensions[pr].height = 24
+
+        target_dir = out_dir or (REPORTS_DIR / run_id)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        dwg_slug = _safe_slug(run_row["drawing_no"] or run_row["project_name"], "bim")
+        out_path = target_dir / f"audit_{dwg_slug}_{run_id}.xlsx"
+        wb.save(out_path)
+        return out_path
+
+    # Legacy 2-sheet Excel export for non-BIM runs
     ws_sum = wb.active
     ws_sum.title = "Summary"
 
@@ -186,18 +387,208 @@ def export_run_excel(
     return out_path
 
 
+def _export_bim_annotated_pdf(
+    conn: sqlite3.Connection,
+    run_row: sqlite3.Row,
+    run_id: str,
+    out_dir: Path | None = None,
+) -> Path:
+    """Generate an A4 BIM Compliance Audit summary + A3 visual 2D floor plans per story with red fault annotations."""
+    import html as html_esc
+
+    finding_rows = conn.execute(
+        """
+        SELECT * FROM check_findings
+        WHERE run_id = ?
+        ORDER BY CASE WHEN issue_code IS NULL THEN 1 ELSE 0 END, issue_code ASC, rule_code ASC
+        """,
+        (run_id,),
+    ).fetchall()
+    selected_pack_ids = json.loads(run_row["selected_packs_json"] or "[]")
+    pack_names_map = {
+        r["id"]: r["name"]
+        for r in conn.execute("SELECT id, name FROM guideline_packs").fetchall()
+    }
+    pack_labels = ", ".join(pack_names_map.get(pid, pid) for pid in selected_pack_ids) or "National - NBC 2026"
+    counts = json.loads(run_row["summary_counts_json"] or "{}")
+    attrs = json.loads(run_row["project_attrs_json"] or "{}")
+    extracted_params = json.loads(run_row["extracted_params_json"] or "{}")
+    bim_summary = attrs.get("bim_summary") or {}
+    bim_plan = attrs.get("bim_plan_geometry") or {}
+
+    male_pop = attrs.get("male_population")
+    female_pop = attrs.get("female_population")
+    pop_str = f"Male: {male_pop or 0}, Female: {female_pop or 0}" if (male_pop or female_pop) else "Not specified"
+
+    stories_rows = "".join(
+        f"<tr><td>{html_esc.escape(str(s.get('number', '')))}</td>"
+        f"<td>{html_esc.escape(str(s.get('name', '')))}</td>"
+        f"<td>{html_esc.escape(str(s.get('level', '')))} m</td></tr>"
+        for s in (bim_summary.get("stories") or [])
+    )
+    param_rows = "".join(
+        f"<tr><td><b>{html_esc.escape(str(p.get('label') or k))}</b></td>"
+        f"<td>{html_esc.escape(str(p.get('value') if p.get('value') is not None else '—'))} {html_esc.escape(str(p.get('unit') or ''))}</td>"
+        f"<td>{html_esc.escape(str(p.get('how_found') or '—'))}</td>"
+        f"<td>{html_esc.escape(str(p.get('location_label') or '—'))}</td></tr>"
+        for k, p in extracted_params.items()
+        if isinstance(p, dict) and p.get("value") is not None
+    )
+    finding_html_rows = "".join(
+        f"<tr><td><b>{html_esc.escape(str(r['issue_code'] or '—'))}</b></td>"
+        f"<td>{html_esc.escape(str(r['status']))}</td>"
+        f"<td>{html_esc.escape(str(r['rule_title']))}</td>"
+        f"<td>{html_esc.escape(str(r['measured_value'] if r['measured_value'] is not None else '—'))} {html_esc.escape(str(r['unit'] or ''))}</td>"
+        f"<td>{html_esc.escape(str(r['required_text'] or ''))}</td>"
+        f"<td>{html_esc.escape(str(r['location_label'] or '—'))}</td></tr>"
+        for r in finding_rows
+    )
+
+    audit_html = f"""
+    <style>
+      body {{ font-family: sans-serif; font-size: 8.5pt; line-height: 1.38; color: #1e293b; }}
+      h1 {{ font-size: 14pt; color: #0f172a; margin: 0 0 4pt 0; }}
+      h2 {{ font-size: 10.5pt; color: #1d4ed8; margin: 9pt 0 3pt 0; }}
+      .meta {{ margin: 0 0 2pt 0; }}
+      .rule {{ border-bottom: 1pt solid #cbd5e1; margin: 5pt 0 8pt 0; }}
+      table {{ width: 100%; border-collapse: collapse; margin: 3pt 0 7pt 0; font-size: 8pt; }}
+      th, td {{ border: 0.6pt solid #cbd5e1; padding: 3pt 5pt; text-align: left; vertical-align: top; }}
+      th {{ background-color: #f8fafc; font-weight: bold; color: #0f172a; }}
+    </style>
+    <h1>Shilp Sahi &mdash; Archicad BIM Compliance Audit</h1>
+    <p class="meta"><b>Project:</b> {html_esc.escape(str(run_row['project_name']))} &nbsp;|&nbsp; <b>Run:</b> {html_esc.escape(run_id)}</p>
+    <p class="meta"><b>Occupancy:</b> {html_esc.escape(str(attrs.get('occupancy_group') or 'Residential'))} &nbsp;|&nbsp; <b>Population:</b> {html_esc.escape(pop_str)}</p>
+    <p class="meta"><b>Rule Books:</b> {html_esc.escape(pack_labels)}</p>
+    <p class="meta"><b>Summary:</b> Pass: {counts.get('PASS', 0)} &nbsp;|&nbsp; Fail: {counts.get('FAIL', 0)} &nbsp;|&nbsp; Review: {counts.get('REVIEW_REQUIRED', 0)} &nbsp;|&nbsp; Missing: {counts.get('INSUFFICIENT_DATA', 0)} &nbsp;|&nbsp; N/A: {counts.get('NOT_APPLICABLE', 0)}</p>
+    <div class="rule"></div>
+    {"<h2>1. Story Levels</h2><table><tr><th>#</th><th>Story Name</th><th>Elevation</th></tr>" + stories_rows + "</table>" if stories_rows else ""}
+    <h2>2. Extracted BIM Parameters &amp; Method</h2>
+    <table><tr><th>Parameter</th><th>Value</th><th>How It Was Found</th><th>Limiting Element / Story</th></tr>{param_rows}</table>
+    <h2>3. Compliance Findings</h2>
+    <table><tr><th>Issue</th><th>Status</th><th>Rule</th><th>Measured</th><th>Required</th><th>Fault Location</th></tr>{finding_html_rows}</table>
+    """
+
+    target_dir = out_dir or (REPORTS_DIR / run_id)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    dwg_slug = _safe_slug(run_row["drawing_no"] or run_row["project_name"], "bim")
+    out_path = target_dir / f"marked_{dwg_slug}_{run_id}.pdf"
+
+    mediabox = fitz.paper_rect("a4")
+    where = mediabox + (38, 34, -38, -34)
+    story = fitz.Story(html=audit_html)
+    writer = fitz.DocumentWriter(str(out_path))
+    more = True
+    while more:
+        dev = writer.begin_page(mediabox)
+        more, _ = story.place(where)
+        story.draw(dev, None)
+        writer.end_page()
+    writer.close()
+
+    # Append 2D vector floor plans per story with red fault annotations
+    story_plans = bim_plan.get("stories") or []
+    flagged = [r for r in finding_rows if r["status"] in ("FAIL", "REVIEW_REQUIRED")]
+
+    if story_plans:
+        doc = fitz.open(str(out_path))
+        try:
+            for sp in story_plans:
+                page = doc.new_page(width=1191.0, height=842.0)  # A3 landscape
+                sname = str(sp.get("name") or "STORY")
+                slevel = sp.get("level", 0.0)
+                page.insert_text((36, 36), f"Shilp Sahi BIM Plan — {sname} (Elevation: {slevel} m)", fontsize=14, fontname="helv", color=(0.06, 0.09, 0.16))
+                page.insert_text((36, 54), f"Project: {run_row['project_name']} | Run: {run_id} | Red boxes indicate FAIL / REVIEW_REQUIRED elements", fontsize=9, fontname="helv", color=(0.35, 0.42, 0.52))
+
+                all_boxes = (
+                    (sp.get("slabs") or [])
+                    + (sp.get("walls") or [])
+                    + (sp.get("doors") or [])
+                    + (sp.get("windows") or [])
+                    + (sp.get("stairs") or [])
+                )
+                if not all_boxes:
+                    continue
+                min_x = min(b["xMin"] for b in all_boxes)
+                max_x = max(b["xMax"] for b in all_boxes)
+                min_y = min(b["yMin"] for b in all_boxes)
+                max_y = max(b["yMax"] for b in all_boxes)
+                span_x = max(1.0, max_x - min_x)
+                span_y = max(1.0, max_y - min_y)
+
+                pad_l, pad_t, pad_r, pad_b = 50.0, 80.0, 50.0, 60.0
+                draw_w = 1191.0 - pad_l - pad_r
+                draw_h = 842.0 - pad_t - pad_b
+                scale = min(draw_w / span_x, draw_h / span_y)
+                ox = pad_l + (draw_w - span_x * scale) / 2.0
+                oy = pad_t + (draw_h - span_y * scale) / 2.0
+
+                def _tx(b: dict[str, Any]) -> fitz.Rect:
+                    x0 = ox + (b["xMin"] - min_x) * scale
+                    x1 = ox + (b["xMax"] - min_x) * scale
+                    # Flip Y for plan orientation
+                    y0 = oy + (max_y - b["yMax"]) * scale
+                    y1 = oy + (max_y - b["yMin"]) * scale
+                    return fitz.Rect(x0, y0, max(x0 + 2.0, x1), max(y0 + 2.0, y1))
+
+                for sb in (sp.get("slabs") or []):
+                    page.draw_rect(_tx(sb), color=(0.82, 0.85, 0.90), fill=(0.96, 0.97, 0.99), width=0.5)
+                for wb in (sp.get("walls") or []):
+                    page.draw_rect(_tx(wb), color=(0.25, 0.30, 0.38), fill=(0.45, 0.50, 0.58), width=0.6)
+                for st_b in (sp.get("stairs") or []):
+                    page.draw_rect(_tx(st_b), color=(0.85, 0.55, 0.10), fill=(0.99, 0.94, 0.80), width=1.0)
+                for win_b in (sp.get("windows") or []):
+                    page.draw_rect(_tx(win_b), color=(0.05, 0.58, 0.55), fill=None, width=1.1)
+                for d_b in (sp.get("doors") or []):
+                    page.draw_rect(_tx(d_b), color=(0.15, 0.40, 0.85), fill=(0.88, 0.93, 1.0), width=1.0)
+
+                # Red annotations for faults matching this story (or GF fallback)
+                red = (0.86, 0.12, 0.12)
+                for fr in flagged:
+                    braw = fr["bbox_json"]
+                    if not braw:
+                        continue
+                    try:
+                        bobj = json.loads(braw)
+                    except Exception:
+                        continue
+                    if not isinstance(bobj, dict) or "xMin" not in bobj:
+                        continue
+                    fstory = str(bobj.get("story") or "").strip().lower()
+                    if fstory and fstory != sname.lower():
+                        continue
+                    rect = _tx(bobj)
+                    pad_r_px = 6.0
+                    hl = fitz.Rect(rect.x0 - pad_r_px, rect.y0 - pad_r_px, rect.x1 + pad_r_px, rect.y1 + pad_r_px)
+                    page.draw_rect(hl, color=red, width=2.2, fill=None)
+                    tag = f"{fr['issue_code'] or 'ISS'}: {bobj.get('eid') or ''}".strip(": ")
+                    tag_rect = fitz.Rect(hl.x0, max(62.0, hl.y0 - 15.0), hl.x0 + max(58.0, len(tag) * 5.8 + 8.0), max(76.0, hl.y0 - 1.0))
+                    page.draw_rect(tag_rect, color=red, fill=red, width=0.5)
+                    page.insert_text((tag_rect.x0 + 4.0, tag_rect.y1 - 3.5), tag, fontsize=8.5, fontname="helv", color=(1.0, 1.0, 1.0))
+
+            tmp_out = out_path.with_suffix(".tmp.pdf")
+            doc.save(str(tmp_out))
+        finally:
+            doc.close()
+        if tmp_out.is_file():
+            tmp_out.replace(out_path)
+
+    return out_path
+
+
 def export_run_annotated_pdf(
     conn: sqlite3.Connection,
     run_id: str,
     out_dir: Path | None = None,
 ) -> Path:
-    """Draw red outline boxes and compact ISS-XXX tags onto the working drawing PDF."""
+    """Draw red outline boxes and compact ISS-XXX tags onto the working drawing PDF (or generate BIM PDF)."""
     run_row = conn.execute("SELECT * FROM check_runs WHERE run_id = ?", (run_id,)).fetchone()
     if run_row is None:
         raise KeyError(f"Check run '{run_id}' not found.")
 
     working_pdf = Path(run_row["working_pdf_path"] or "")
     if not working_pdf.is_file():
+        if run_row["file_type"] == "archicad_bim":
+            return _export_bim_annotated_pdf(conn, run_row, run_id, out_dir=out_dir)
         raise FileNotFoundError(f"Working PDF not found for run '{run_id}'.")
 
     finding_rows = conn.execute(

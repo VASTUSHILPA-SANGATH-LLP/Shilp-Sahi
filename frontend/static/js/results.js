@@ -125,7 +125,7 @@ export function createResultsView(onOpenSource = null) {
     const list = rawList.filter((f) => rState.showNotExpected || f.missing_reason !== "NOT_EXPECTED_ON_SHEET");
     const sel = allFindings.find((f) => f.id === rState.selectedFindingId) || list[0] || null;
     const pageNum = sel?.page_number || 1;
-    const hasPdf = Boolean(d?.working_pdf_path);
+    const hasPdf = Boolean(d?.working_pdf_path) || d?.file_type === "archicad_bim";
 
     root.innerHTML = `
       <div class="card compact-banner">

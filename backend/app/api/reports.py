@@ -49,7 +49,7 @@ def list_report_runs():
                 "file_name": r["file_name"],
                 "pdf_filename": r["pdf_filename"],
                 "dwg_filename": r["dwg_filename"],
-                "has_pdf": bool(r["working_pdf_path"] and Path(r["working_pdf_path"]).is_file()),
+                "has_pdf": bool((r["working_pdf_path"] and Path(r["working_pdf_path"]).is_file()) or "Archicad" in (r["file_name"] or "")),
                 "selected_packs": [pack_map.get(pid, pid) for pid in pack_ids],
                 "summary_counts": counts,
                 "created_at": r["created_at"],

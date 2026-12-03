@@ -23,10 +23,10 @@ _EXCLUDE_EXIT_DOOR_WORDS = (
 
 _EXPLICIT_EXIT_WORDS = ("exit", "main", "entrance", "entry", "front", "foyer")
 
-_NON_HABITABLE_STORY_WORDS = (
-    "foundation", "footing", "plinth", "sub", "terrace", "roof",
-    "mumty", "headroom", "overhead", "tank", "oht", "parapet",
-)
+_TEMPLATE_STORY_WORDS = ("template", "scrap", "legend", "junk", "sample", "dummy")
+
+_TOP_ROOF_STOP_WORDS = ("terrace", "roof")
+_ABOVE_TERRACE_WORDS = ("extra", "mumty", "headroom", "overhead", "tank", "oht", "parapet", "stairhead")
 
 
 def _connect_live_archicad() -> Any:
@@ -65,6 +65,61 @@ def _unpack_bbox(raw_box: Any) -> Any:
     return None
 
 
+def _elem_id(row: dict[str, Any]) -> str:
+    for k in ("General_ElementID", "IdAndCategories_ElementID"):
+        v = row.get(k)
+        if v:
+            return str(v).strip()
+    for k, v in row.items():
+        if "elementid" in k.lower() and v:
+            return str(v).strip()
+    return ""
+
+
+def _elem_story_name(row: dict[str, Any]) -> str:
+    for k, v in row.items():
+        if "homestory" in k.lower() and "name" in k.lower() and v:
+            return str(v).strip()
+    return ""
+
+
+def _story_for_z(z: float | None, stories: list[dict[str, Any]]) -> str:
+    if z is None or not stories:
+        return ""
+    best = stories[0]
+    for s in stories:
+        if s["level"] <= z + 0.35:
+            best = s
+        else:
+            break
+    return best["name"]
+
+
+def _fmt_loc(eid: str, story: str, bb: Any = None, fallback: str = "") -> str:
+    parts: list[str] = []
+    if eid:
+        parts.append(eid)
+    if story:
+        parts.append(f"Story: {story}")
+    if bb is not None:
+        cx = round((bb.xMin + bb.xMax) / 2.0, 2)
+        cy = round((bb.yMin + bb.yMax) / 2.0, 2)
+        parts.append(f"Loc: ({cx}m, {cy}m)")
+    return " · ".join(parts) if parts else fallback
+
+
+def _is_template_element(row: dict[str, Any], bb: Any, template_stories: list[dict[str, Any]], min_valid_z: float | None) -> bool:
+    sname = _elem_story_name(row).lower()
+    if sname and any(tw in sname for tw in _TEMPLATE_STORY_WORDS):
+        return True
+    if bb is not None:
+        if any(ts["level"] - 0.5 <= bb.zMin < ts["level"] + 2.8 for ts in template_stories):
+            return True
+        if min_valid_z is not None and bb.zMin < min_valid_z - 0.4 and bb.zMin < -0.5:
+            return True
+    return False
+
+
 def _extract_stories(conn: Any) -> list[dict[str, Any]]:
     acc = conn.commands
     act = getattr(conn, "types", None)
@@ -89,12 +144,12 @@ def _extract_stories(conn: Any) -> list[dict[str, Any]]:
                     {
                         "number": getattr(st, "floorNumber", 0),
                         "name": str(getattr(st, "name", "") or "").strip(),
-                        "level": float(lvl),
+                        "level": round(float(lvl), 3),
                     }
                 )
         if items and max(abs(it["level"]) for it in items) > 500.0:
             for it in items:
-                it["level"] /= 1000.0
+                it["level"] = round(it["level"] / 1000.0, 3)
         items.sort(key=lambda it: it["level"])
         logger.info("Archicad stories extracted (%d): %s", len(items), [(i["number"], i["name"], i["level"]) for i in items])
         return items
@@ -106,23 +161,46 @@ def _extract_stories(conn: Any) -> list[dict[str, Any]]:
 def _compute_floor_to_floor(
     stories: list[dict[str, Any]],
     major_slabs: list[Any],
-) -> tuple[float | None, str]:
-    # 1. Primary: Story floorLevel deltas (habitable floor range 2.2m .. 6.0m)
+) -> tuple[float | None, str, str, list[dict[str, Any]]]:
+    """Compute habitable floor-to-floor height stopping at Terrace/Roof (excluding Extra/Mumty/Template)."""
     if len(stories) >= 2:
-        deltas: list[float] = []
-        for a, b in zip(stories, stories[1:]):
-            # Skip sub-basement / foundation steps cleanly
-            if a["level"] < -0.5 or any(w in a["name"].lower() for w in ("foundation", "footing")):
+        clean_stories = [
+            s for s in stories
+            if not any(tw in s["name"].lower() for tw in _TEMPLATE_STORY_WORDS)
+            and not any(w in s["name"].lower() for w in ("foundation", "footing"))
+        ]
+        # Exclude stories above TERRACE / ROOF (like EXTRA 1, MUMTY, OHT)
+        habitable_chain: list[dict[str, Any]] = []
+        for s in clean_stories:
+            lname = s["name"].lower()
+            if s["level"] < -0.5 and "basement" not in lname and "level -" not in lname:
+                continue
+            if any(aw in lname for aw in _ABOVE_TERRACE_WORDS):
+                continue
+            habitable_chain.append(s)
+            if any(rw in lname for rw in _TOP_ROOF_STOP_WORDS):
+                break
+
+        spans: list[dict[str, Any]] = []
+        for a, b in zip(habitable_chain, habitable_chain[1:]):
+            if a["level"] < -0.5:
                 continue
             d = round(b["level"] - a["level"], 3)
             if 2.2 <= d <= 6.0:
-                deltas.append(d)
-        if deltas:
-            return min(deltas), f"Archicad Story Levels ({len(deltas)} floor span(s))"
+                spans.append({"from": a["name"], "to": b["name"], "height_m": d})
 
-    # 2. Fallback: Structural Slab top-Z clusters (>= 15 sqm slabs)
+        if spans:
+            min_span = min(spans, key=lambda x: x["height_m"])
+            span_desc = "; ".join(f"{s['from']} -> {s['to']}: {s['height_m']}m" for s in spans)
+            return (
+                min_span["height_m"],
+                f"{min_span['from']} -> {min_span['to']} ({min_span['height_m']} m)",
+                f"Archicad Story Settings ({len(spans)} habitable span(s): {span_desc})",
+                spans,
+            )
+
     if len(major_slabs) >= 2:
-        z_levels = sorted(b.zMax for b in major_slabs)
+        z_levels = sorted(b.zMax for b in major_slabs if b.zMax >= -0.3)
         clusters: list[float] = []
         for z in z_levels:
             if not clusters or (z - clusters[-1]) > 0.25:
@@ -133,9 +211,15 @@ def _compute_floor_to_floor(
             if 2.2 <= (b - a) <= 6.0
         ]
         if slab_deltas:
-            return min(slab_deltas), f"Archicad Structural Slab Levels ({len(slab_deltas)} floor span(s))"
+            val = min(slab_deltas)
+            return (
+                val,
+                f"Structural Slabs ({len(slab_deltas)} span(s))",
+                f"Clustered major Slab top elevations (>= 15 sqm): {slab_deltas}",
+                [],
+            )
 
-    return None, ""
+    return None, "", "", []
 
 
 def _compute_parapet_height(
@@ -145,11 +229,16 @@ def _compute_parapet_height(
     ground_z: float,
     walls_meta: list[dict[str, Any]],
     railings_meta: list[dict[str, Any]],
-) -> tuple[float | None, str]:
+    stories: list[dict[str, Any]],
+) -> tuple[float | None, str, str]:
+    terrace_story = next((s for s in stories if any(rw in s["name"].lower() for rw in _TOP_ROOF_STOP_WORDS)), None)
     upper_slab_zs = sorted({round(b.zMax, 3) for b in major_slabs if b.zMax >= ground_z + 2.2})
-    max_slab_z = upper_slab_zs[-1] if upper_slab_zs else None
+    if terrace_story is not None:
+        preferred_terrace_z = terrace_story["level"]
+    else:
+        preferred_terrace_z = upper_slab_zs[-1] if upper_slab_zs else None
 
-    candidates: list[tuple[float, float, bool]] = []  # (height, span_weight, is_explicit_or_top)
+    candidates: list[tuple[float, float, bool, str, Any, str]] = []  # (h, span, is_top_or_named, eid, bb, story)
 
     def _scan_group(boxes: list[Any], metas: list[dict[str, Any]], is_railing: bool) -> None:
         for b, meta in zip(boxes, metas):
@@ -157,6 +246,7 @@ def _compute_parapet_height(
                 continue
             h = round(b.zMax - b.zMin, 3)
             span = max(b.xMax - b.xMin, b.yMax - b.yMin)
+            eid = _elem_id(meta)
             tag_text = " ".join(
                 str(meta.get(k) or "")
                 for k in meta
@@ -173,36 +263,40 @@ def _compute_parapet_height(
             on_top_terrace = False
             if upper_slab_zs:
                 on_slab = any(abs(b.zMin - sz) <= 0.55 for sz in upper_slab_zs)
-                on_top_terrace = max_slab_z is not None and abs(b.zMin - max_slab_z) <= 0.55
             elif b.zMin >= ground_z + 2.4:
                 on_slab = True
 
+            if preferred_terrace_z is not None and abs(b.zMin - preferred_terrace_z) <= 0.6:
+                on_top_terrace = True
+
             if is_named_parapet or on_slab or is_railing:
-                candidates.append((h, span, bool(is_named_parapet or on_top_terrace)))
+                st_name = _elem_story_name(meta) or _story_for_z(b.zMin, stories)
+                candidates.append((h, span, bool(is_named_parapet or on_top_terrace), eid or ("Railing" if is_railing else "Wall"), b, st_name))
 
     _scan_group(wall_boxes, walls_meta, is_railing=False)
     _scan_group(railing_boxes, railings_meta, is_railing=True)
 
     if not candidates:
-        return None, ""
+        return None, "", ""
 
     top_only = [c for c in candidates if c[2]]
     pool = top_only if top_only else candidates
 
-    # Cluster heights within 0.03m and pick the longest total parapet run
     buckets: dict[float, float] = {}
-    for h, weight, _ in pool:
+    for h, weight, *_ in pool:
         key = round(round(h / 0.02) * 0.02, 2)
         buckets[key] = buckets.get(key, 0.0) + weight
 
     best_bucket = max(buckets.items(), key=lambda kv: (round(kv[1], 1), -kv[0]))[0]
-    matching = [h for h, _, _ in pool if abs(h - best_bucket) <= 0.03]
-    final_h = round(Counter(matching).most_common(1)[0][0], 3)
-    return final_h, f"Archicad Terrace Parapet Elements ({len(pool)} segment(s))"
+    matching = [c for c in pool if abs(c[0] - best_bucket) <= 0.03]
+    final_h = round(Counter(c[0] for c in matching).most_common(1)[0][0], 3)
+    sample = next((c for c in matching if c[0] == final_h), matching[0])
+    loc = _fmt_loc(sample[3], sample[5], sample[4], f"{len(pool)} segment(s)")
+    how = f"Dominant upper-slab Wall/Railing height (0.65-1.65 m) weighted by perimeter length across {len(pool)} segment(s)"
+    return final_h, loc, how
 
 
 def _has_open_cardinal_ray(cx: float, cy: float, bldg_walls: list[Any]) -> bool:
-    """Return True if at least one of (+X, -X, +Y, -Y) has no building wall beyond 1.2m."""
     tol = 0.45
     step = 1.2
     blocked_pos_x = any(w.xMin > cx + step and (w.yMin - tol) <= cy <= (w.yMax + tol) for w in bldg_walls)
@@ -210,6 +304,41 @@ def _has_open_cardinal_ray(cx: float, cy: float, bldg_walls: list[Any]) -> bool:
     blocked_pos_y = any(w.yMin > cy + step and (w.xMin - tol) <= cx <= (w.xMax + tol) for w in bldg_walls)
     blocked_neg_y = any(w.yMax < cy - step and (w.xMin - tol) <= cx <= (w.xMax + tol) for w in bldg_walls)
     return not (blocked_pos_x and blocked_neg_x and blocked_pos_y and blocked_neg_y)
+
+
+def _suggest_occupancy(objects: list[dict[str, Any]], zones: list[dict[str, Any]], zone_name_candidates: list[str]) -> tuple[str, str]:
+    text_pool = " ".join(
+        str(o.get("IdAndCategories_LibraryPartName") or "").lower()
+        for o in objects
+    ) + " " + " ".join(
+        str(z.get(k) or "").lower()
+        for z in zones
+        for k in zone_name_candidates
+    )
+    if any(k in text_pool for k in ("hospital", "ward", "clinic", "operation")):
+        return "Institutional", "Inferred from healthcare/ward BIM objects or zones"
+    if any(k in text_pool for k in ("classroom", "lecture", "school", "library")):
+        return "Educational", "Inferred from educational BIM objects or zones"
+    if any(k in text_pool for k in ("auditorium", "stage", "gym", "yoga", "banquet")):
+        return "Assembly", "Inferred from assembly/recreation BIM objects or zones"
+    if any(k in text_pool for k in ("workstation", "office", "conference", "cubicle")):
+        return "Business", "Inferred from office/workstation BIM objects or zones"
+    if any(k in text_pool for k in ("bed", "sofa", "wardrobe", "kitchen", "shower", "dining")):
+        return "Residential", "Inferred from residential furniture/kitchen/bedroom BIM objects"
+    return "Residential", "Default architectural occupancy (verify in dropdown)"
+
+
+def _compact_box(bb: Any, eid: str = "", extra: dict[str, Any] | None = None) -> dict[str, Any]:
+    item = {
+        "xMin": round(bb.xMin, 3),
+        "xMax": round(bb.xMax, 3),
+        "yMin": round(bb.yMin, 3),
+        "yMax": round(bb.yMax, 3),
+        "eid": eid,
+    }
+    if extra:
+        item.update(extra)
+    return item
 
 
 def extract_from_live_archicad(project_name_override: str | None = None) -> dict[str, Any]:
@@ -235,12 +364,16 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         n for n in ("Zone_MeasuredArea", "Zone_CalculatedArea", "Zone_NetArea", "General_Area")
         if n in builtin_map
     ] + sorted(n for n in builtin_map if "zone" in n.lower() and "area" in n.lower())
+
+    pos_prop_names = [
+        n for n in builtin_map
+        if n in ("IdAndCategories_Position", "General_Position") or n.lower().endswith("_position")
+    ]
     common_meta_props = [
         n for n in builtin_map
-        if any(k in n.lower() for k in ("elementid", "position", "layer", "homestory", "librarypartname"))
-    ]
+        if any(k in n.lower() for k in ("elementid", "layer", "homestory", "librarypartname"))
+    ] + pos_prop_names
 
-    # Resolve enum display names upfront (single batch call per property group)
     enum_cache: dict[str, dict[str, str]] = {}
 
     def _build_enum_lookup(pid_list: list[Any], prop_names_used: list[str]) -> None:
@@ -303,167 +436,174 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             rows.append(row)
         return rows
 
-    zones = _get_elements("Zone", zone_name_candidates + zone_area_candidates + common_meta_props)
-    doors = _get_elements("Door", ["General_Width", "General_Height"] + common_meta_props)
-    windows = _get_elements("Window", ["General_Width", "General_Height"])
-    stairs = _get_elements("Stair", stair_prop_names + ["General_Width"])
-    objects = _get_elements("Object", ["IdAndCategories_LibraryPartName"])
-    walls_meta = _get_elements("Wall", common_meta_props)
-    railings_meta = _get_elements("Railing", common_meta_props)
-
     stories = _extract_stories(conn)
+    template_stories = [s for s in stories if any(tw in s["name"].lower() for tw in _TEMPLATE_STORY_WORDS)]
+    non_template_stories = [s for s in stories if s not in template_stories]
+    min_valid_story_z = min((s["level"] for s in non_template_stories if s["level"] >= -0.5), default=None)
 
-    building_height_m: float | None = None
-    floor_to_floor_height_m: float | None = None
-    f2f_loc = ""
-    parapet_height_m: float | None = None
-    parapet_loc = ""
-    exit_count: int | None = None
-    exit_loc = "Archicad Ground-Floor Perimeter Doors (>= 0.9m)"
+    zones_all = _get_elements("Zone", zone_name_candidates + zone_area_candidates + common_meta_props)
+    doors_all = _get_elements("Door", ["General_Width", "General_Height"] + common_meta_props)
+    windows_all = _get_elements("Window", ["General_Width", "General_Height"] + common_meta_props)
+    stairs_all = _get_elements("Stair", stair_prop_names + ["General_Width"] + common_meta_props)
+    objects_all = _get_elements("Object", ["IdAndCategories_LibraryPartName"] + common_meta_props)
+    walls_all = _get_elements("Wall", common_meta_props)
+    slabs_all = _get_elements("Slab", common_meta_props)
+    roofs_all = _get_elements("Roof", common_meta_props)
+    railings_all = _get_elements("Railing", common_meta_props)
 
-    if hasattr(acc, "Get3DBoundingBoxes"):
-        walls = [w["_elem"] for w in walls_meta] if walls_meta else (acc.GetElementsByType("Wall") or [])
-        slabs = acc.GetElementsByType("Slab") or []
-        roofs = acc.GetElementsByType("Roof") or []
-        railings = [r["_elem"] for r in railings_meta] if railings_meta else []
-        struct_elems = walls + slabs + roofs
+    def _get_boxes_map(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        if not rows or not hasattr(acc, "Get3DBoundingBoxes"):
+            return {}
+        try:
+            raw_boxes = acc.Get3DBoundingBoxes([r["_elem"].elementId for r in rows])
+            return {r["guid"]: _unpack_bbox(b) for r, b in zip(rows, raw_boxes)}
+        except Exception:
+            return {}
 
-        wall_boxes: list[Any] = []
-        slab_boxes: list[Any] = []
-        railing_boxes: list[Any] = []
+    door_boxes_map = _get_boxes_map(doors_all)
+    window_boxes_map = _get_boxes_map(windows_all)
+    stair_boxes_map = _get_boxes_map(stairs_all)
+    object_boxes_map = _get_boxes_map(objects_all)
+    wall_boxes_map = _get_boxes_map(walls_all)
+    slab_boxes_map = _get_boxes_map(slabs_all)
+    roof_boxes_map = _get_boxes_map(roofs_all)
+    railing_boxes_map = _get_boxes_map(railings_all)
+    zone_boxes_map = _get_boxes_map(zones_all)
 
-        if walls:
-            wall_boxes = [_unpack_bbox(b) for b in acc.Get3DBoundingBoxes([w.elementId for w in walls])]
-        if slabs:
-            slab_boxes = [_unpack_bbox(b) for b in acc.Get3DBoundingBoxes([s.elementId for s in slabs])]
-        if railings:
-            try:
-                railing_boxes = [_unpack_bbox(b) for b in acc.Get3DBoundingBoxes([r.elementId for r in railings])]
-            except Exception:
-                railing_boxes = []
-
-        valid_wall_boxes = [b for b in wall_boxes if b is not None]
-        valid_slab_boxes = [b for b in slab_boxes if b is not None]
-
-        if struct_elems:
-            bboxes = acc.Get3DBoundingBoxes([e.elementId for e in struct_elems])
-            valid_boxes = [_unpack_bbox(b) for b in bboxes if _unpack_bbox(b) is not None]
-            if valid_boxes:
-                min_z = min(b.zMin for b in valid_boxes)
-                max_z = max(b.zMax for b in valid_boxes)
-                bh = round(max_z - max(0.0, min_z), 3)
-                if 2.0 <= bh <= 150.0:
-                    building_height_m = bh
-
-        above_ground_walls = [b.zMin for b in valid_wall_boxes if b.zMin >= -0.3]
-        ground_z = min(above_ground_walls) if above_ground_walls else (min(b.zMin for b in valid_wall_boxes) if valid_wall_boxes else 0.0)
-
-        major_slabs = [
-            b for b in valid_slab_boxes
-            if (b.xMax - b.xMin) * (b.yMax - b.yMin) >= 15.0
+    def _filter_non_template(rows: list[dict[str, Any]], bmap: dict[str, Any]) -> list[dict[str, Any]]:
+        return [
+            r for r in rows
+            if not _is_template_element(r, bmap.get(r["guid"]), template_stories, min_valid_story_z)
         ]
 
-        floor_to_floor_height_m, f2f_loc = _compute_floor_to_floor(stories, major_slabs)
-        parapet_height_m, parapet_loc = _compute_parapet_height(
-            wall_boxes, railing_boxes, major_slabs, ground_z, walls_meta, railings_meta
-        )
+    zones = _filter_non_template(zones_all, zone_boxes_map)
+    doors = _filter_non_template(doors_all, door_boxes_map)
+    windows = _filter_non_template(windows_all, window_boxes_map)
+    stairs = _filter_non_template(stairs_all, stair_boxes_map)
+    objects = _filter_non_template(objects_all, object_boxes_map)
+    walls_meta = _filter_non_template(walls_all, wall_boxes_map)
+    slabs_meta = _filter_non_template(slabs_all, slab_boxes_map)
+    roofs_meta = _filter_non_template(roofs_all, roof_boxes_map)
+    railings_meta = _filter_non_template(railings_all, railing_boxes_map)
 
-        # Ground-Floor Exit Count (Position=="Exterior" OR 2D Open-Air Ray against building walls)
-        if doors:
-            door_boxes = [_unpack_bbox(b) for b in acc.Get3DBoundingBoxes([d["_elem"].elementId for d in doors])]
-            valid_door_zs = [db.zMin for db in door_boxes if db is not None and db.zMin >= -0.3]
-            gf_door_z = min(valid_door_zs) if valid_door_zs else ground_z
+    wall_boxes = [wall_boxes_map.get(r["guid"]) for r in walls_meta]
+    slab_boxes = [slab_boxes_map.get(r["guid"]) for r in slabs_meta]
+    roof_boxes = [roof_boxes_map.get(r["guid"]) for r in roofs_meta]
+    railing_boxes = [railing_boxes_map.get(r["guid"]) for r in railings_meta]
 
-            # Filter building walls on ground floor (exclude low <2m compound walls & isolated out-of-slab walls)
-            gf_tall_walls = [
-                b for b in valid_wall_boxes
-                if (b.zMax - b.zMin) >= 2.0 and b.zMin <= gf_door_z + 1.5 and b.zMax >= gf_door_z + 1.5
-            ]
-            if major_slabs and gf_tall_walls:
-                gf_slabs = [s for s in major_slabs if gf_door_z - 1.5 <= s.zMax <= gf_door_z + 4.5] or major_slabs
-                sx0 = min(s.xMin for s in gf_slabs) - 1.5
-                sx1 = max(s.xMax for s in gf_slabs) + 1.5
-                sy0 = min(s.yMin for s in gf_slabs) - 1.5
-                sy1 = max(s.yMax for s in gf_slabs) + 1.5
-                slab_walls = [w for w in gf_tall_walls if w.xMax >= sx0 and w.xMin <= sx1 and w.yMax >= sy0 and w.yMin <= sy1]
-                if slab_walls:
-                    gf_tall_walls = slab_walls
+    valid_wall_boxes = [b for b in wall_boxes if b is not None]
+    valid_slab_boxes = [b for b in slab_boxes if b is not None]
 
-            pos_values = {
-                str(d[k]).strip().lower()
-                for d in doors
+    above_ground_walls = [b.zMin for b in valid_wall_boxes if b.zMin >= -0.3]
+    ground_z = min(above_ground_walls) if above_ground_walls else (min(b.zMin for b in valid_wall_boxes) if valid_wall_boxes else 0.0)
+
+    major_slabs = [
+        b for b in valid_slab_boxes
+        if (b.xMax - b.xMin) * (b.yMax - b.yMin) >= 15.0
+    ]
+
+    # Building Height + exact top element
+    building_height_m: float | None = None
+    bh_loc = ""
+    bh_how = ""
+    struct_pairs = [
+        (b, r, typ)
+        for rows, bmap, typ in ((walls_meta, wall_boxes_map, "Wall"), (slabs_meta, slab_boxes_map, "Slab"), (roofs_meta, roof_boxes_map, "Roof"))
+        for r in rows
+        for b in [bmap.get(r["guid"])]
+        if b is not None
+    ]
+    if struct_pairs:
+        min_z = min(b.zMin for b, _, _ in struct_pairs)
+        top_b, top_r, top_typ = max(struct_pairs, key=lambda x: x[0].zMax)
+        bh = round(top_b.zMax - max(0.0, min_z), 3)
+        if 2.0 <= bh <= 150.0:
+            building_height_m = bh
+            top_eid = _elem_id(top_r) or top_typ
+            top_story = _elem_story_name(top_r) or _story_for_z(top_b.zMin, non_template_stories)
+            bh_loc = _fmt_loc(top_eid, top_story, top_b, "Highest structural element")
+            bh_how = f"3D Bounding Box max(zMax) - max(0, min(zMin)) across {len(walls_meta)} Walls, {len(slabs_meta)} Slabs, {len(roofs_meta)} Roofs (top at z={round(top_b.zMax, 3)}m)"
+
+    floor_to_floor_height_m, f2f_loc, f2f_how, story_spans = _compute_floor_to_floor(stories, major_slabs)
+    parapet_height_m, parapet_loc, parapet_how = _compute_parapet_height(
+        wall_boxes, railing_boxes, major_slabs, ground_z, walls_meta, railings_meta, non_template_stories
+    )
+
+    # Ground-Floor Exit Count
+    exit_count: int | None = None
+    exit_loc = "Archicad Ground-Floor Perimeter Doors (>= 0.9m)"
+    exit_how = ""
+    gf_exit_boxes: list[dict[str, Any]] = []
+
+    if doors:
+        door_boxes = [door_boxes_map.get(d["guid"]) for d in doors]
+        valid_door_zs = [db.zMin for db in door_boxes if db is not None and db.zMin >= -0.3]
+        gf_door_z = min(valid_door_zs) if valid_door_zs else ground_z
+
+        gf_tall_walls = [
+            b for b in valid_wall_boxes
+            if (b.zMax - b.zMin) >= 2.0 and b.zMin <= gf_door_z + 1.5 and b.zMax >= gf_door_z + 1.5
+        ]
+        if major_slabs and gf_tall_walls:
+            gf_slabs = [s for s in major_slabs if gf_door_z - 1.5 <= s.zMax <= gf_door_z + 4.5] or major_slabs
+            sx0 = min(s.xMin for s in gf_slabs) - 1.5
+            sx1 = max(s.xMax for s in gf_slabs) + 1.5
+            sy0 = min(s.yMin for s in gf_slabs) - 1.5
+            sy1 = max(s.yMax for s in gf_slabs) + 1.5
+            slab_walls = [w for w in gf_tall_walls if w.xMax >= sx0 and w.xMin <= sx1 and w.yMax >= sy0 and w.yMin <= sy1]
+            if slab_walls:
+                gf_tall_walls = slab_walls
+
+        gf_exits = 0
+        exit_tags: list[str] = []
+        gf_wide_count = 0
+        for d, db in zip(doors, door_boxes):
+            if db is None:
+                continue
+            w = d.get("General_Width")
+            span_w = max(db.xMax - db.xMin, db.yMax - db.yMin)
+            eff_w = float(w) if isinstance(w, (int, float)) and w > 0 else span_w
+            if eff_w < 0.9:
+                continue
+            if db.zMin < gf_door_z - 0.6 or db.zMin > gf_door_z + 1.8:
+                continue
+            gf_wide_count += 1
+
+            meta_text = " ".join(
+                str(d.get(k) or "")
                 for k in d
-                if "position" in k.lower() and d.get(k)
-            }
-            gf_exits = 0
-            exit_tags: list[str] = []
-            gf_wide_count = 0
-            for d, db in zip(doors, door_boxes):
-                w = d.get("General_Width")
-                if db is None:
-                    continue
-                span_w = max(db.xMax - db.xMin, db.yMax - db.yMin)
-                eff_w = float(w) if isinstance(w, (int, float)) and w > 0 else span_w
-                if eff_w < 0.9:
-                    continue
-                if db.zMin < gf_door_z - 0.6 or db.zMin > gf_door_z + 1.8:
-                    continue
-                gf_wide_count += 1
+                if k not in ("guid", "_elem", "General_Width", "General_Height")
+            ).lower()
+            if any(bad in meta_text for bad in _EXCLUDE_EXIT_DOOR_WORDS):
+                continue
 
-                meta_text = " ".join(
-                    str(d.get(k) or "")
-                    for k in d
-                    if k not in ("guid", "_elem", "General_Width", "General_Height")
-                ).lower()
-                if any(bad in meta_text for bad in _EXCLUDE_EXIT_DOOR_WORDS):
-                    continue
-
-                pos_str = next(
-                    (str(d[k]).strip().lower() for k in d if "position" in k.lower() and d.get(k)),
-                    "",
-                )
-                cx = (db.xMin + db.xMax) / 2.0
-                cy = (db.yMin + db.yMax) / 2.0
-                is_exit = False
-                if pos_str == "exterior" or any(good in meta_text for good in _EXPLICIT_EXIT_WORDS):
-                    is_exit = True
-                elif pos_str != "interior" and gf_tall_walls and _has_open_cardinal_ray(cx, cy, gf_tall_walls):
-                    is_exit = True
-
-                if is_exit:
-                    gf_exits += 1
-                    eid = next((str(d[k]).strip() for k in d if "elementid" in k.lower() and d.get(k)), "")
-                    if eid and eid not in exit_tags:
-                        exit_tags.append(eid)
-
-            logger.info(
-                "Archicad BIM exit diag: ground_z=%.3f gf_door_z=%.3f walls=%d(tall_gf=%d) slabs=%d(major=%d) gf_wide_doors=%d exits=%d pos_vals=%s",
-                ground_z,
-                gf_door_z,
-                len(valid_wall_boxes),
-                len(gf_tall_walls),
-                len(valid_slab_boxes),
-                len(major_slabs),
-                gf_wide_count,
-                gf_exits,
-                sorted(pos_values),
+            pos_str = next(
+                (str(d[k]).strip().lower() for k in pos_prop_names if d.get(k)),
+                "",
             )
-            exit_count = gf_exits
-            if exit_tags:
-                exit_loc = f"Archicad Exterior GF Doors >= 0.9m ({', '.join(exit_tags[:6])})"
+            cx = (db.xMin + db.xMax) / 2.0
+            cy = (db.yMin + db.yMax) / 2.0
+            is_exit = False
+            if pos_str == "exterior" or any(good in meta_text for good in _EXPLICIT_EXIT_WORDS):
+                is_exit = True
+            elif pos_str != "interior" and gf_tall_walls and _has_open_cardinal_ray(cx, cy, gf_tall_walls):
+                is_exit = True
 
-    # Zones -> habitable room & corridor width (when Zones are placed in BIM)
-    habitable_zones: list[tuple[float, str]] = []
-    corridor_widths: list[tuple[float, str]] = []
-    zone_boxes_map: dict[str, Any] = {}
-    if zones and hasattr(acc, "Get3DBoundingBoxes"):
-        try:
-            zboxes = acc.Get3DBoundingBoxes([z["_elem"].elementId for z in zones])
-            for z, zb in zip(zones, zboxes):
-                zone_boxes_map[z["guid"]] = _unpack_bbox(zb)
-        except Exception:
-            pass
+            if is_exit:
+                gf_exits += 1
+                eid = _elem_id(d) or "Door"
+                if eid not in exit_tags:
+                    exit_tags.append(eid)
+                gf_exit_boxes.append(_compact_box(db, eid, {"story": _elem_story_name(d) or _story_for_z(db.zMin, non_template_stories)}))
 
+        exit_count = gf_exits
+        exit_how = f"Checked {gf_wide_count} GF doors >= 0.9m via Archicad Position=Exterior and 2D open-side ray check against {len(gf_tall_walls)} GF building walls"
+        if exit_tags:
+            exit_loc = f"GF Exterior Doors ({', '.join(exit_tags[:6])}) · Story: {_story_for_z(gf_door_z, non_template_stories) or 'GROUND FLOOR'}"
+
+    # Zones -> habitable room & corridor width
+    habitable_zones: list[tuple[float, str, dict[str, Any], Any]] = []
+    corridor_widths: list[tuple[float, str, dict[str, Any], Any]] = []
     for z in zones:
         zname = next((str(z[k]).strip() for k in zone_name_candidates if z.get(k)), "")
         zarea = next((z[k] for k in zone_area_candidates if isinstance(z.get(k), (int, float)) and z[k] > 0), None)
@@ -476,12 +616,13 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             dy = abs(zb.yMax - zb.yMin)
             short_side = round(min(dx, dy), 3)
             if 0.6 <= short_side <= 6.0:
-                corridor_widths.append((short_side, zname))
+                corridor_widths.append((short_side, zname, z, zb))
         if zarea >= 5.0 and not any(nw in lname for nw in _NON_HABITABLE_ZONE_WORDS):
-            habitable_zones.append((round(float(zarea), 2), zname))
+            habitable_zones.append((round(float(zarea), 2), zname, z, zb))
     habitable_zones.sort(key=lambda x: x[0])
     corridor_widths.sort(key=lambda x: x[0])
 
+    # Plumbing objects
     wc_count = 0
     wash_basin_count = 0
     urinal_count = 0
@@ -494,43 +635,123 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         if "urinal" in lib_name:
             urinal_count += 1
 
-    door_widths = [d["General_Width"] for d in doors if isinstance(d.get("General_Width"), (int, float)) and d["General_Width"] > 0]
-    window_widths = [w["General_Width"] for w in windows if isinstance(w.get("General_Width"), (int, float)) and w["General_Width"] > 0]
+    # Limiting Door, Window, Stair elements with exact ID / Story / (x, y)
+    door_candidates = [
+        (round(float(d["General_Width"]), 3), d, door_boxes_map.get(d["guid"]))
+        for d in doors
+        if isinstance(d.get("General_Width"), (int, float)) and d["General_Width"] > 0
+    ]
+    door_candidates.sort(key=lambda x: x[0])
+    min_door = door_candidates[0] if door_candidates else None
 
-    stair_widths: list[float] = []
+    win_candidates = [
+        (round(float(w["General_Width"]), 3), w, window_boxes_map.get(w["guid"]))
+        for w in windows
+        if isinstance(w.get("General_Width"), (int, float)) and w["General_Width"] > 0
+    ]
+    win_candidates.sort(key=lambda x: x[0])
+    min_win = win_candidates[0] if win_candidates else None
+
+    stair_candidates: list[tuple[float, dict[str, Any], Any]] = []
     for s in stairs:
+        sb = stair_boxes_map.get(s["guid"])
         for k, v in s.items():
             if k in ("guid", "_elem") or not isinstance(v, (int, float)):
                 continue
             val_m = v / 1000.0 if v > 20.0 else float(v)
             if 0.6 <= val_m <= 5.0:
-                stair_widths.append(round(val_m, 3))
+                stair_candidates.append((round(val_m, 3), s, sb))
+    stair_candidates.sort(key=lambda x: x[0])
+    min_stair = stair_candidates[0] if stair_candidates else None
 
-    extracted_values: dict[str, tuple[float | int | None, str]] = {
-        "staircase_width_m": (min(stair_widths) if stair_widths else None, f"Archicad Stair element ({len(stairs)} stair(s))"),
+    suggested_occupancy, occ_reason = _suggest_occupancy(objects, zones, zone_name_candidates)
+
+    # Build extracted values: (value, location_label, how_found, fault_box_dict)
+    extracted_values: dict[str, tuple[float | int | None, str, str, dict[str, Any] | None]] = {
+        "staircase_width_m": (
+            min_stair[0] if min_stair else None,
+            _fmt_loc(_elem_id(min_stair[1]) or "Stair", _elem_story_name(min_stair[1]) or _story_for_z(min_stair[2].zMin if min_stair[2] else None, non_template_stories), min_stair[2], f"{len(stairs)} stair(s)") if min_stair else "",
+            f"min(Stair Width) across {len(stairs)} non-template Stair element(s)",
+            _compact_box(min_stair[2], _elem_id(min_stair[1]) or "Stair", {"story": _elem_story_name(min_stair[1]) or _story_for_z(min_stair[2].zMin, non_template_stories)}) if (min_stair and min_stair[2]) else None,
+        ),
         "corridor_width_m": (
             corridor_widths[0][0] if corridor_widths else None,
-            f"Archicad Zone: {corridor_widths[0][1]}" if corridor_widths else "No Corridor Zone placed in BIM",
+            _fmt_loc(corridor_widths[0][1], _elem_story_name(corridor_widths[0][2]), corridor_widths[0][3]) if corridor_widths else "No Corridor Zone placed in BIM",
+            f"min(Zone BBox width) across corridor/passage Zones" if corridor_widths else "Requires Archicad Corridor/Passage Zone or manual input",
+            _compact_box(corridor_widths[0][3], corridor_widths[0][1]) if (corridor_widths and corridor_widths[0][3]) else None,
         ),
-        "stair_count": (len(stairs) if stairs else None, f"Archicad Stair elements ({len(stairs)})"),
-        "exit_count": (exit_count, exit_loc),
-        "door_min_width_m": (round(min(door_widths), 3) if door_widths else None, f"Archicad Door elements ({len(doors)} total)"),
-        "window_min_width_m": (round(min(window_widths), 3) if window_widths else None, f"Archicad Window elements ({len(windows)} total)"),
-        "wc_count": (wc_count if wc_count > 0 else None, f"Archicad Plumbing Objects ({wc_count} WC)"),
-        "wash_basin_count": (wash_basin_count if wash_basin_count > 0 else None, f"Archicad Plumbing Objects ({wash_basin_count} Basin)"),
+        "stair_count": (
+            len(stairs) if stairs else None,
+            f"{len(stairs)} Stair element(s)",
+            f"Count of non-template Archicad Stair elements",
+            None,
+        ),
+        "exit_count": (
+            exit_count,
+            exit_loc,
+            exit_how,
+            gf_exit_boxes[0] if gf_exit_boxes else None,
+        ),
+        "door_min_width_m": (
+            min_door[0] if min_door else None,
+            _fmt_loc(_elem_id(min_door[1]) or "Door", _elem_story_name(min_door[1]) or _story_for_z(min_door[2].zMin if min_door[2] else None, non_template_stories), min_door[2], f"{len(doors)} total") if min_door else "",
+            f"min(General_Width) across {len(doors)} non-template Doors -> smallest: {_elem_id(min_door[1]) or 'Door'} ({min_door[0]}m)" if min_door else "",
+            _compact_box(min_door[2], _elem_id(min_door[1]) or "Door", {"story": _elem_story_name(min_door[1]) or _story_for_z(min_door[2].zMin, non_template_stories)}) if (min_door and min_door[2]) else None,
+        ),
+        "window_min_width_m": (
+            min_win[0] if min_win else None,
+            _fmt_loc(_elem_id(min_win[1]) or "Window", _elem_story_name(min_win[1]) or _story_for_z(min_win[2].zMin if min_win[2] else None, non_template_stories), min_win[2], f"{len(windows)} total") if min_win else "",
+            f"min(General_Width) across {len(windows)} non-template Windows -> smallest: {_elem_id(min_win[1]) or 'Window'} ({min_win[0]}m)" if min_win else "",
+            _compact_box(min_win[2], _elem_id(min_win[1]) or "Window", {"story": _elem_story_name(min_win[1]) or _story_for_z(min_win[2].zMin, non_template_stories)}) if (min_win and min_win[2]) else None,
+        ),
+        "wc_count": (
+            wc_count if wc_count > 0 else None,
+            f"{wc_count} WC object(s)",
+            f"Matched {wc_count} Object library parts containing wc/water closet/toilet/commode",
+            None,
+        ),
+        "urinal_count": (
+            urinal_count,
+            f"{urinal_count} Urinal object(s)",
+            f"Matched {urinal_count} Object library parts containing urinal",
+            None,
+        ),
+        "wash_basin_count": (
+            wash_basin_count if wash_basin_count > 0 else None,
+            f"{wash_basin_count} Wash Basin object(s)",
+            f"Matched {wash_basin_count} Object library parts containing basin/sink/wash",
+            None,
+        ),
         "habitable_room_area_sqm": (
             habitable_zones[0][0] if habitable_zones else None,
-            f"Archicad Zone: {habitable_zones[0][1]}" if habitable_zones else "No Zone elements placed in BIM",
+            _fmt_loc(habitable_zones[0][1], _elem_story_name(habitable_zones[0][2]), habitable_zones[0][3]) if habitable_zones else "No Zone elements placed in BIM",
+            "min(Zone_MeasuredArea) for habitable Zones (>= 5 sqm)" if habitable_zones else "Requires Archicad Zone elements or manual input",
+            _compact_box(habitable_zones[0][3], habitable_zones[0][1]) if (habitable_zones and habitable_zones[0][3]) else None,
         ),
-        "building_height_m": (building_height_m, "Archicad 3D Structural Bounding Box (Walls/Slabs/Roofs)"),
-        "floor_to_floor_height_m": (floor_to_floor_height_m, f2f_loc),
-        "parapet_height_m": (parapet_height_m, parapet_loc),
+        "building_height_m": (
+            building_height_m,
+            bh_loc,
+            bh_how,
+            None,
+        ),
+        "floor_to_floor_height_m": (
+            floor_to_floor_height_m,
+            f2f_loc,
+            f2f_how,
+            None,
+        ),
+        "parapet_height_m": (
+            parapet_height_m,
+            parapet_loc,
+            parapet_how,
+            None,
+        ),
     }
 
     master_params: dict[str, dict[str, Any]] = {}
     for pdef in CANONICAL_PARAMETERS:
         key = pdef["key"]
-        val, loc = extracted_values.get(key, (None, ""))
+        val, loc, how, fbox = extracted_values.get(key, (None, "", "", None))
         master_params[key] = {
             "value": val,
             "unit": pdef["unit"],
@@ -539,8 +760,49 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             "sheet_name": "Archicad Live Model",
             "page_number": 1,
             "bbox": None,
-            "location_label": loc if (val is not None or loc) else "",
+            "location_label": loc,
+            "how_found": how,
+            "element_box": fbox,
         }
+
+    # Build compact per-story 2D plan geometry for visual red-annotated PDF export
+    plan_stories_list = non_template_stories or [{"name": "GROUND FLOOR", "level": ground_z, "number": 0}]
+    story_plans: list[dict[str, Any]] = []
+    for idx_s, st in enumerate(plan_stories_list):
+        if any(aw in st["name"].lower() for aw in _ABOVE_TERRACE_WORDS):
+            continue
+        z_lo = st["level"] - 0.5
+        z_hi = (plan_stories_list[idx_s + 1]["level"] - 0.2) if idx_s + 1 < len(plan_stories_list) else (st["level"] + 4.0)
+
+        def _collect_story(rows: list[dict[str, Any]], bmap: dict[str, Any], limit: int = 400) -> list[dict[str, Any]]:
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                b = bmap.get(r["guid"])
+                if b is None:
+                    continue
+                if z_lo <= b.zMin <= z_hi:
+                    out.append(_compact_box(b, _elem_id(r)))
+                    if len(out) >= limit:
+                        break
+            return out
+
+        s_walls = _collect_story(walls_meta, wall_boxes_map, 500)
+        s_slabs = _collect_story(slabs_meta, slab_boxes_map, 100)
+        s_doors = _collect_story(doors, door_boxes_map, 200)
+        s_wins = _collect_story(windows, window_boxes_map, 200)
+        s_stairs = _collect_story(stairs, stair_boxes_map, 50)
+        if s_walls or s_slabs or s_doors:
+            story_plans.append(
+                {
+                    "name": st["name"],
+                    "level": st["level"],
+                    "walls": s_walls,
+                    "slabs": s_slabs,
+                    "doors": s_doors,
+                    "windows": s_wins,
+                    "stairs": s_stairs,
+                }
+            )
 
     project_name = (project_name_override or "").strip() or "Archicad BIM Project"
     return {
@@ -548,14 +810,16 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         "drawing_no": "BIM-MODEL",
         "sheet_title": f"{project_name} (Live Archicad Model)",
         "suggested_packs": ["national_nbc_2026"],
-        "page_count": 1,
+        "suggested_occupancy": suggested_occupancy,
+        "occupancy_reason": occ_reason,
+        "page_count": max(1, len(story_plans) + 1),
         "sheet_size": "BIM",
         "oda_status": "not_needed",
         "working_pdf_path": "",
         "vlm_status": None,
         "bim_summary": {
             "zone_count": len(zones),
-            "story_count": len(stories),
+            "story_count": len(non_template_stories) or len(stories),
             "stair_count": len(stairs),
             "total_door_count": len(doors),
             "total_window_count": len(windows),
@@ -563,6 +827,12 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             "wash_basin_count": wash_basin_count,
             "urinal_count": urinal_count,
             "habitable_room_name": f"{habitable_zones[0][1]} ({habitable_zones[0][0]} sqm)" if habitable_zones else None,
+            "stories": non_template_stories or stories,
+            "story_spans": story_spans,
+        },
+        "bim_plan_geometry": {
+            "stories": story_plans,
+            "gf_exits": gf_exit_boxes,
         },
         "master_parameters": master_params,
         "parameters": master_params,

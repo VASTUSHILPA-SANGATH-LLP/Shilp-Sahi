@@ -25,6 +25,8 @@ CANONICAL_PARAMETERS: list[dict[str, str]] = [
     {"key": "stair_count", "label": "Number of Stairs", "unit": "count"},
     {"key": "exit_count", "label": "Number of Exits", "unit": "count"},
     {"key": "wc_count", "label": "Water Closet (WC) Count", "unit": "count"},
+    {"key": "urinal_count", "label": "Urinal Count", "unit": "count"},
+    {"key": "wash_basin_count", "label": "Wash Basin Count", "unit": "count"},
     {"key": "parapet_height_m", "label": "Parapet Height", "unit": "m"},
     {"key": "building_height_m", "label": "Building Height", "unit": "m"},
     {"key": "floor_to_floor_height_m", "label": "Floor-to-Floor Height", "unit": "m"},
@@ -34,16 +36,22 @@ CANONICAL_PARAMETERS: list[dict[str, str]] = [
     {"key": "habitable_room_area_sqm", "label": "Min Habitable Room Area", "unit": "sqm"},
     {"key": "access_road_width_m", "label": "Min Access Road Width", "unit": "m"},
     {"key": "buffer_setback_m", "label": "Perimeter Buffer / Setback", "unit": "m"},
+    {"key": "front_setback_m", "label": "Front Setback", "unit": "m"},
+    {"key": "plot_area_sqm", "label": "Plot Area", "unit": "sqm"},
     {"key": "parking_ecs_total", "label": "Total Parking Provided", "unit": "count"},
-    {"key": "wash_basin_count", "label": "Wash Basin Count", "unit": "count"},
+    {"key": "male_population", "label": "Male Population (Design)", "unit": "count"},
+    {"key": "female_population", "label": "Female Population (Design)", "unit": "count"},
 ]
 
 COUNT_PARAM_KEYS: set[str] = {
     "wc_count",
+    "urinal_count",
     "exit_count",
     "stair_count",
     "parking_ecs_total",
     "wash_basin_count",
+    "male_population",
+    "female_population",
 }
 
 PAPER_SIZES_PT: list[tuple[str, float, float]] = [
