@@ -271,7 +271,7 @@ export function createResultsView(onOpenSource = null) {
               ${
                 hasPdf
                   ? `<div class="pdf-stage" style="${stageWidthStyle()}">
-                      <img src="/api/reports/${encodeURIComponent(rState.selectedRunId)}/page/${pageNum}/image?dpi=150" alt="Annotated Drawing" class="pdf-page-img" />
+                      <img src="/api/reports/${encodeURIComponent(rState.selectedRunId)}/page/${pageNum}/image?dpi=150" alt="Annotated Drawing" class="pdf-page-img" onerror="this.closest('.pdf-frame').style.display='none';" />
                     </div>`
                   : `<div class="empty-state">No PDF preview available for this run (Excel-only run). Download the Excel report above.</div>`
               }

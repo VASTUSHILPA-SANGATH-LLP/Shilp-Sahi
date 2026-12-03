@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 import re
 import sqlite3
+import threading
 
 import fitz
 from openpyxl import Workbook
@@ -14,6 +15,8 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from ..config import REPORTS_DIR
+
+_PDF_GEN_LOCK = threading.Lock()
 
 
 def _safe_slug(raw: str, fallback: str = "drawing") -> str:
@@ -148,17 +151,17 @@ def export_run_excel(
         ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=12)
 
         f_cols = [
-            ("Issue ID", 11),
-            ("Status", 17),
-            ("Severity", 11),
+            ("Issue ID", 14),
+            ("Status", 18),
+            ("Severity", 12),
             ("Guideline Pack", 24),
-            ("Rule Code", 16),
+            ("Rule Code", 18),
             ("Rule Title", 34),
             ("Element ID / Story / (X, Y) Fault Location", 36),
             ("Measured", 13),
-            ("Required", 20),
-            ("Unit", 9),
-            ("Recommended Remediation", 42),
+            ("Required", 22),
+            ("Unit", 10),
+            ("Recommended Remediation", 44),
             ("Reviewer Sign-Off", 24),
         ]
         ws.append([c[0] for c in f_cols])
@@ -169,9 +172,10 @@ def export_run_excel(
             c.font = header_font
             c.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
             ws.column_dimensions[get_column_letter(idx)].width = width
-        ws.row_dimensions[f_hdr_row].height = 24
+        ws.row_dimensions[f_hdr_row].height = 28
 
-        for row in finding_rows:
+        zebra_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+        for f_idx, row in enumerate(finding_rows):
             st = row["status"]
             rem_text = "Compliant — no action required." if st == "PASS" else (row["remediation_note"] or "")
             vals = [
@@ -199,9 +203,11 @@ def export_run_excel(
                 if c_idx in (2, 3) and fill is not None:
                     cell.fill = fill
                     cell.font = bold_font
+                elif f_idx % 2 == 1:
+                    cell.fill = zebra_fill
                 col_w = f_cols[c_idx - 1][1]
                 max_lines = max(max_lines, math.ceil(len(str(val or "")) / max(col_w - 3, 8)))
-            ws.row_dimensions[r_idx].height = max(20, min(95, max_lines * 14 + 6))
+            ws.row_dimensions[r_idx].height = max(24, min(110, max_lines * 15 + 8))
 
         # Section 4: Extracted BIM Parameters & How Found
         if extracted_params:
@@ -210,37 +216,50 @@ def export_run_excel(
             ws.cell(row=ws.max_row, column=1).font = section_font
             ws.cell(row=ws.max_row, column=1).fill = subhdr_fill
             ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=12)
+            ws.row_dimensions[ws.max_row].height = 24
 
-            ws.append(["Parameter", "Key", "Value", "Unit", "Source", "How It Was Found", "", "", "Element ID / Story / Location"])
+            ws.append(["Parameter", "", "Key", "Value", "Unit", "Source", "How It Was Found", "", "", "Element ID / Story / Location", "", ""])
             p_hdr = ws.max_row
-            ws.merge_cells(start_row=p_hdr, start_column=6, end_row=p_hdr, end_column=8)
-            ws.merge_cells(start_row=p_hdr, start_column=9, end_row=p_hdr, end_column=12)
+            ws.merge_cells(start_row=p_hdr, start_column=1, end_row=p_hdr, end_column=2)
+            ws.merge_cells(start_row=p_hdr, start_column=7, end_row=p_hdr, end_column=9)
+            ws.merge_cells(start_row=p_hdr, start_column=10, end_row=p_hdr, end_column=12)
             for c_i in range(1, 13):
                 cell = ws.cell(row=p_hdr, column=c_i)
                 cell.fill = header_fill
                 cell.font = header_font
+                cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+            ws.row_dimensions[p_hdr].height = 26
 
+            p_row_idx = 0
             for pkey, pinfo in extracted_params.items():
                 if not isinstance(pinfo, dict):
                     continue
-                ws.append([
-                    pinfo.get("label") or pkey,
-                    pkey,
-                    pinfo.get("value") if pinfo.get("value") is not None else "—",
-                    pinfo.get("unit") or "",
-                    pinfo.get("source") or "",
-                    pinfo.get("how_found") or "—",
-                    "",
-                    "",
-                    pinfo.get("location_label") or "—",
-                ])
+                p_label = pinfo.get("label") or pkey
+                p_val = pinfo.get("value") if pinfo.get("value") is not None else "—"
+                p_unit = pinfo.get("unit") or ""
+                p_src = pinfo.get("source") or ""
+                p_how = pinfo.get("how_found") or "—"
+                p_loc = pinfo.get("location_label") or "—"
+                ws.append([p_label, "", pkey, p_val, p_unit, p_src, p_how, "", "", p_loc, "", ""])
                 pr = ws.max_row
-                ws.merge_cells(start_row=pr, start_column=6, end_row=pr, end_column=8)
-                ws.merge_cells(start_row=pr, start_column=9, end_row=pr, end_column=12)
+                ws.merge_cells(start_row=pr, start_column=1, end_row=pr, end_column=2)
+                ws.merge_cells(start_row=pr, start_column=7, end_row=pr, end_column=9)
+                ws.merge_cells(start_row=pr, start_column=10, end_row=pr, end_column=12)
                 for c_i in range(1, 13):
-                    ws.cell(row=pr, column=c_i).border = thin_border
-                    ws.cell(row=pr, column=c_i).alignment = Alignment(vertical="top", wrap_text=True)
-                ws.row_dimensions[pr].height = 24
+                    cell = ws.cell(row=pr, column=c_i)
+                    cell.border = thin_border
+                    cell.alignment = Alignment(vertical="top", wrap_text=True)
+                    if p_row_idx % 2 == 1:
+                        cell.fill = zebra_fill
+                lines_needed = max(
+                    math.ceil(len(str(p_label)) / 28),
+                    math.ceil(len(str(pkey)) / 14),
+                    math.ceil(len(str(p_how)) / 62),
+                    math.ceil(len(str(p_loc)) / 66),
+                    1,
+                )
+                ws.row_dimensions[pr].height = max(24, min(100, lines_needed * 15 + 8))
+                p_row_idx += 1
 
         target_dir = out_dir or (REPORTS_DIR / run_id)
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -473,104 +492,110 @@ def _export_bim_annotated_pdf(
     dwg_slug = _safe_slug(run_row["drawing_no"] or run_row["project_name"], "bim")
     out_path = target_dir / f"marked_{dwg_slug}_{run_id}.pdf"
 
-    mediabox = fitz.paper_rect("a4")
-    where = mediabox + (38, 34, -38, -34)
-    story = fitz.Story(html=audit_html)
-    writer = fitz.DocumentWriter(str(out_path))
-    more = True
-    while more:
-        dev = writer.begin_page(mediabox)
-        more, _ = story.place(where)
-        story.draw(dev, None)
-        writer.end_page()
-    writer.close()
+    with _PDF_GEN_LOCK:
+        if out_path.is_file() and out_path.stat().st_size > 0:
+            return out_path
 
-    # Append 2D vector floor plans per story with red fault annotations
-    story_plans = bim_plan.get("stories") or []
-    flagged = [r for r in finding_rows if r["status"] in ("FAIL", "REVIEW_REQUIRED")]
+        stage_pdf = target_dir / f"_build_{run_id}.pdf"
+        mediabox = fitz.paper_rect("a4")
+        where = mediabox + (38, 34, -38, -34)
+        story = fitz.Story(html=audit_html)
+        writer = fitz.DocumentWriter(str(stage_pdf))
+        more = True
+        while more:
+            dev = writer.begin_page(mediabox)
+            more, _ = story.place(where)
+            story.draw(dev, None)
+            writer.end_page()
+        writer.close()
 
-    if story_plans:
-        doc = fitz.open(str(out_path))
-        try:
-            for sp in story_plans:
-                page = doc.new_page(width=1191.0, height=842.0)  # A3 landscape
-                sname = str(sp.get("name") or "STORY")
-                slevel = sp.get("level", 0.0)
-                page.insert_text((36, 36), f"Shilp Sahi BIM Plan — {sname} (Elevation: {slevel} m)", fontsize=14, fontname="helv", color=(0.06, 0.09, 0.16))
-                page.insert_text((36, 54), f"Project: {run_row['project_name']} | Run: {run_id} | Red boxes indicate FAIL / REVIEW_REQUIRED elements", fontsize=9, fontname="helv", color=(0.35, 0.42, 0.52))
+        # Append 2D vector floor plans per story with red fault annotations
+        story_plans = bim_plan.get("stories") or []
+        flagged = [r for r in finding_rows if r["status"] in ("FAIL", "REVIEW_REQUIRED")]
 
-                all_boxes = (
-                    (sp.get("slabs") or [])
-                    + (sp.get("walls") or [])
-                    + (sp.get("doors") or [])
-                    + (sp.get("windows") or [])
-                    + (sp.get("stairs") or [])
-                )
-                if not all_boxes:
-                    continue
-                min_x = min(b["xMin"] for b in all_boxes)
-                max_x = max(b["xMax"] for b in all_boxes)
-                min_y = min(b["yMin"] for b in all_boxes)
-                max_y = max(b["yMax"] for b in all_boxes)
-                span_x = max(1.0, max_x - min_x)
-                span_y = max(1.0, max_y - min_y)
+        if story_plans:
+            doc = fitz.open(str(stage_pdf))
+            try:
+                for sp in story_plans:
+                    page = doc.new_page(width=1191.0, height=842.0)  # A3 landscape
+                    sname = str(sp.get("name") or "STORY")
+                    slevel = sp.get("level", 0.0)
+                    page.insert_text((36, 36), f"Shilp Sahi BIM Plan — {sname} (Elevation: {slevel} m)", fontsize=14, fontname="helv", color=(0.06, 0.09, 0.16))
+                    page.insert_text((36, 54), f"Project: {run_row['project_name']} | Run: {run_id} | Red boxes indicate FAIL / REVIEW_REQUIRED elements", fontsize=9, fontname="helv", color=(0.35, 0.42, 0.52))
 
-                pad_l, pad_t, pad_r, pad_b = 50.0, 80.0, 50.0, 60.0
-                draw_w = 1191.0 - pad_l - pad_r
-                draw_h = 842.0 - pad_t - pad_b
-                scale = min(draw_w / span_x, draw_h / span_y)
-                ox = pad_l + (draw_w - span_x * scale) / 2.0
-                oy = pad_t + (draw_h - span_y * scale) / 2.0
-
-                def _tx(b: dict[str, Any]) -> fitz.Rect:
-                    x0 = ox + (b["xMin"] - min_x) * scale
-                    x1 = ox + (b["xMax"] - min_x) * scale
-                    # Flip Y for plan orientation
-                    y0 = oy + (max_y - b["yMax"]) * scale
-                    y1 = oy + (max_y - b["yMin"]) * scale
-                    return fitz.Rect(x0, y0, max(x0 + 2.0, x1), max(y0 + 2.0, y1))
-
-                for sb in (sp.get("slabs") or []):
-                    page.draw_rect(_tx(sb), color=(0.82, 0.85, 0.90), fill=(0.96, 0.97, 0.99), width=0.5)
-                for wb in (sp.get("walls") or []):
-                    page.draw_rect(_tx(wb), color=(0.25, 0.30, 0.38), fill=(0.45, 0.50, 0.58), width=0.6)
-                for st_b in (sp.get("stairs") or []):
-                    page.draw_rect(_tx(st_b), color=(0.85, 0.55, 0.10), fill=(0.99, 0.94, 0.80), width=1.0)
-                for win_b in (sp.get("windows") or []):
-                    page.draw_rect(_tx(win_b), color=(0.05, 0.58, 0.55), fill=None, width=1.1)
-                for d_b in (sp.get("doors") or []):
-                    page.draw_rect(_tx(d_b), color=(0.15, 0.40, 0.85), fill=(0.88, 0.93, 1.0), width=1.0)
-
-                # Red annotations for faults matching this story (or GF fallback)
-                red = (0.86, 0.12, 0.12)
-                for fr in flagged:
-                    braw = fr["bbox_json"]
-                    if not braw:
+                    all_boxes = (
+                        (sp.get("slabs") or [])
+                        + (sp.get("walls") or [])
+                        + (sp.get("doors") or [])
+                        + (sp.get("windows") or [])
+                        + (sp.get("stairs") or [])
+                    )
+                    if not all_boxes:
                         continue
-                    try:
-                        bobj = json.loads(braw)
-                    except Exception:
-                        continue
-                    if not isinstance(bobj, dict) or "xMin" not in bobj:
-                        continue
-                    fstory = str(bobj.get("story") or "").strip().lower()
-                    if fstory and fstory != sname.lower():
-                        continue
-                    rect = _tx(bobj)
-                    pad_r_px = 6.0
-                    hl = fitz.Rect(rect.x0 - pad_r_px, rect.y0 - pad_r_px, rect.x1 + pad_r_px, rect.y1 + pad_r_px)
-                    page.draw_rect(hl, color=red, width=2.2, fill=None)
-                    tag = f"{fr['issue_code'] or 'ISS'}: {bobj.get('eid') or ''}".strip(": ")
-                    tag_rect = fitz.Rect(hl.x0, max(62.0, hl.y0 - 15.0), hl.x0 + max(58.0, len(tag) * 5.8 + 8.0), max(76.0, hl.y0 - 1.0))
-                    page.draw_rect(tag_rect, color=red, fill=red, width=0.5)
-                    page.insert_text((tag_rect.x0 + 4.0, tag_rect.y1 - 3.5), tag, fontsize=8.5, fontname="helv", color=(1.0, 1.0, 1.0))
+                    min_x = min(b["xMin"] for b in all_boxes)
+                    max_x = max(b["xMax"] for b in all_boxes)
+                    min_y = min(b["yMin"] for b in all_boxes)
+                    max_y = max(b["yMax"] for b in all_boxes)
+                    span_x = max(1.0, max_x - min_x)
+                    span_y = max(1.0, max_y - min_y)
 
-            tmp_out = out_path.with_suffix(".tmp.pdf")
-            doc.save(str(tmp_out))
-        finally:
-            doc.close()
-        if tmp_out.is_file():
+                    pad_l, pad_t, pad_r, pad_b = 50.0, 80.0, 50.0, 60.0
+                    draw_w = 1191.0 - pad_l - pad_r
+                    draw_h = 842.0 - pad_t - pad_b
+                    scale = min(draw_w / span_x, draw_h / span_y)
+                    ox = pad_l + (draw_w - span_x * scale) / 2.0
+                    oy = pad_t + (draw_h - span_y * scale) / 2.0
+
+                    def _tx(b: dict[str, Any]) -> fitz.Rect:
+                        x0 = ox + (b["xMin"] - min_x) * scale
+                        x1 = ox + (b["xMax"] - min_x) * scale
+                        y0 = oy + (max_y - b["yMax"]) * scale
+                        y1 = oy + (max_y - b["yMin"]) * scale
+                        return fitz.Rect(x0, y0, max(x0 + 2.0, x1), max(y0 + 2.0, y1))
+
+                    for sb in (sp.get("slabs") or []):
+                        page.draw_rect(_tx(sb), color=(0.82, 0.85, 0.90), fill=(0.96, 0.97, 0.99), width=0.5)
+                    for wb in (sp.get("walls") or []):
+                        page.draw_rect(_tx(wb), color=(0.25, 0.30, 0.38), fill=(0.45, 0.50, 0.58), width=0.6)
+                    for st_b in (sp.get("stairs") or []):
+                        page.draw_rect(_tx(st_b), color=(0.85, 0.55, 0.10), fill=(0.99, 0.94, 0.80), width=1.0)
+                    for win_b in (sp.get("windows") or []):
+                        page.draw_rect(_tx(win_b), color=(0.05, 0.58, 0.55), fill=None, width=1.1)
+                    for d_b in (sp.get("doors") or []):
+                        page.draw_rect(_tx(d_b), color=(0.15, 0.40, 0.85), fill=(0.88, 0.93, 1.0), width=1.0)
+
+                    red = (0.86, 0.12, 0.12)
+                    for fr in flagged:
+                        braw = fr["bbox_json"]
+                        if not braw:
+                            continue
+                        try:
+                            bobj = json.loads(braw)
+                        except Exception:
+                            continue
+                        if not isinstance(bobj, dict) or "xMin" not in bobj:
+                            continue
+                        fstory = str(bobj.get("story") or "").strip().lower()
+                        if fstory and fstory != sname.lower():
+                            continue
+                        rect = _tx(bobj)
+                        pad_r_px = 6.0
+                        hl = fitz.Rect(rect.x0 - pad_r_px, rect.y0 - pad_r_px, rect.x1 + pad_r_px, rect.y1 + pad_r_px)
+                        page.draw_rect(hl, color=red, width=2.2, fill=None)
+                        tag = f"{fr['issue_code'] or 'ISS'}: {bobj.get('eid') or ''}".strip(": ")
+                        tag_rect = fitz.Rect(hl.x0, max(62.0, hl.y0 - 15.0), hl.x0 + max(58.0, len(tag) * 5.8 + 8.0), max(76.0, hl.y0 - 1.0))
+                        page.draw_rect(tag_rect, color=red, fill=red, width=0.5)
+                        page.insert_text((tag_rect.x0 + 4.0, tag_rect.y1 - 3.5), tag, fontsize=8.5, fontname="helv", color=(1.0, 1.0, 1.0))
+
+                tmp_out = target_dir / f"_merged_{run_id}.pdf"
+                doc.save(str(tmp_out))
+            finally:
+                doc.close()
+            if stage_pdf.is_file():
+                stage_pdf.unlink(missing_ok=True)
             tmp_out.replace(out_path)
+        else:
+            stage_pdf.replace(out_path)
 
     return out_path
 

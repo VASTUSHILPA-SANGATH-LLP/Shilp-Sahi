@@ -307,24 +307,25 @@ def _has_open_cardinal_ray(cx: float, cy: float, bldg_walls: list[Any]) -> bool:
 
 
 def _suggest_occupancy(objects: list[dict[str, Any]], zones: list[dict[str, Any]], zone_name_candidates: list[str]) -> tuple[str, str]:
-    text_pool = " ".join(
-        str(o.get("IdAndCategories_LibraryPartName") or "").lower()
-        for o in objects
-    ) + " " + " ".join(
-        str(z.get(k) or "").lower()
-        for z in zones
-        for k in zone_name_candidates
-    )
-    if any(k in text_pool for k in ("hospital", "ward", "clinic", "operation")):
-        return "Institutional", "Inferred from healthcare/ward BIM objects or zones"
-    if any(k in text_pool for k in ("classroom", "lecture", "school", "library")):
-        return "Educational", "Inferred from educational BIM objects or zones"
-    if any(k in text_pool for k in ("auditorium", "stage", "gym", "yoga", "banquet")):
-        return "Assembly", "Inferred from assembly/recreation BIM objects or zones"
-    if any(k in text_pool for k in ("workstation", "office", "conference", "cubicle")):
-        return "Business", "Inferred from office/workstation BIM objects or zones"
-    if any(k in text_pool for k in ("bed", "sofa", "wardrobe", "kitchen", "shower", "dining")):
-        return "Residential", "Inferred from residential furniture/kitchen/bedroom BIM objects"
+    tokens: list[str] = []
+    for o in objects:
+        tokens.append(str(o.get("IdAndCategories_LibraryPartName") or "").lower())
+    for z in zones:
+        for k in zone_name_candidates:
+            if z.get(k):
+                tokens.append(str(z[k]).lower())
+    text_pool = " ".join(tokens)
+
+    scores = {
+        "Residential": sum(text_pool.count(k) for k in ("bed", "sofa", "wardrobe", "kitchen", "pantry", "dining", "shower", "commode", "wc", "wash basin")),
+        "Business": sum(text_pool.count(k) for k in ("workstation", "office desk", "conference", "cubicle")),
+        "Educational": sum(text_pool.count(k) for k in ("classroom", "lecture", "blackboard", "school desk")),
+        "Assembly": sum(text_pool.count(k) for k in ("auditorium", "stage", "banquet", "gymnasium")),
+        "Institutional": sum(text_pool.count(k) for k in ("hospital bed", "operation", "clinic", "icu")),
+    }
+    best_occ, best_score = max(scores.items(), key=lambda kv: kv[1])
+    if best_score > 0:
+        return best_occ, f"Inferred from {best_occ.lower()} BIM fixtures/objects ({best_score} matches)"
     return "Residential", "Default architectural occupancy (verify in dropdown)"
 
 
