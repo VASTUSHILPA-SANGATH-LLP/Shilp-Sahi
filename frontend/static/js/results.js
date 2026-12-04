@@ -10,7 +10,7 @@ function escapeHtml(str) {
 }
 
 function extractArchicadTarget(finding) {
-  if (!finding) return { guids: [], guid: "", elementId: "" };
+  if (!finding) return { guids: [], guid: "", elementId: "", items: [] };
   let box = finding.bbox || null;
   if (!box && finding.bbox_json) {
     try {
@@ -19,6 +19,7 @@ function extractArchicadTarget(finding) {
       box = null;
     }
   }
+  const items = Array.isArray(box?.items) ? box.items : [];
   const failingGuids = Array.isArray(box?.failing_guids) ? box.failing_guids.map((g) => String(g || "").trim()).filter(Boolean) : [];
   const guid = String(box?.guid || "").trim();
   const guids = failingGuids.length ? failingGuids : (guid ? [guid] : []);
@@ -38,7 +39,7 @@ function extractArchicadTarget(finding) {
       elementId = firstPart;
     }
   }
-  return { guids, guid: guids[0] || "", elementId };
+  return { guids, guid: guids[0] || "", elementId, items };
 }
 
 const ZOOM_STEPS = ["fit", 100, 125, 140, 175];
@@ -52,6 +53,8 @@ export function createResultsView(onOpenSource = null) {
     missingReasonFilter: "ALL",
     showNotExpected: false,
     selectedFindingId: null,
+    diagFilter: "ALL",
+    diagExpanded: true,
     zoomMode: "fit",
     previewPage: null,
     loading: false,
@@ -312,6 +315,95 @@ export function createResultsView(onOpenSource = null) {
                       </div>`
                     : ""
                 }
+                ${(() => {
+                  const tgt = extractArchicadTarget(sel);
+                  const allItems = tgt.items || [];
+                  if (!isBimRun || !allItems.length) return "";
+                  const failCnt = allItems.filter((it) => it.status === "FAIL").length;
+                  const passCnt = allItems.filter((it) => it.status === "PASS").length;
+                  const shown =
+                    rState.diagFilter === "FAIL"
+                      ? allItems.filter((it) => it.status === "FAIL")
+                      : rState.diagFilter === "PASS"
+                      ? allItems.filter((it) => it.status === "PASS")
+                      : allItems;
+                  const summaryBadge =
+                    failCnt > 0
+                      ? `<span class="badge badge-fail">${failCnt} failing</span>`
+                      : passCnt > 0
+                      ? `<span class="badge badge-pass">All ${passCnt} passing</span>`
+                      : `<span class="badge badge-neutral">${allItems.length} extracted</span>`;
+                  return `<div class="card" style="margin:0;">
+                    <div class="pane-header" style="margin:0;padding:0;border:0;">
+                      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <div class="field-label" style="margin:0;">Element-by-Element Diagnostics (${allItems.length})</div>
+                        ${summaryBadge}
+                      </div>
+                      <button type="button" class="chip-btn" id="res-diag-toggle">${rState.diagExpanded ? "Collapse ▴" : "Expand ▾"}</button>
+                    </div>
+                    ${
+                      rState.diagExpanded
+                        ? `<div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+                            ${
+                              failCnt > 0 || passCnt > 0
+                                ? `<div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                    <button type="button" class="chip-btn ${rState.diagFilter === "ALL" ? "is-active" : ""}" data-diag-filter="ALL">All (${allItems.length})</button>
+                                    ${failCnt > 0 ? `<button type="button" class="chip-btn ${rState.diagFilter === "FAIL" ? "is-active" : ""}" data-diag-filter="FAIL">Failing (${failCnt})</button>` : ""}
+                                    ${passCnt > 0 ? `<button type="button" class="chip-btn ${rState.diagFilter === "PASS" ? "is-active" : ""}" data-diag-filter="PASS">Passing (${passCnt})</button>` : ""}
+                                  </div>`
+                                : ""
+                            }
+                            <div style="max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;">
+                              <table class="data-table" style="margin:0;font-size:12px;">
+                                <thead>
+                                  <tr>
+                                    <th>Element ID</th>
+                                    <th>Story</th>
+                                    <th>Measured</th>
+                                    <th>Status</th>
+                                    <th style="width:82px;">Archicad</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  ${shown
+                                    .map((it) => {
+                                      const valStr =
+                                        it.val !== null && it.val !== undefined
+                                          ? `${it.val} ${it.unit || sel.unit || ""}`.trim()
+                                          : it.detail || "—";
+                                      const stCls =
+                                        it.status === "FAIL"
+                                          ? "badge-fail"
+                                          : it.status === "PASS"
+                                          ? "badge-pass"
+                                          : "badge-neutral";
+                                      const stLbl =
+                                        it.status === "FAIL"
+                                          ? "Fail"
+                                          : it.status === "PASS"
+                                          ? "Pass"
+                                          : "Extracted";
+                                      return `<tr>
+                                        <td style="font-weight:600;">${escapeHtml(it.eid || "—")}</td>
+                                        <td>${escapeHtml(it.story || "—")}</td>
+                                        <td style="font-weight:600;">${escapeHtml(valStr)}</td>
+                                        <td><span class="badge ${stCls}">${stLbl}</span></td>
+                                        <td>${
+                                          it.guid
+                                            ? `<button type="button" class="btn btn-sm res-select-one" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}" style="padding:2px 8px;font-size:11px;">Select</button>`
+                                            : `<span class="muted" style="font-size:11px;">—</span>`
+                                        }</td>
+                                      </tr>`;
+                                    })
+                                    .join("")}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>`
+                        : ""
+                    }
+                  </div>`;
+                })()}
                 ${
                   sel.status === "REVIEW_REQUIRED" || sel.status === "FAIL"
                     ? `
@@ -390,7 +482,37 @@ export function createResultsView(onOpenSource = null) {
     root.querySelectorAll("[data-finding-id]").forEach((btn) => {
       btn.addEventListener("click", () => {
         rState.selectedFindingId = btn.dataset.findingId;
+        rState.diagFilter = "ALL";
         render(root);
+      });
+    });
+    root.querySelector("#res-diag-toggle")?.addEventListener("click", () => {
+      rState.diagExpanded = !rState.diagExpanded;
+      render(root);
+    });
+    root.querySelectorAll("[data-diag-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        rState.diagFilter = btn.dataset.diagFilter || "ALL";
+        render(root);
+      });
+    });
+    root.querySelectorAll(".res-select-one").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const guid = btn.dataset.guid || "";
+        const eid = btn.dataset.eid || "";
+        btn.disabled = true;
+        try {
+          const res = await apiFetch("/api/checks/archicad/highlight", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ guid: guid || null, element_id: eid || null }),
+          });
+          showToast(res.message || `Selected ${eid || guid} in Archicad.`, !res.highlighted);
+        } catch (err) {
+          showToast(err.message || "Could not select element in Archicad.", true);
+        } finally {
+          btn.disabled = false;
+        }
       });
     });
     root.querySelector("#res-signoff-form")?.addEventListener("submit", (e) => {

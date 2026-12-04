@@ -50,6 +50,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
   let projectNameInput = "";
   let parsed = null;
   let editableParams = [];
+  const expandedParams = new Set();
 
   async function loadPacks() {
     try {
@@ -83,6 +84,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
         page_number: (isObj && entry.page_number) || 1,
         bbox: isObj && "bbox" in entry ? entry.bbox : null,
         element_box: isObj && "element_box" in entry ? entry.element_box : null,
+        items: isObj && Array.isArray(entry.items) ? entry.items : (isObj && Array.isArray(entry.element_box?.candidates) ? entry.element_box.candidates : []),
         location_label: (isObj && entry.location_label) || "",
         how_found: (isObj && entry.how_found) || "",
       };
@@ -155,6 +157,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
         page_number: meta.page_number || 1,
         bbox: meta.bbox ?? null,
         element_box: meta.element_box ?? null,
+        items: Array.isArray(meta.items) ? meta.items : [],
         location_label: meta.location_label || (isManualEdit ? "Architect Input" : ""),
         how_found: meta.how_found || (isManualEdit ? "Entered by architect in Step 2" : ""),
       };
@@ -329,11 +332,56 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
       .map((param) => {
         const hasVal = param.value !== "";
         const badgeCls = hasVal && param.source !== "Not in BIM" ? "badge-pass" : "badge-neutral";
+        const items = Array.isArray(param.items) ? param.items : [];
+        const isOpen = expandedParams.has(param.name);
+        const toggleBtn = items.length
+          ? `<button type="button" class="chip-btn nc-toggle-items" data-param="${escapeHtml(param.name)}" style="margin-top:4px;font-size:11px;">${isOpen ? "Hide" : "Inspect"} ${items.length} element${items.length === 1 ? "" : "s"} ${isOpen ? "▴" : "▾"}</button>`
+          : "";
+        const subTable =
+          isOpen && items.length
+            ? `<tr class="nc-items-row" style="background:#f8fafc;">
+                <td colspan="6" style="padding:10px 14px;">
+                  <div style="max-height:240px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;background:#fff;">
+                    <table class="data-table" style="margin:0;font-size:12px;">
+                      <thead>
+                        <tr>
+                          <th>Element ID</th>
+                          <th>Story</th>
+                          <th>Measured</th>
+                          <th>Detail</th>
+                          <th style="width:90px;">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${items
+                          .map((it) => {
+                            const valStr = it.val !== null && it.val !== undefined ? `${it.val} ${it.unit || param.unit || ""}`.trim() : "—";
+                            const hasTarget = Boolean(it.guid || it.eid);
+                            return `<tr>
+                              <td style="font-weight:600;">${escapeHtml(it.eid || "—")}</td>
+                              <td>${escapeHtml(it.story || "—")}</td>
+                              <td style="font-weight:600;">${escapeHtml(valStr)}</td>
+                              <td class="muted">${escapeHtml(it.detail || "—")}</td>
+                              <td>${
+                                hasTarget && it.guid
+                                  ? `<button type="button" class="btn btn-sm nc-select-el" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}" style="padding:2px 8px;font-size:11px;">Select</button>`
+                                  : `<span class="muted" style="font-size:11px;">—</span>`
+                              }</td>
+                            </tr>`;
+                          })
+                          .join("")}
+                      </tbody>
+                    </table>
+                  </div>
+                </td>
+              </tr>`
+            : "";
         return `
           <tr class="nc-param-row" data-param="${escapeHtml(param.name)}">
             <td>
               <div style="font-weight:600;">${escapeHtml(param.label)}</div>
               <div class="path-code">${escapeHtml(param.name)}</div>
+              ${toggleBtn}
             </td>
             <td>
               <input
@@ -349,6 +397,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
             <td style="font-size:12px;color:var(--ink-muted);">${escapeHtml(param.how_found || "—")}</td>
             <td style="font-size:12px;">${escapeHtml(param.location_label || "—")}</td>
           </tr>
+          ${subTable}
         `;
       })
       .join("");
@@ -511,6 +560,36 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
       input?.addEventListener("input", () => {
         const item = editableParams.find((p) => p.name === key);
         if (item) item.value = input.value;
+      });
+    });
+
+    root.querySelectorAll(".nc-toggle-items").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.getAttribute("data-param");
+        if (!key) return;
+        if (expandedParams.has(key)) expandedParams.delete(key);
+        else expandedParams.add(key);
+        render();
+      });
+    });
+
+    root.querySelectorAll(".nc-select-el").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const guid = btn.dataset.guid || "";
+        const eid = btn.dataset.eid || "";
+        btn.disabled = true;
+        try {
+          const res = await apiFetch("/api/checks/archicad/highlight", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ guid: guid || null, element_id: eid || null }),
+          });
+          showToast(res.message || `Selected ${eid || guid} in Archicad.`, !res.highlighted);
+        } catch (err) {
+          showToast(err.message || "Could not select element in Archicad.", true);
+        } finally {
+          btn.disabled = false;
+        }
       });
     });
 

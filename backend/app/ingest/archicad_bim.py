@@ -348,19 +348,12 @@ def _compute_parapet_height(
         return None, "", "", None
 
     top_only = [c for c in candidates if c[2]]
-    pool = top_only if top_only else candidates
+    pool = sorted(top_only if top_only else candidates, key=lambda c: c[0])
 
-    buckets: dict[float, float] = {}
-    for h, weight, *_ in pool:
-        key = round(round(h / 0.02) * 0.02, 2)
-        buckets[key] = buckets.get(key, 0.0) + weight
-
-    best_bucket = max(buckets.items(), key=lambda kv: (round(kv[1], 1), -kv[0]))[0]
-    matching = [c for c in pool if abs(c[0] - best_bucket) <= 0.03]
-    final_h = round(Counter(c[0] for c in matching).most_common(1)[0][0], 3)
-    sample = next((c for c in matching if c[0] == final_h), matching[0])
+    sample = pool[0]
+    final_h = round(sample[0], 3)
     loc = _fmt_loc(sample[3], sample[5], sample[4], f"{len(pool)} segment(s)")
-    how = f"Dominant upper-slab Wall/Railing height (0.65-1.65 m) weighted by perimeter length across {len(pool)} segment(s)"
+    how = f"min(Wall/Railing height) across {len(pool)} upper-slab parapet segment(s) (0.65-1.65 m)"
     fbox = (
         _compact_box(sample[4], sample[3], {"story": sample[5], "guid": sample[6]})
         if sample[4] is not None
@@ -373,7 +366,14 @@ def _compute_parapet_height(
             cg = c[6]
             if cg and cg not in seen_p_guids:
                 seen_p_guids.add(cg)
-                p_cands.append({"guid": cg, "eid": c[3], "val": c[0]})
+                p_cands.append({
+                    "guid": cg,
+                    "eid": c[3],
+                    "story": c[5],
+                    "val": round(c[0], 3),
+                    "unit": "m",
+                    "detail": f"Length {round(c[1], 2)} m",
+                })
         if p_cands:
             fbox["candidates"] = p_cands
     return final_h, loc, how, fbox
@@ -709,7 +709,24 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             top_story = _elem_story_name(top_r) or _story_for_z(top_b.zMin, non_template_stories)
             bh_loc = _fmt_loc(top_eid, top_story, top_b, "Highest structural element")
             bh_how = f"3D Bounding Box max(zMax) - max(0, min(zMin)) across {len(walls_meta)} Walls, {len(slabs_meta)} Slabs, {len(roofs_meta)} Roofs (top at z={round(top_b.zMax, 3)}m)"
-            bh_box = _compact_box(top_b, top_eid, {"story": top_story, "guid": str(top_r.get("guid") or "")})
+            bh_box = _compact_box(
+                top_b,
+                top_eid,
+                {
+                    "story": top_story,
+                    "guid": str(top_r.get("guid") or ""),
+                    "candidates": [
+                        {
+                            "guid": str(top_r.get("guid") or ""),
+                            "eid": top_eid,
+                            "story": top_story,
+                            "val": building_height_m,
+                            "unit": "m",
+                            "detail": f"{top_typ} top z={round(top_b.zMax, 3)} m",
+                        }
+                    ],
+                },
+            )
 
     floor_to_floor_height_m, f2f_loc, f2f_how, story_spans = _compute_floor_to_floor(stories, major_slabs)
     parapet_height_m, parapet_loc, parapet_how, parapet_box = _compute_parapet_height(
@@ -781,7 +798,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                 eid = _elem_id(d) or "Door"
                 if eid not in exit_tags:
                     exit_tags.append(eid)
-                gf_exit_boxes.append(_compact_box(db, eid, {"story": _elem_story_name(d) or _story_for_z(db.zMin, non_template_stories), "guid": str(d.get("guid") or "")}))
+                gf_exit_boxes.append(_compact_box(db, eid, {"story": _elem_story_name(d) or _story_for_z(db.zMin, non_template_stories), "guid": str(d.get("guid") or ""), "val": round(float(d["General_Width"]), 3)}))
 
         exit_count = gf_exits
         exit_how = f"Checked {gf_wide_count} GF doors >= 0.9m via Archicad Position=Exterior and 2D open-side ray check against {len(gf_tall_walls)} GF building walls"
@@ -809,18 +826,32 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
     habitable_zones.sort(key=lambda x: x[0])
     corridor_widths.sort(key=lambda x: x[0])
 
-    # Plumbing objects
-    wc_count = 0
-    wash_basin_count = 0
-    urinal_count = 0
+    # Plumbing objects (track every matched fixture with ID, Story, library name, GUID)
+    wc_items: list[dict[str, Any]] = []
+    wash_basin_items: list[dict[str, Any]] = []
+    urinal_items: list[dict[str, Any]] = []
     for o in objects:
-        lib_name = str(o.get("IdAndCategories_LibraryPartName") or "").lower()
+        raw_lib = str(o.get("IdAndCategories_LibraryPartName") or "").strip()
+        lib_name = raw_lib.lower()
+        ob = object_boxes_map.get(o["guid"])
+        o_story = _elem_story_name(o) or (_story_for_z(ob.zMin, non_template_stories) if ob is not None else "")
+        o_item = {
+            "guid": str(o.get("guid") or ""),
+            "eid": _elem_id(o) or raw_lib[:18] or "Object",
+            "story": o_story,
+            "val": None,
+            "unit": "",
+            "detail": raw_lib or "Plumbing Object",
+        }
         if any(k in lib_name for k in ("wc", "water closet", "toilet", "commode")):
-            wc_count += 1
+            wc_items.append(o_item)
         if any(k in lib_name for k in ("basin", "sink", "wash")):
-            wash_basin_count += 1
+            wash_basin_items.append(o_item)
         if "urinal" in lib_name:
-            urinal_count += 1
+            urinal_items.append(o_item)
+    wc_count = len(wc_items)
+    wash_basin_count = len(wash_basin_items)
+    urinal_count = len(urinal_items)
 
     # Limiting Door, Window, Stair elements with exact ID / Story / (x, y)
     door_candidates = [
@@ -858,6 +889,8 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         primary: tuple[float, dict[str, Any], Any] | None,
         cands: list[tuple[float, dict[str, Any], Any]],
         fallback_eid: str,
+        unit: str = "m",
+        detail_label: str = "",
     ) -> dict[str, Any] | None:
         if not primary:
             return None
@@ -867,13 +900,82 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         guid = str(elem.get("guid") or "")
         box = _compact_box(bb, eid, {"story": st, "guid": guid}) if bb is not None else {"eid": eid, "story": st, "guid": guid}
         cand_list = [
-            {"guid": str(el.get("guid") or ""), "eid": _elem_id(el) or fallback_eid, "val": cv}
-            for cv, el, _ in cands
+            {
+                "guid": str(el.get("guid") or ""),
+                "eid": _elem_id(el) or fallback_eid,
+                "story": _elem_story_name(el) or (_story_for_z(cbb.zMin, non_template_stories) if cbb is not None else ""),
+                "val": cv,
+                "unit": unit,
+                "detail": detail_label or fallback_eid,
+            }
+            for cv, el, cbb in cands
             if el.get("guid")
         ]
         if cand_list:
             box["candidates"] = cand_list
         return box
+
+    def _box_from_items(items: list[dict[str, Any]], fallback_eid: str = "") -> dict[str, Any] | None:
+        if not items:
+            return None
+        first = items[0]
+        return {
+            "eid": first.get("eid") or fallback_eid,
+            "story": first.get("story") or "",
+            "guid": first.get("guid") or "",
+            "candidates": items,
+        }
+
+    exit_items = [
+        {
+            "guid": str(b.get("guid") or ""),
+            "eid": str(b.get("eid") or "Exit"),
+            "story": str(b.get("story") or "GROUND FLOOR"),
+            "val": b.get("val"),
+            "unit": "m" if b.get("val") is not None else "",
+            "detail": "GF Exterior Exit",
+        }
+        for b in gf_exit_boxes
+    ]
+    exit_box = (
+        {**gf_exit_boxes[0], "candidates": exit_items}
+        if gf_exit_boxes
+        else None
+    )
+    corridor_items = [
+        {
+            "guid": str(z.get("guid") or ""),
+            "eid": zname,
+            "story": _elem_story_name(z) or (_story_for_z(zb.zMin, non_template_stories) if zb is not None else ""),
+            "val": w_val,
+            "unit": "m",
+            "detail": "Corridor Zone",
+        }
+        for w_val, zname, z, zb in corridor_widths
+    ]
+    habitable_items = [
+        {
+            "guid": str(z.get("guid") or ""),
+            "eid": zname,
+            "story": _elem_story_name(z) or (_story_for_z(zb.zMin, non_template_stories) if zb is not None else ""),
+            "val": area_val,
+            "unit": "sqm",
+            "detail": "Habitable Zone",
+        }
+        for area_val, zname, z, zb in habitable_zones
+    ]
+    f2f_items = [
+        {
+            "guid": "",
+            "eid": f"{sp['from']} -> {sp['to']}",
+            "story": sp["from"],
+            "val": sp["height_m"],
+            "unit": "m",
+            "detail": "Story Elevation Span",
+        }
+        for sp in story_spans
+    ]
+    stair_box = _build_box_with_candidates(min_stair, stair_candidates, "Stair", unit="m", detail_label="Staircase Flight")
 
     suggested_occupancy, occ_reason = _suggest_occupancy(objects, zones, zone_name_candidates)
 
@@ -883,61 +985,61 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             min_stair[0] if min_stair else None,
             _fmt_loc(_elem_id(min_stair[1]) or "Stair", _elem_story_name(min_stair[1]) or _story_for_z(min_stair[2].zMin if min_stair[2] else None, non_template_stories), min_stair[2], f"{len(stairs)} stair(s)") if min_stair else "",
             f"min(Stair Width) across {len(stairs)} non-template Stair element(s)",
-            _build_box_with_candidates(min_stair, stair_candidates, "Stair"),
+            stair_box,
         ),
         "corridor_width_m": (
             corridor_widths[0][0] if corridor_widths else None,
             _fmt_loc(corridor_widths[0][1], _elem_story_name(corridor_widths[0][2]), corridor_widths[0][3]) if corridor_widths else "No Corridor Zone placed in BIM",
             f"min(Zone BBox width) across corridor/passage Zones" if corridor_widths else "Requires Archicad Corridor/Passage Zone or manual input",
-            _compact_box(corridor_widths[0][3], corridor_widths[0][1], {"story": _elem_story_name(corridor_widths[0][2]), "guid": str(corridor_widths[0][2].get("guid") or "")}) if (corridor_widths and corridor_widths[0][3]) else None,
+            (_compact_box(corridor_widths[0][3], corridor_widths[0][1], {"story": _elem_story_name(corridor_widths[0][2]), "guid": str(corridor_widths[0][2].get("guid") or ""), "candidates": corridor_items}) if (corridor_widths and corridor_widths[0][3]) else _box_from_items(corridor_items)),
         ),
         "stair_count": (
             len(stairs) if stairs else None,
             f"{len(stairs)} Stair element(s)",
             f"Count of non-template Archicad Stair elements",
-            None,
+            stair_box,
         ),
         "exit_count": (
             exit_count,
             exit_loc,
             exit_how,
-            gf_exit_boxes[0] if gf_exit_boxes else None,
+            exit_box,
         ),
         "door_min_width_m": (
             min_door[0] if min_door else None,
             _fmt_loc(_elem_id(min_door[1]) or "Door", _elem_story_name(min_door[1]) or _story_for_z(min_door[2].zMin if min_door[2] else None, non_template_stories), min_door[2], f"{len(doors)} total") if min_door else "",
             f"min(General_Width) across {len(doors)} non-template Doors -> smallest: {_elem_id(min_door[1]) or 'Door'} ({min_door[0]}m)" if min_door else "",
-            _build_box_with_candidates(min_door, door_candidates, "Door"),
+            _build_box_with_candidates(min_door, door_candidates, "Door", unit="m", detail_label="Door Opening"),
         ),
         "window_min_width_m": (
             min_win[0] if min_win else None,
             _fmt_loc(_elem_id(min_win[1]) or "Window", _elem_story_name(min_win[1]) or _story_for_z(min_win[2].zMin if min_win[2] else None, non_template_stories), min_win[2], f"{len(windows)} total") if min_win else "",
             f"min(General_Width) across {len(windows)} non-template Windows -> smallest: {_elem_id(min_win[1]) or 'Window'} ({min_win[0]}m)" if min_win else "",
-            _build_box_with_candidates(min_win, win_candidates, "Window"),
+            _build_box_with_candidates(min_win, win_candidates, "Window", unit="m", detail_label="Window Opening"),
         ),
         "wc_count": (
             wc_count if wc_count > 0 else None,
             f"{wc_count} WC object(s)",
             f"Matched {wc_count} Object library parts containing wc/water closet/toilet/commode",
-            None,
+            _box_from_items(wc_items, "WC"),
         ),
         "urinal_count": (
             urinal_count,
             f"{urinal_count} Urinal object(s)",
             f"Matched {urinal_count} Object library parts containing urinal",
-            None,
+            _box_from_items(urinal_items, "Urinal"),
         ),
         "wash_basin_count": (
             wash_basin_count if wash_basin_count > 0 else None,
             f"{wash_basin_count} Wash Basin object(s)",
             f"Matched {wash_basin_count} Object library parts containing basin/sink/wash",
-            None,
+            _box_from_items(wash_basin_items, "Wash Basin"),
         ),
         "habitable_room_area_sqm": (
             habitable_zones[0][0] if habitable_zones else None,
             _fmt_loc(habitable_zones[0][1], _elem_story_name(habitable_zones[0][2]), habitable_zones[0][3]) if habitable_zones else "No Zone elements placed in BIM",
             "min(Zone_MeasuredArea) for habitable Zones (>= 5 sqm)" if habitable_zones else "Requires Archicad Zone elements or manual input",
-            _compact_box(habitable_zones[0][3], habitable_zones[0][1], {"story": _elem_story_name(habitable_zones[0][2]), "guid": str(habitable_zones[0][2].get("guid") or "")}) if (habitable_zones and habitable_zones[0][3]) else None,
+            (_compact_box(habitable_zones[0][3], habitable_zones[0][1], {"story": _elem_story_name(habitable_zones[0][2]), "guid": str(habitable_zones[0][2].get("guid") or ""), "candidates": habitable_items}) if (habitable_zones and habitable_zones[0][3]) else _box_from_items(habitable_items)),
         ),
         "building_height_m": (
             building_height_m,
@@ -949,7 +1051,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             floor_to_floor_height_m,
             f2f_loc,
             f2f_how,
-            None,
+            _box_from_items(f2f_items, "Story Span"),
         ),
         "parapet_height_m": (
             parapet_height_m,
@@ -963,6 +1065,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
     for pdef in CANONICAL_PARAMETERS:
         key = pdef["key"]
         val, loc, how, fbox = extracted_values.get(key, (None, "", "", None))
+        items_list = list(fbox.get("candidates") or []) if isinstance(fbox, dict) else []
         master_params[key] = {
             "value": val,
             "unit": pdef["unit"],
@@ -974,6 +1077,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             "location_label": loc,
             "how_found": how,
             "element_box": fbox,
+            "items": items_list,
         }
 
     # Build compact per-story 2D plan geometry using Z-range overlap and connected-footprint clustering

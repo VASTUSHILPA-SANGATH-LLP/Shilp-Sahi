@@ -227,33 +227,51 @@ def evaluate_drawing_run(
                     issue_seq += 1
                     issue_code = f"ISS-{issue_seq:03d}"
 
-        bbox_out = dict(bbox) if isinstance(bbox, dict) else bbox
-        if isinstance(bbox_out, dict) and "candidates" in bbox_out:
-            raw_cands = bbox_out.pop("candidates") or []
-            if status in ("FAIL", "REVIEW_REQUIRED") and isinstance(raw_cands, list):
-                failing_guids: list[str] = []
-                failing_eids: list[str] = []
-                for c in raw_cands:
-                    if not isinstance(c, dict) or not c.get("guid") or c.get("val") is None:
-                        continue
+        bbox_out = dict(bbox) if isinstance(bbox, dict) else ({} if param_data.get("items") else bbox)
+        raw_cands = []
+        if isinstance(bbox_out, dict):
+            raw_cands = bbox_out.pop("candidates", None) or param_data.get("items") or []
+        if isinstance(bbox_out, dict) and isinstance(raw_cands, list) and raw_cands:
+            is_count_param = param_key.endswith("_count") or unit.lower() == "count"
+            diag_items: list[dict[str, Any]] = []
+            failing_guids: list[str] = []
+            failing_eids: list[str] = []
+            for c in raw_cands:
+                if not isinstance(c, dict):
+                    continue
+                item_copy = {
+                    "guid": str(c.get("guid") or ""),
+                    "eid": str(c.get("eid") or ""),
+                    "story": str(c.get("story") or ""),
+                    "val": c.get("val"),
+                    "unit": str(c.get("unit") or unit or ""),
+                    "detail": str(c.get("detail") or ""),
+                }
+                if not is_count_param and item_copy["val"] is not None:
                     try:
-                        c_val = float(c["val"])
+                        c_val = float(item_copy["val"])
+                        item_ok = _check_value_passes(c_val, operator, t_min, t_max)
+                        item_copy["status"] = "PASS" if item_ok else "FAIL"
+                        if not item_ok and item_copy["guid"] and item_copy["guid"] not in failing_guids:
+                            failing_guids.append(item_copy["guid"])
+                            if item_copy["eid"]:
+                                failing_eids.append(item_copy["eid"])
                     except (TypeError, ValueError):
-                        continue
-                    if not _check_value_passes(c_val, operator, t_min, t_max):
-                        g = str(c["guid"])
-                        if g not in failing_guids:
-                            failing_guids.append(g)
-                            eid_c = str(c.get("eid") or "").strip()
-                            if eid_c:
-                                failing_eids.append(eid_c)
-                if failing_guids:
-                    bbox_out["failing_guids"] = failing_guids
-                    bbox_out["failing_eids"] = failing_eids
-                    if len(failing_guids) > 1:
-                        preview_ids = ", ".join(failing_eids[:4]) + ("..." if len(failing_eids) > 4 else "")
-                        suffix = f"{len(failing_guids)} elements fail" + (f" ({preview_ids})" if preview_ids else "")
-                        location_label = f"{location_label} · {suffix}" if location_label else suffix
+                        item_copy["status"] = "INFO"
+                else:
+                    item_copy["status"] = "INFO"
+                diag_items.append(item_copy)
+
+            # Put FAIL items first so the architect sees offending elements immediately
+            diag_items.sort(key=lambda x: (0 if x.get("status") == "FAIL" else (1 if x.get("status") == "PASS" else 2)))
+            bbox_out["items"] = diag_items[:250]
+            if failing_guids:
+                bbox_out["failing_guids"] = failing_guids
+                bbox_out["failing_eids"] = failing_eids
+                if len(failing_guids) > 1:
+                    preview_ids = ", ".join(failing_eids[:4]) + ("..." if len(failing_eids) > 4 else "")
+                    suffix = f"{len(failing_guids)} elements fail" + (f" ({preview_ids})" if preview_ids else "")
+                    location_label = f"{location_label} · {suffix}" if location_label else suffix
 
         counts[status] += 1
         findings.append(
@@ -323,6 +341,8 @@ def evaluate_drawing_run(
                 issue_seq += 1
                 iss = f"ISS-{issue_seq:03d}"
                 mr = None
+            san_items = pdata.get("items") or (pdata.get("element_box") or {}).get("candidates") or []
+            san_bbox_out = {"items": [{**it, "status": "INFO"} for it in san_items[:250]]} if san_items else None
             counts[st] += 1
             findings.append(
                 {
@@ -342,7 +362,7 @@ def evaluate_drawing_run(
                     "required_text": req_desc,
                     "unit": "count",
                     "page_number": 1,
-                    "bbox_json": None,
+                    "bbox_json": json.dumps(san_bbox_out) if san_bbox_out else None,
                     "location_label": pdata.get("location_label") or "Plumbing Objects in BIM",
                     "remediation_note": f"Provide at least {req_cnt} {pkey.replace('_count', '').replace('_', ' ')} fixtures for {male_pop}M / {female_pop}F.",
                     "reviewer_signoff_note": None,
