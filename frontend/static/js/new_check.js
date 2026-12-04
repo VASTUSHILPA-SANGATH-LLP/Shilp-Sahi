@@ -375,7 +375,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                                 hasTarget && it.guid
                                   ? (() => {
                                       const rowSel = selectedAcGuids.has(it.guid);
-                                      return `<button type="button" class="btn btn-sm ${rowSel ? "btn-primary" : ""} nc-select-el" data-selected="${rowSel ? "1" : "0"}" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}" style="padding:2px 8px;font-size:11px;">${rowSel ? "Selected" : "Select"}</button>`;
+                                      return `<button type="button" class="btn btn-sm ${rowSel ? "btn-primary" : ""} nc-select-el" data-selected="${rowSel ? "1" : "0"}" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}" style="padding:2px 8px;font-size:11px;">${rowSel ? "Deselect" : "Select"}</button>`;
                                     })()
                                   : `<span class="muted" style="font-size:11px;">—</span>`
                               }</td>

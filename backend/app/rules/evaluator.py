@@ -270,6 +270,9 @@ def evaluate_drawing_run(
             # Put FAIL items first so the architect sees offending elements immediately
             diag_items.sort(key=lambda x: (0 if x.get("status") == "FAIL" else (1 if x.get("status") == "PASS" else 2)))
             bbox_out["items"] = diag_items[:250]
+            all_guids = list(dict.fromkeys(it["guid"] for it in diag_items if it.get("guid")))
+            if all_guids:
+                bbox_out["all_guids"] = all_guids
             if failing_guids:
                 bbox_out["failing_guids"] = failing_guids
                 bbox_out["failing_eids"] = failing_eids

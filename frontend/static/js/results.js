@@ -30,10 +30,20 @@ function extractArchicadTarget(finding) {
   }
   const items = Array.isArray(box?.items) ? box.items : [];
   const failingGuids = Array.isArray(box?.failing_guids) ? box.failing_guids.map((g) => String(g || "").trim()).filter(Boolean) : [];
+  const allGuids = Array.isArray(box?.all_guids) ? box.all_guids.map((g) => String(g || "").trim()).filter(Boolean) : [];
+  const itemGuids = items.map((it) => String(it?.guid || "").trim()).filter(Boolean);
   const guid = String(box?.guid || "").trim();
-  const guids = failingGuids.length ? failingGuids : (guid ? [guid] : []);
+  const guids = failingGuids.length
+    ? failingGuids
+    : allGuids.length
+    ? allGuids
+    : itemGuids.length
+    ? itemGuids
+    : guid
+    ? [guid]
+    : [];
   let elementId = String(box?.eid || "").trim();
-  if (!elementId && finding.location_label) {
+  if (!elementId && guids.length && finding.location_label) {
     const firstPart = String(finding.location_label).split("·")[0].trim();
     const low = firstPart.toLowerCase();
     const isGeneric =
@@ -48,7 +58,7 @@ function extractArchicadTarget(finding) {
       elementId = firstPart;
     }
   }
-  return { guids, guid: guids[0] || "", elementId, items };
+  return { guids, guid: guids[0] || "", elementId, items, hasFailing: failingGuids.length > 0 };
 }
 
 const ZOOM_STEPS = ["fit", 100, 125, 140, 175];
@@ -326,11 +336,15 @@ export function createResultsView(onOpenSource = null) {
                           <div style="font-size:13px;font-weight:600;margin-top:4px;">${escapeHtml(sel.location_label || "—")}</div>
                           ${(() => {
                             const tgt = extractArchicadTarget(sel);
-                            if (!isBimRun || (!tgt.guids.length && !tgt.elementId)) return "";
-                            const isAllSelected = tgt.guids.length > 0 && tgt.guids.every((g) => rState.selectedAcGuids.has(g));
+                            if (!isBimRun || !tgt.guids.length) return "";
+                            const isAllSelected = tgt.guids.every((g) => rState.selectedAcGuids.has(g));
                             const btnLabel = isAllSelected
-                              ? (tgt.guids.length > 1 ? `Selected (${tgt.guids.length}) · Deselect` : "Selected · Deselect")
-                              : (tgt.guids.length > 1 ? `Select All Failing in Archicad (${tgt.guids.length})` : "Select in Archicad");
+                              ? (tgt.guids.length > 1 ? `Deselect (${tgt.guids.length})` : "Deselect")
+                              : tgt.hasFailing && tgt.guids.length > 1
+                              ? `Select All Failing (${tgt.guids.length})`
+                              : tgt.guids.length > 1
+                              ? `Select All (${tgt.guids.length})`
+                              : "Select in Archicad";
                             return `<div style="margin-top:8px;">
                               <button type="button" class="btn btn-sm ${isAllSelected ? "btn-primary" : ""}" id="res-highlight-ac" data-selected="${isAllSelected ? "1" : "0"}" data-guids="${escapeHtml(JSON.stringify(tgt.guids))}" data-guid="${escapeHtml(tgt.guid)}" data-eid="${escapeHtml(tgt.elementId)}">${escapeHtml(btnLabel)}</button>
                             </div>`;
@@ -353,6 +367,7 @@ export function createResultsView(onOpenSource = null) {
                   if (!isBimRun || !allItems.length) return "";
                   const failCnt = allItems.filter((it) => it.status === "FAIL").length;
                   const passCnt = allItems.filter((it) => it.status === "PASS").length;
+                  const showStatusCol = failCnt > 0 || passCnt > 0;
                   const shown =
                     rState.diagFilter === "FAIL"
                       ? allItems.filter((it) => it.status === "FAIL")
@@ -364,7 +379,7 @@ export function createResultsView(onOpenSource = null) {
                       ? `<span class="badge badge-fail">${failCnt} failing</span>`
                       : passCnt > 0
                       ? `<span class="badge badge-pass">All ${passCnt} passing</span>`
-                      : `<span class="badge badge-neutral">${allItems.length} extracted</span>`;
+                      : `<span class="badge badge-neutral">${allItems.length} counted</span>`;
                   return `<div class="card" style="margin:0;">
                     <div class="pane-header" style="margin:0;padding:0;border:0;">
                       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -377,7 +392,7 @@ export function createResultsView(onOpenSource = null) {
                       rState.diagExpanded
                         ? `<div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
                             ${
-                              failCnt > 0 || passCnt > 0
+                              showStatusCol
                                 ? `<div style="display:flex;gap:6px;flex-wrap:wrap;">
                                     <button type="button" class="chip-btn ${rState.diagFilter === "ALL" ? "is-active" : ""}" data-diag-filter="ALL">All (${allItems.length})</button>
                                     ${failCnt > 0 ? `<button type="button" class="chip-btn ${rState.diagFilter === "FAIL" ? "is-active" : ""}" data-diag-filter="FAIL">Failing (${failCnt})</button>` : ""}
@@ -392,8 +407,8 @@ export function createResultsView(onOpenSource = null) {
                                     <th>Element ID</th>
                                     <th>Story</th>
                                     <th>Measured</th>
-                                    <th>Status</th>
-                                    <th style="width:82px;">Archicad</th>
+                                    ${showStatusCol ? `<th>Status</th>` : ""}
+                                    <th style="width:92px;">Archicad</th>
                                   </tr>
                                 </thead>
                                 <tbody>
@@ -414,17 +429,17 @@ export function createResultsView(onOpenSource = null) {
                                           ? "Fail"
                                           : it.status === "PASS"
                                           ? "Pass"
-                                          : "Extracted";
+                                          : "—";
                                       return `<tr>
                                         <td style="font-weight:600;">${escapeHtml(it.eid || "—")} ${it.origin === "text" ? `<span class="badge badge-warn" style="font-size:10px;padding:1px 5px;margin-left:4px;">2D Text</span>` : ""}</td>
                                         <td>${escapeHtml(it.story || "—")}</td>
                                         <td style="font-weight:600;">${escapeHtml(valStr)}</td>
-                                        <td><span class="badge ${stCls}">${stLbl}</span></td>
+                                        ${showStatusCol ? `<td><span class="badge ${stCls}">${stLbl}</span></td>` : ""}
                                         <td>${
                                           it.guid
                                             ? (() => {
                                                 const rowSel = rState.selectedAcGuids.has(it.guid);
-                                                return `<button type="button" class="btn btn-sm ${rowSel ? "btn-primary" : ""} res-select-one" data-selected="${rowSel ? "1" : "0"}" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}" style="padding:2px 8px;font-size:11px;">${rowSel ? "Selected" : "Select"}</button>`;
+                                                return `<button type="button" class="btn btn-sm ${rowSel ? "btn-primary" : ""} res-select-one" data-selected="${rowSel ? "1" : "0"}" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}" style="padding:2px 8px;font-size:11px;">${rowSel ? "Deselect" : "Select"}</button>`;
                                               })()
                                             : `<span class="muted" style="font-size:11px;">—</span>`
                                         }</td>
