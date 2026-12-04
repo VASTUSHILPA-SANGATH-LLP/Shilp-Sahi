@@ -347,7 +347,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
         const subTable =
           isOpen && items.length
             ? `<tr class="nc-items-row" style="background:#f8fafc;">
-                <td colspan="6" style="padding:10px 14px;">
+                <td colspan="5" style="padding:10px 14px;">
                   <div class="nc-items-scroll" data-scroll-param="${escapeHtml(param.name)}" style="max-height:240px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;background:#fff;">
                     <table class="data-table" style="margin:0;font-size:12px;">
                       <thead>
@@ -407,7 +407,6 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
               />
             </td>
             <td class="muted">${escapeHtml(param.unit)}</td>
-            <td><span class="badge ${badgeCls}">${escapeHtml(param.source)}</span></td>
             <td style="font-size:12px;color:var(--ink-muted);">${escapeHtml(param.how_found || "—")}</td>
             <td style="font-size:12px;">${escapeHtml(param.location_label || "—")}</td>
           </tr>
@@ -535,7 +534,6 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                   <th>Parameter</th>
                   <th>Value</th>
                   <th>Unit</th>
-                  <th>Source</th>
                   <th>How It Was Found</th>
                   <th>Element ID / Story / Location</th>
                 </tr>
@@ -585,7 +583,6 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                   <th>Parameter</th>
                   <th>Value</th>
                   <th>Unit</th>
-                  <th>Source</th>
                   <th>Notes / Requirement</th>
                   <th>Location</th>
                 </tr>
