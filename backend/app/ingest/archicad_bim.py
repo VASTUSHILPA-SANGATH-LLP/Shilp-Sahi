@@ -1325,7 +1325,19 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
     text_road_items: list[dict[str, Any]] = []
 
     if tapir_details_available and hasattr(conn, "types") and hasattr(acc, "ExecuteAddOnCommand"):
-        text_rows = _get_elements("Text", light_meta_props) + _get_elements("Label", light_meta_props)
+        text_rows: list[dict[str, Any]] = []
+        tapir_get_type_cmd = conn.types.AddOnCommandId("TapirCommand", "GetElementsByType")
+        for t_etype in ("Text", "Label"):
+            try:
+                res_t = acc.ExecuteAddOnCommand(tapir_get_type_cmd, {"elementType": t_etype})
+                elems_t = res_t.get("elements") if isinstance(res_t, dict) else []
+                for el in (elems_t or []):
+                    g = (el.get("elementId") or {}).get("guid") if isinstance(el, dict) else None
+                    if g:
+                        text_rows.append({"guid": str(g), "_etype": t_etype})
+            except Exception as exc:
+                logger.warning("Tapir GetElementsByType(%s) failed: %s", t_etype, exc)
+        logger.info("Tapir 2D Text/Label elements found: %d", len(text_rows))
         story_num_to_name = {int(round(float(s["number"]))): s["name"] for s in non_template_stories if isinstance(s.get("number"), (int, float))}
         template_nums = {int(round(float(s["number"]))) for s in template_stories if isinstance(s.get("number"), (int, float))}
         cmd_id = conn.types.AddOnCommandId("TapirCommand", "GetDetailsOfElements")
@@ -1343,11 +1355,11 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                     if not isinstance(d_item, dict):
                         continue
                     inner = d_item.get("details") if isinstance(d_item.get("details"), dict) else d_item
-                    raw_txt = inner.get("content") or inner.get("textContent") or inner.get("text") or ""
+                    raw_txt = inner.get("content") or inner.get("textContent") or inner.get("text") or d_item.get("content") or ""
                     parsed_t = _parse_text_annotation(str(raw_txt))
                     if not parsed_t:
                         continue
-                    f_idx = inner.get("floorIndex")
+                    f_idx = d_item.get("floorIndex") if d_item.get("floorIndex") is not None else inner.get("floorIndex")
                     if isinstance(f_idx, (int, float)) and int(round(float(f_idx))) in template_nums:
                         continue
                     st_name = _elem_story_name(r) or (story_num_to_name.get(int(round(float(f_idx))), "") if isinstance(f_idx, (int, float)) else "")
@@ -1614,8 +1626,8 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         key = pdef["key"]
         val, loc, how, fbox = extracted_values.get(key, (None, "", "", None))
         items_list = list(fbox.get("candidates") or []) if isinstance(fbox, dict) else []
-        is_text_mode = bool(items_list) and all(it.get("origin") == "text" for it in items_list)
-        if not is_text_mode and "2d " in (how or "").lower() and "text" in (how or "").lower():
+        is_text_mode = val is not None and bool(items_list) and all(it.get("origin") == "text" for it in items_list)
+        if val is not None and not is_text_mode and "from 2d" in (how or "").lower():
             is_text_mode = True
         master_params[key] = {
             "value": val,
