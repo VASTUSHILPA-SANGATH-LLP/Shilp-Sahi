@@ -393,7 +393,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
           !hasVal || param.source === "Not in BIM"
             ? "#991b1b"
             : param.extraction_mode === "text"
-            ? "#92400e"
+            ? "#b48200"
             : "#166534";
         return `
           <tr class="nc-param-row" data-param="${escapeHtml(param.name)}">
