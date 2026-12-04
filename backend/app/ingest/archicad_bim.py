@@ -1366,6 +1366,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                         "val": parsed_t["val"],
                         "unit": parsed_t["unit"],
                         "detail": parsed_t["detail"],
+                        "origin": "text",
                     }
                     knd = parsed_t["kind"]
                     if knd == "corridor":
@@ -1613,12 +1614,16 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         key = pdef["key"]
         val, loc, how, fbox = extracted_values.get(key, (None, "", "", None))
         items_list = list(fbox.get("candidates") or []) if isinstance(fbox, dict) else []
+        is_text_mode = bool(items_list) and all(it.get("origin") == "text" for it in items_list)
+        if not is_text_mode and "2d " in (how or "").lower() and "text" in (how or "").lower():
+            is_text_mode = True
         master_params[key] = {
             "value": val,
             "unit": pdef["unit"],
             "label": pdef["label"],
             "category": pdef.get("category", "General"),
             "source": "Archicad Live BIM" if val is not None else "Not in BIM",
+            "extraction_mode": ("text" if is_text_mode else ("bim" if val is not None else "manual")),
             "sheet_name": "Archicad Live Model",
             "page_number": 1,
             "bbox": None,

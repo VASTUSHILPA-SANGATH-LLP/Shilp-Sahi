@@ -9,6 +9,15 @@ function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
+function tgtItemsMode(finding) {
+  const tgt = extractArchicadTarget(finding);
+  const items = tgt.items || [];
+  if (!items.length) return "";
+  const allText = items.every((it) => it.origin === "text");
+  if (allText) return `<span class="badge badge-warn" style="font-size:10px;padding:1px 6px;margin-left:6px;">From 2D Text</span>`;
+  return `<span class="badge badge-pass" style="font-size:10px;padding:1px 6px;margin-left:6px;">BIM Element</span>`;
+}
+
 function extractArchicadTarget(finding) {
   if (!finding) return { guids: [], guid: "", elementId: "", items: [] };
   let box = finding.bbox || null;
@@ -306,7 +315,7 @@ export function createResultsView(onOpenSource = null) {
                   sel.location_label || sel.measured_value !== null
                     ? `<div class="grid-2">
                         <div class="card">
-                          <div class="field-label">Measured vs Required</div>
+                          <div class="field-label">Measured vs Required ${tgtItemsMode(sel)}</div>
                           <div style="font-size:15px;font-weight:700;margin-top:4px;">
                             ${escapeHtml(sel.measured_value !== null && sel.measured_value !== undefined ? `${sel.measured_value} ${sel.unit || ""}` : "—")}
                             <span class="muted" style="font-weight:400;font-size:13px;"> vs ${escapeHtml(sel.required_text || sel.required_value || "—")}</span>
@@ -407,7 +416,7 @@ export function createResultsView(onOpenSource = null) {
                                           ? "Pass"
                                           : "Extracted";
                                       return `<tr>
-                                        <td style="font-weight:600;">${escapeHtml(it.eid || "—")}</td>
+                                        <td style="font-weight:600;">${escapeHtml(it.eid || "—")} ${it.origin === "text" ? `<span class="badge badge-warn" style="font-size:10px;padding:1px 5px;margin-left:4px;">2D Text</span>` : ""}</td>
                                         <td>${escapeHtml(it.story || "—")}</td>
                                         <td style="font-weight:600;">${escapeHtml(valStr)}</td>
                                         <td><span class="badge ${stCls}">${stLbl}</span></td>

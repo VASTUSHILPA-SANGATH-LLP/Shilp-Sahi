@@ -79,6 +79,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
         name,
         label: (isObj && entry.label) || name,
         category: (isObj && entry.category) || "General",
+        extraction_mode: (isObj && entry.extraction_mode) || "",
         value: rawVal === null || rawVal === undefined ? "" : String(rawVal),
         unit: (isObj && entry.unit) || "",
         source: (isObj && entry.source) || "Archicad Live BIM",
@@ -159,6 +160,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
         unit: meta.unit || "",
         label: meta.label || key,
         category: meta.category || "General",
+        extraction_mode: meta.extraction_mode || "",
         source: isManualEdit ? "Manual Entry" : meta.source || "Archicad Live BIM",
         sheet_name: meta.sheet_name || "Archicad Live Model",
         page_number: meta.page_number || 1,
@@ -365,7 +367,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                             const valStr = it.val !== null && it.val !== undefined ? `${it.val} ${it.unit || param.unit || ""}`.trim() : "—";
                             const hasTarget = Boolean(it.guid || it.eid);
                             return `<tr>
-                              <td style="font-weight:600;">${escapeHtml(it.eid || "—")}</td>
+                              <td style="font-weight:600;">${escapeHtml(it.eid || "—")} ${it.origin === "text" ? `<span class="badge badge-warn" style="font-size:10px;padding:1px 5px;margin-left:4px;">2D Text</span>` : ""}</td>
                               <td>${escapeHtml(it.story || "—")}</td>
                               <td style="font-weight:600;">${escapeHtml(valStr)}</td>
                               <td class="muted">${escapeHtml(it.detail || "—")}</td>
@@ -392,6 +394,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
             <td>
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <span style="font-weight:600;">${escapeHtml(param.label)}</span>
+                ${param.extraction_mode === "text" ? `<span class="badge badge-warn" style="font-size:10.5px;padding:1px 6px;">From 2D Text</span>` : (param.source !== "Not in BIM" && param.value !== "" ? `<span class="badge badge-pass" style="font-size:10.5px;padding:1px 6px;">BIM Element</span>` : "")}
                 ${canRemove ? `<button type="button" class="chip-btn nc-remove-manual" data-param="${escapeHtml(param.name)}" style="font-size:10.5px;padding:1px 6px;">Remove</button>` : ""}
               </div>
               <div class="path-code">${escapeHtml(param.name)}</div>

@@ -250,6 +250,7 @@ def evaluate_drawing_run(
                     "val": c.get("val"),
                     "unit": str(c.get("unit") or unit or ""),
                     "detail": str(c.get("detail") or ""),
+                    "origin": str(c.get("origin") or "bim"),
                 }
                 if not is_count_param and item_copy["val"] is not None:
                     try:
