@@ -292,8 +292,9 @@ export function createResultsView(onOpenSource = null) {
                           ${(() => {
                             const tgt = extractArchicadTarget(sel);
                             if (!isBimRun || (!tgt.guid && !tgt.elementId)) return "";
-                            return `<div style="margin-top:8px;">
-                              <button type="button" class="btn btn-sm" id="res-highlight-ac" data-guid="${escapeHtml(tgt.guid)}" data-eid="${escapeHtml(tgt.elementId)}">Highlight in Archicad</button>
+                            return `<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+                              <button type="button" class="btn btn-sm" id="res-highlight-ac" data-guid="${escapeHtml(tgt.guid)}" data-eid="${escapeHtml(tgt.elementId)}">Select in Archicad</button>
+                              <button type="button" class="btn btn-sm" id="res-clear-ac-hl">Clear Highlight</button>
                             </div>`;
                           })()}
                         </div>
@@ -428,6 +429,14 @@ export function createResultsView(onOpenSource = null) {
       } finally {
         btn.disabled = false;
         btn.textContent = origText;
+      }
+    });
+    root.querySelector("#res-clear-ac-hl")?.addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/checks/archicad/clear-highlight", { method: "POST" });
+        showToast(res.message || "Cleared Archicad highlight.", !res.cleared);
+      } catch (err) {
+        showToast(err.message || "Could not clear Archicad highlight.", true);
       }
     });
     root.querySelector("#res-page-prev")?.addEventListener("click", () => {

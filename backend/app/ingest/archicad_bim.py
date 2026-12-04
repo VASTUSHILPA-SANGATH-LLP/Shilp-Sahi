@@ -1190,7 +1190,8 @@ def highlight_archicad_element(guid: str | None = None, element_id: str | None =
         except Exception as exc:
             logger.warning("Tapir ChangeSelectionOfElements failed: %s", exc)
 
-    if has_highlight:
+    # Clear any previous ghostly Tapir highlight if present, or fall back to HighlightElements only when selection isn't available
+    if has_highlight and not actions_done:
         try:
             acc.ExecuteAddOnCommand(
                 act.AddOnCommandId("TapirCommand", "HighlightElements"),
@@ -1198,7 +1199,6 @@ def highlight_archicad_element(guid: str | None = None, element_id: str | None =
                     "elements": [{"elementId": {"guid": target_guid}}],
                     "highlightedColors": [[239, 68, 68, 255]],
                     "wireframe3D": False,
-                    "nonHighlightedColor": [180, 180, 180, 80],
                 },
             )
             actions_done.append("highlighted")
@@ -1224,4 +1224,26 @@ def highlight_archicad_element(guid: str | None = None, element_id: str | None =
         "element_id": eid or None,
         "message": f"Tapir command failed for '{eid or target_guid}'. Copied ID — press Ctrl+F in Archicad.",
     }
+
+
+def clear_archicad_highlight() -> dict[str, Any]:
+    """Clear any persistent Tapir HighlightElements fade in the open Archicad instance."""
+    try:
+        conn = _connect_live_archicad()
+    except Exception:
+        return {"cleared": False, "message": "Archicad is not running."}
+    acc = conn.commands
+    act = getattr(conn, "types", None)
+    if not (act and hasattr(acc, "IsAddOnCommandAvailable") and hasattr(acc, "ExecuteAddOnCommand")):
+        return {"cleared": False, "message": "Tapir add-on is not available."}
+    try:
+        if acc.IsAddOnCommandAvailable(act.AddOnCommandId("TapirCommand", "HighlightElements")):
+            acc.ExecuteAddOnCommand(
+                act.AddOnCommandId("TapirCommand", "HighlightElements"),
+                {"elements": []},
+            )
+            return {"cleared": True, "message": "Cleared Archicad highlight."}
+    except Exception as exc:
+        return {"cleared": False, "message": f"Failed to clear highlight: {exc}"}
+    return {"cleared": False, "message": "Tapir HighlightElements command is not available."}
 
