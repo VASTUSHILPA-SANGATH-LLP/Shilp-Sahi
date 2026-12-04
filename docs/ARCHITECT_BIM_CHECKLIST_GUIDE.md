@@ -1,6 +1,5 @@
 # Shilp Sahi — Archicad Modeling & Compliance Checklist Guide
 
-**Prepared for:** Architectural Team & Senior Review  
 **Purpose:** Explains what Shilp Sahi checks against NBC 2026 (SP 7) and project checklists, what needs to be placed in Archicad (**Zones** or **Objects / Tags**) for automatic detection, what is entered **manually**, and what is read **automatically** from your model.
 
 ---
@@ -90,9 +89,3 @@ Shilp Sahi extracts all of the following **directly from your normal architectur
 | **Number of Floors / Storeys** | Counts habitable storeys from Ground Floor up to below Terrace/Roof (excluding basement, mumty/overhead tank, and template storeys). |
 | **Floor-to-Floor Height** | Reads elevation spans between habitable storeys directly from Archicad Story Settings (falling back to structural slab levels if needed). |
 | **Suggested Occupancy Group** | Infers building occupancy (Residential, Business, Educational, Assembly, Institutional) from placed furniture and fixtures, which you can confirm or change in Step 2. |
-
----
-
-### Quick Tip for Architects
-- **If an item shows up in Step 2 under "Auto-Extracted":** It was already read live from your model — click **Inspect elements** to verify individual IDs, storeys, and measurements.
-- **If an item is missing:** Check Sections **1** or **2** above to see whether placing an **Archicad Zone**, **Object**, or **Fire Rating** will automate it, or click **+ Add Manual Parameter** in Step 2 to type it in directly.
