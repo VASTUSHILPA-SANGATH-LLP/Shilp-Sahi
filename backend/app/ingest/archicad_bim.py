@@ -1129,7 +1129,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             "detail": "Corridor Zone",
         }
         for w_val, zname, z, zb in corridor_widths
-    ] or text_corridor_items
+    ]
     habitable_items = [
         {
             "guid": str(z.get("guid") or ""),
@@ -1140,7 +1140,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             "detail": "Habitable Zone",
         }
         for area_val, zname, z, zb in habitable_zones
-    ] or text_habitable_items
+    ]
     f2f_items = [
         {
             "guid": "",
@@ -1398,6 +1398,10 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             landscape_items.extend(text_landscape_items)
         if not plot_area_zones and text_plot_items:
             plot_area_zones.extend(text_plot_items)
+        if not corridor_items and text_corridor_items:
+            corridor_items.extend(text_corridor_items)
+        if not habitable_items and text_habitable_items:
+            habitable_items.extend(text_habitable_items)
 
     # Habitable floor count (stories from Ground Floor up to before Terrace/Roof)
     habitable_floors: list[dict[str, Any]] = []
