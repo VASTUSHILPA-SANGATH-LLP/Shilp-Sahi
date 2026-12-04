@@ -298,6 +298,7 @@ def _compute_parapet_height(
     walls_meta: list[dict[str, Any]],
     railings_meta: list[dict[str, Any]],
     stories: list[dict[str, Any]],
+    cluster_bounds: tuple[float, float, float, float] | None = None,
 ) -> tuple[float | None, str, str, dict[str, Any] | None]:
     terrace_story = next((s for s in stories if any(rw in s["name"].lower() for rw in _TOP_ROOF_STOP_WORDS)), None)
     upper_slab_zs = sorted({round(b.zMax, 3) for b in major_slabs if b.zMax >= ground_z + 2.2})
@@ -308,9 +309,15 @@ def _compute_parapet_height(
 
     candidates: list[tuple[float, float, bool, str, Any, str, str]] = []  # (h, span, is_top_or_named, eid, bb, story, guid)
 
+    def _in_bldg(bb: Any) -> bool:
+        if bb is None or cluster_bounds is None:
+            return True
+        x0, x1, y0, y1 = cluster_bounds
+        return bb.xMax >= x0 - 5.0 and bb.xMin <= x1 + 5.0 and bb.yMax >= y0 - 5.0 and bb.yMin <= y1 + 5.0
+
     def _scan_group(boxes: list[Any], metas: list[dict[str, Any]], is_railing: bool) -> None:
         for b, meta in zip(boxes, metas):
-            if b is None:
+            if b is None or not _in_bldg(b):
                 continue
             h = round(b.zMax - b.zMin, 3)
             span = max(b.xMax - b.xMin, b.yMax - b.yMin)
@@ -488,7 +495,10 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
     }
 
     stair_prop_names = sorted(
-        n for n in builtin_map if "stair" in n.lower() and "width" in n.lower()
+        n for n in builtin_map if "stair" in n.lower() and ("width" in n.lower() or "landing" in n.lower())
+    )
+    fire_prop_names = sorted(
+        n for n in builtin_map if "fire" in n.lower() and any(k in n.lower() for k in ("rating", "resist", "door", "class"))
     )
     zone_name_candidates = [
         n for n in ("Zone_ZoneName", "Zone_ZoneNumber", "General_Name", "IdAndCategories_Name")
@@ -506,7 +516,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
     common_meta_props = [
         n for n in builtin_map
         if any(k in n.lower() for k in ("elementid", "layer", "homestory", "librarypartname"))
-    ] + pos_prop_names
+    ] + pos_prop_names + fire_prop_names
 
     enum_cache: dict[str, dict[str, str]] = {}
 
@@ -693,15 +703,34 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
     valid_wall_boxes = [b for b in wall_boxes if b is not None]
     valid_slab_boxes = [b for b in slab_boxes if b is not None]
 
-    above_ground_walls = [b.zMin for b in valid_wall_boxes if b.zMin >= -0.3]
-    ground_z = min(above_ground_walls) if above_ground_walls else (min(b.zMin for b in valid_wall_boxes) if valid_wall_boxes else 0.0)
+    cluster_bounds = _connected_cluster_bounds(
+        valid_wall_boxes + [door_boxes_map.get(d["guid"]) for d in doors],
+        [door_boxes_map.get(d["guid"]) for d in doors] or valid_wall_boxes,
+        gap_m=12.0,
+    )
+    if cluster_bounds:
+        cb_x0, cb_x1, cb_y0, cb_y1 = cluster_bounds
+        logger.info("Archicad connected cluster extent: %.1fm x %.1fm", cb_x1 - cb_x0, cb_y1 - cb_y0)
+
+    def _in_cluster(bb: Any, margin: float = 5.0) -> bool:
+        if bb is None or cluster_bounds is None:
+            return True
+        x0, x1, y0, y1 = cluster_bounds
+        return bb.xMax >= x0 - margin and bb.xMin <= x1 + margin and bb.yMax >= y0 - margin and bb.yMin <= y1 + margin
+
+    clustered_wall_boxes = [b for b in valid_wall_boxes if _in_cluster(b)] or valid_wall_boxes
+    above_ground_walls = [b.zMin for b in clustered_wall_boxes if b.zMin >= -0.3]
+    ground_z = min(above_ground_walls) if above_ground_walls else (min(b.zMin for b in clustered_wall_boxes) if clustered_wall_boxes else 0.0)
 
     major_slabs = [
+        b for b in valid_slab_boxes
+        if (b.xMax - b.xMin) * (b.yMax - b.yMin) >= 15.0 and _in_cluster(b, margin=10.0)
+    ] or [
         b for b in valid_slab_boxes
         if (b.xMax - b.xMin) * (b.yMax - b.yMin) >= 15.0
     ]
 
-    # Building Height + exact top element
+    # Building Height + exact top element (restricted to main building cluster to ignore far-away scrap/legend walls)
     building_height_m: float | None = None
     bh_loc = ""
     bh_how = ""
@@ -711,7 +740,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         for rows, bmap, typ in ((walls_meta, wall_boxes_map, "Wall"), (slabs_meta, slab_boxes_map, "Slab"), (roofs_meta, roof_boxes_map, "Roof"))
         for r in rows
         for b in [bmap.get(r["guid"])]
-        if b is not None
+        if b is not None and _in_cluster(b, margin=8.0)
     ]
     if struct_pairs:
         min_z = min(b.zMin for b, _, _ in struct_pairs)
@@ -744,7 +773,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
 
     floor_to_floor_height_m, f2f_loc, f2f_how, story_spans = _compute_floor_to_floor(stories, major_slabs)
     parapet_height_m, parapet_loc, parapet_how, parapet_box = _compute_parapet_height(
-        wall_boxes, railing_boxes, major_slabs, ground_z, walls_meta, railings_meta, non_template_stories
+        wall_boxes, railing_boxes, major_slabs, ground_z, walls_meta, railings_meta, non_template_stories, cluster_bounds
     )
 
     # Ground-Floor Exit Count
@@ -1072,6 +1101,167 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         else:
             win_box["candidates"] = all_win_items
 
+    # Additional Internal Layout & External Masterplan auto-extractors
+    # 1. Staircase Landing Width (from Stair landing properties if exposed by Archicad)
+    landing_items: list[dict[str, Any]] = []
+    for idx_st, s in enumerate(stairs):
+        sb = stair_boxes_map.get(s["guid"])
+        st_name = _elem_story_name(s) or (_story_for_z(sb.zMin, non_template_stories) if sb is not None else "")
+        st_eid = _elem_id(s) or f"Stair {idx_st + 1}"
+        l_vals: list[float] = []
+        for k, v in s.items():
+            if "landing" in k.lower() and isinstance(v, (int, float)) and v > 0:
+                vm = v / 1000.0 if v > 20.0 else float(v)
+                if 0.4 <= vm <= 8.0:
+                    l_vals.append(round(vm, 3))
+        if l_vals:
+            landing_items.append({
+                "guid": str(s.get("guid") or ""),
+                "eid": st_eid,
+                "story": st_name,
+                "val": min(l_vals),
+                "unit": "m",
+                "detail": "Stair Landing Width",
+            })
+    landing_items.sort(key=lambda x: x["val"])
+
+    # 2. Fire Doors (built-in Fire Rating property + ElementID / Layer / Library keywords)
+    fire_door_items: list[dict[str, Any]] = []
+    for d in doors:
+        db = door_boxes_map.get(d["guid"])
+        d_eid = _elem_id(d) or "Door"
+        d_story = _elem_story_name(d) or (_story_for_z(db.zMin, non_template_stories) if db is not None else "")
+        fire_rating = ""
+        for fk in fire_prop_names:
+            fv = str(d.get(fk) or "").strip()
+            if fv and fv.lower() not in ("0", "none", "n/a", "-", "false", "no", "undefined", "not rated"):
+                fire_rating = fv
+                break
+        meta_fd = " ".join(str(d.get(k) or "") for k in d if k not in ("guid", "_elem")).lower()
+        is_fire_door = bool(fire_rating) or any(
+            tok in meta_fd for tok in ("fire door", "fire rated", "fire-rated", "fd-", "fd ", "f.d.", "2 hr", "120 min", "60 min")
+        )
+        if is_fire_door:
+            dw = _norm_len_m(d.get("General_Width"))
+            fire_door_items.append({
+                "guid": str(d.get("guid") or ""),
+                "eid": d_eid,
+                "story": d_story,
+                "val": dw,
+                "unit": "m" if dw is not None else "",
+                "detail": f"Fire Rating: {fire_rating}" if fire_rating else "Matched Fire Door tag/layer",
+            })
+
+    # 3. Drinking Water Points, Lifts, Waiting Chairs, Car/2W Parking, Percolating Wells & Duct Objects
+    drinking_water_items: list[dict[str, Any]] = []
+    lift_items: list[dict[str, Any]] = []
+    waiting_chair_items: list[dict[str, Any]] = []
+    car_parking_items: list[dict[str, Any]] = []
+    tw_parking_items: list[dict[str, Any]] = []
+    percolation_items: list[dict[str, Any]] = []
+    duct_items: list[dict[str, Any]] = []
+    expansion_joint_items: list[dict[str, Any]] = []
+
+    for o in objects:
+        raw_lib = str(o.get("IdAndCategories_LibraryPartName") or "").strip()
+        o_eid = _elem_id(o) or raw_lib[:20] or "Object"
+        o_meta = f"{raw_lib} {o_eid} {o.get('General_Layer') or ''}".lower()
+        ob = object_boxes_map.get(o["guid"])
+        o_story = _elem_story_name(o) or (_story_for_z(ob.zMin, non_template_stories) if ob is not None else "")
+        base_item = {"guid": str(o.get("guid") or ""), "eid": o_eid, "story": o_story, "val": None, "unit": "", "detail": raw_lib or "Object"}
+        if any(k in o_meta for k in ("drinking", "water cooler", "fountain", "water dispenser", "ro purifier")):
+            drinking_water_items.append(base_item)
+        if any(k in o_meta for k in ("lift", "elevator")):
+            lift_items.append(base_item)
+        if any(k in o_meta for k in ("waiting", "chair", "sofa", "bench", "seating", "couch")) and "wheelchair" not in o_meta:
+            waiting_chair_items.append(base_item)
+        if any(k in o_meta for k in ("parking", "car ", " car", "sedan", "suv", "vehicle")) and not any(b in o_meta for b in ("bike", "scooter", "two", "cycle")):
+            car_parking_items.append(base_item)
+        if any(k in o_meta for k in ("two wheeler", "two-wheeler", "scooter", "motorcycle", "motorbike", "bicycle", "bike parking")):
+            tw_parking_items.append(base_item)
+        if any(k in o_meta for k in ("percolat", "recharge well", "rainwater pit", "rwh pit", "soak pit")):
+            percolation_items.append(base_item)
+        if any(k in o_meta for k in ("duct", "service shaft", "plumbing shaft", "electrical shaft")) and ob is not None:
+            dmin = round(min(abs(ob.xMax - ob.xMin), abs(ob.yMax - ob.yMin)), 3)
+            if 0.15 <= dmin <= 6.0:
+                duct_items.append({**base_item, "val": dmin, "unit": "m", "detail": raw_lib or "Service Duct Object"})
+        if any(k in o_meta for k in ("expansion joint", "exp joint", "ej-")):
+            expansion_joint_items.append(base_item)
+
+    # Also check Doors for Lift doors if no Lift Object was found
+    if not lift_items:
+        for d in doors:
+            d_meta = " ".join(str(d.get(k) or "") for k in d if k not in ("guid", "_elem")).lower()
+            if any(k in d_meta for k in ("elevator", "lift door", "lift_door")):
+                db = door_boxes_map.get(d["guid"])
+                lift_items.append({
+                    "guid": str(d.get("guid") or ""),
+                    "eid": _elem_id(d) or "Lift Door",
+                    "story": _elem_story_name(d) or (_story_for_z(db.zMin, non_template_stories) if db is not None else ""),
+                    "val": None,
+                    "unit": "",
+                    "detail": "Lift Door",
+                })
+
+    # Also check Walls/Slabs/Beams for Expansion Joint layers/IDs
+    for grp in (walls_meta, slabs_meta, beam_meta):
+        for el in grp:
+            el_meta = " ".join(str(el.get(k) or "") for k in el if k not in ("guid", "_elem")).lower()
+            if any(k in el_meta for k in ("expansion joint", "exp joint", "ej-")):
+                expansion_joint_items.append({
+                    "guid": str(el.get("guid") or ""),
+                    "eid": _elem_id(el) or "Expansion Joint",
+                    "story": _elem_story_name(el),
+                    "val": None,
+                    "unit": "",
+                    "detail": "Expansion Joint Element",
+                })
+
+    # Zones for Lift, Service Duct, Dense Landscape, Plot Area, Built-Up Area (FAR)
+    landscape_items: list[dict[str, Any]] = []
+    plot_area_zones: list[dict[str, Any]] = []
+    built_up_zone_area = 0.0
+    for z in zones:
+        zname = next((str(z[k]).strip() for k in zone_name_candidates if z.get(k)), "")
+        zarea = next((z[k] for k in zone_area_candidates if isinstance(z.get(k), (int, float)) and z[k] > 0), None)
+        if not zname:
+            continue
+        lname = zname.lower()
+        zb = zone_boxes_map.get(z["guid"])
+        z_story = _elem_story_name(z) or (_story_for_z(zb.zMin, non_template_stories) if zb is not None else "")
+        if any(k in lname for k in ("lift", "elevator")) and not any(it["guid"] == str(z.get("guid") or "") for it in lift_items):
+            lift_items.append({"guid": str(z.get("guid") or ""), "eid": zname, "story": z_story, "val": round(float(zarea), 2) if zarea else None, "unit": "sqm" if zarea else "", "detail": "Lift Zone"})
+        if any(k in lname for k in ("duct", "shaft")) and zb is not None:
+            dmin = round(min(abs(zb.xMax - zb.xMin), abs(zb.yMax - zb.yMin)), 3)
+            if 0.15 <= dmin <= 6.0:
+                duct_items.append({"guid": str(z.get("guid") or ""), "eid": zname, "story": z_story, "val": dmin, "unit": "m", "detail": "Service Duct/Shaft Zone"})
+        if zarea and any(k in lname for k in ("landscape", "green", "garden", "lawn", "plantation")):
+            landscape_items.append({"guid": str(z.get("guid") or ""), "eid": zname, "story": z_story, "val": round(float(zarea), 2), "unit": "sqm", "detail": "Landscape Zone"})
+        elif zarea and any(k in lname for k in ("plot", "site area", "site boundary")):
+            plot_area_zones.append({"guid": str(z.get("guid") or ""), "eid": zname, "story": z_story, "val": round(float(zarea), 2), "unit": "sqm", "detail": "Plot Zone"})
+        elif zarea and not any(k in lname for k in ("road", "parking", "open", "setback")):
+            built_up_zone_area += float(zarea)
+    duct_items.sort(key=lambda x: x["val"] if x["val"] is not None else 9999.0)
+
+    # Habitable floor count (stories from Ground Floor up to before Terrace/Roof)
+    habitable_floors: list[dict[str, Any]] = []
+    for s in non_template_stories:
+        lname = s["name"].lower()
+        if s["level"] < -0.5:
+            continue
+        if any(aw in lname for aw in _ABOVE_TERRACE_WORDS) or any(rw in lname for rw in _TOP_ROOF_STOP_WORDS):
+            continue
+        habitable_floors.append(s)
+    floor_items = [
+        {"guid": "", "eid": s["name"], "story": s["name"], "val": s["level"], "unit": "m", "detail": f"Story #{s['number']}"}
+        for s in habitable_floors
+    ]
+
+    dense_landscape_total = round(sum(it["val"] for it in landscape_items if it.get("val")), 2) if landscape_items else None
+    plot_area_auto = round(sum(it["val"] for it in plot_area_zones if it.get("val")), 2) if plot_area_zones else None
+    far_auto = round(built_up_zone_area / plot_area_auto, 3) if (plot_area_auto and plot_area_auto > 0 and built_up_zone_area > 0) else None
+    parking_total_auto = (len(car_parking_items) + len(tw_parking_items)) if (car_parking_items or tw_parking_items) else None
+
     suggested_occupancy, occ_reason = _suggest_occupancy(objects, zones, zone_name_candidates)
 
     # Build extracted values: (value, location_label, how_found, fault_box_dict)
@@ -1148,6 +1338,102 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             f2f_how,
             _box_from_items(f2f_items, "Story Span"),
         ),
+        "stair_landing_width_m": (
+            landing_items[0]["val"] if landing_items else None,
+            f"{landing_items[0]['eid']} · Story: {landing_items[0]['story']}" if landing_items else "",
+            f"min(Stair Landing Width) across {len(landing_items)} stair(s)" if landing_items else "Not exposed on Stair elements — enter manually if required",
+            _box_from_items(landing_items, "Stair Landing"),
+        ),
+        "window_count": (
+            len(windows) if windows else None,
+            f"{len(windows)} Window element(s)",
+            "Count of non-template Archicad Window elements",
+            win_box,
+        ),
+        "fire_door_count": (
+            len(fire_door_items) if fire_door_items else None,
+            f"{len(fire_door_items)} Fire Door(s)" if fire_door_items else "",
+            f"Matched {len(fire_door_items)} Door(s) with Fire Resistance Rating or Fire Door tag/layer" if fire_door_items else "No Fire Rating / Fire Door tag set in BIM",
+            _box_from_items(fire_door_items, "Fire Door"),
+        ),
+        "drinking_water_count": (
+            len(drinking_water_items) if drinking_water_items else None,
+            f"{len(drinking_water_items)} Drinking Water point(s)" if drinking_water_items else "",
+            f"Matched {len(drinking_water_items)} Object(s) containing drinking/water cooler/fountain" if drinking_water_items else "No Drinking Water object found in BIM",
+            _box_from_items(drinking_water_items, "Drinking Water"),
+        ),
+        "expansion_joint_count": (
+            len(expansion_joint_items) if expansion_joint_items else None,
+            f"{len(expansion_joint_items)} Expansion Joint(s)" if expansion_joint_items else "",
+            f"Matched {len(expansion_joint_items)} element(s) on expansion joint layer/ID" if expansion_joint_items else "No Expansion Joint layer/ID found in BIM",
+            _box_from_items(expansion_joint_items, "Expansion Joint"),
+        ),
+        "lift_count": (
+            len(lift_items) if lift_items else None,
+            f"{len(lift_items)} Lift element(s)" if lift_items else "",
+            f"Matched {len(lift_items)} Lift Object/Zone/Door element(s)" if lift_items else "No Lift Object or Lift Zone found in BIM",
+            _box_from_items(lift_items, "Lift"),
+        ),
+        "service_duct_min_width_m": (
+            duct_items[0]["val"] if duct_items else None,
+            f"{duct_items[0]['eid']} · Story: {duct_items[0]['story']}" if duct_items else "",
+            f"min(BBox short side) across {len(duct_items)} Duct/Shaft Zone/Object(s)" if duct_items else "No Duct/Shaft Zone or Object placed in BIM",
+            _box_from_items(duct_items, "Service Duct"),
+        ),
+        "waiting_chair_count": (
+            len(waiting_chair_items) if waiting_chair_items else None,
+            f"{len(waiting_chair_items)} Seating/Chair object(s)" if waiting_chair_items else "",
+            f"Matched {len(waiting_chair_items)} Object(s) containing chair/sofa/bench/waiting" if waiting_chair_items else "No Seating/Waiting Chair objects found in BIM",
+            _box_from_items(waiting_chair_items, "Waiting Chair"),
+        ),
+        "floor_count": (
+            len(habitable_floors) if habitable_floors else None,
+            ", ".join(s["name"] for s in habitable_floors) if habitable_floors else "",
+            f"Count of habitable stories below Terrace/Roof ({len(habitable_floors)} floor(s))" if habitable_floors else "",
+            _box_from_items(floor_items, "Floor"),
+        ),
+        "car_parking_count": (
+            len(car_parking_items) if car_parking_items else None,
+            f"{len(car_parking_items)} Car Parking object(s)" if car_parking_items else "",
+            f"Matched {len(car_parking_items)} Car/Parking Object(s)" if car_parking_items else "Not modeled in building BIM",
+            _box_from_items(car_parking_items, "Car Parking"),
+        ),
+        "two_wheeler_parking_count": (
+            len(tw_parking_items) if tw_parking_items else None,
+            f"{len(tw_parking_items)} Two-Wheeler object(s)" if tw_parking_items else "",
+            f"Matched {len(tw_parking_items)} Two-Wheeler/Bike Object(s)" if tw_parking_items else "Not modeled in building BIM",
+            _box_from_items(tw_parking_items, "Two-Wheeler Parking"),
+        ),
+        "parking_ecs_total": (
+            parking_total_auto,
+            f"{parking_total_auto} Parking object(s)" if parking_total_auto else "",
+            "Sum of matched Car & Two-Wheeler parking objects" if parking_total_auto else "Requires Site BIM parking objects or manual input",
+            _box_from_items(car_parking_items + tw_parking_items, "Parking"),
+        ),
+        "percolation_pit_count": (
+            len(percolation_items) if percolation_items else None,
+            f"{len(percolation_items)} Percolating Well(s)" if percolation_items else "",
+            f"Matched {len(percolation_items)} Percolation/RWH Object(s)" if percolation_items else "Not modeled in building BIM",
+            _box_from_items(percolation_items, "Percolating Well"),
+        ),
+        "dense_landscape_area_sqm": (
+            dense_landscape_total,
+            f"{len(landscape_items)} Landscape Zone(s)" if landscape_items else "",
+            "Sum of Zone_MeasuredArea across Landscape/Green Zones" if landscape_items else "Requires Site Landscape Zones or manual input",
+            _box_from_items(landscape_items, "Landscape"),
+        ),
+        "plot_area_sqm": (
+            plot_area_auto,
+            f"{len(plot_area_zones)} Plot Zone(s)" if plot_area_zones else "",
+            "Sum of Zone_MeasuredArea across Plot/Site Zones" if plot_area_zones else "Enter Plot Area manually",
+            _box_from_items(plot_area_zones, "Plot"),
+        ),
+        "far_ratio": (
+            far_auto,
+            f"Built-up {round(built_up_zone_area, 1)} sqm / Plot {plot_area_auto} sqm" if far_auto is not None else "",
+            "Computed from Built-up Floor Zones / Plot Zone" if far_auto is not None else "Requires Plot Area + Floor Zones or manual input",
+            None,
+        ),
         "parapet_height_m": (
             parapet_height_m,
             parapet_loc,
@@ -1165,6 +1451,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             "value": val,
             "unit": pdef["unit"],
             "label": pdef["label"],
+            "category": pdef.get("category", "General"),
             "source": "Archicad Live BIM" if val is not None else "Not in BIM",
             "sheet_name": "Archicad Live Model",
             "page_number": 1,
@@ -1177,20 +1464,6 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
 
     # Build compact per-story 2D plan geometry using Z-range overlap and connected-footprint clustering
     plan_stories_list = non_template_stories or [{"name": "GROUND FLOOR", "level": ground_z, "number": 0}]
-    cluster_bounds = _connected_cluster_bounds(
-        valid_wall_boxes + [door_boxes_map.get(d["guid"]) for d in doors],
-        [door_boxes_map.get(d["guid"]) for d in doors] or valid_wall_boxes,
-        gap_m=12.0,
-    )
-    if cluster_bounds:
-        cb_x0, cb_x1, cb_y0, cb_y1 = cluster_bounds
-        logger.info("Archicad connected cluster extent: %.1fm x %.1fm", cb_x1 - cb_x0, cb_y1 - cb_y0)
-
-    def _in_cluster(bb: Any) -> bool:
-        if bb is None or cluster_bounds is None:
-            return True
-        x0, x1, y0, y1 = cluster_bounds
-        return bb.xMax >= x0 - 2.0 and bb.xMin <= x1 + 2.0 and bb.yMax >= y0 - 2.0 and bb.yMin <= y1 + 2.0
 
     story_plans: list[dict[str, Any]] = []
     for idx_s, st in enumerate(plan_stories_list):

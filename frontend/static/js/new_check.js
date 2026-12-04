@@ -29,15 +29,12 @@ const OCCUPANCY_GROUPS = [
   { value: "Storage", label: "Storage (Group H)" },
 ];
 
-const ARCHITECT_INPUT_KEYS = new Set([
+const ESSENTIAL_MANUAL_KEYS = new Set([
   "male_population",
   "female_population",
-  "plot_area_sqm",
-  "access_road_width_m",
-  "front_setback_m",
-  "buffer_setback_m",
-  "parking_ecs_total",
+  "corridor_width_m",
   "max_travel_distance_m",
+  "access_road_width_m",
 ]);
 
 export function createNewCheckView(onRunComplete, onOpenRules) {
@@ -51,6 +48,9 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
   let parsed = null;
   let editableParams = [];
   const expandedParams = new Set();
+  const addedManualKeys = new Set();
+  let showManualPicker = false;
+  let manualSearchQuery = "";
   let selectedAcGuids = new Set();
 
   async function loadPacks() {
@@ -78,6 +78,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
       return {
         name,
         label: (isObj && entry.label) || name,
+        category: (isObj && entry.category) || "General",
         value: rawVal === null || rawVal === undefined ? "" : String(rawVal),
         unit: (isObj && entry.unit) || "",
         source: (isObj && entry.source) || "Archicad Live BIM",
@@ -118,6 +119,9 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
         selectedPacks = data.selected_packs;
       }
       editableParams = normalizeParameters(data);
+      addedManualKeys.clear();
+      showManualPicker = false;
+      manualSearchQuery = "";
       step = 2;
       showToast("BIM parameters extracted from live Archicad model.", false);
     } catch (err) {
@@ -130,29 +134,31 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
 
   function collectParamsPayload() {
     const out = {};
-    const metaByName = Object.fromEntries(editableParams.map((p) => [p.name, p]));
     const rows = root?.querySelectorAll(".nc-param-row") || [];
-
+    const domVals = {};
     rows.forEach((row) => {
       const key = row.getAttribute("data-param");
       const valInput = row.querySelector(".nc-param-val");
-      if (!key || !valInput) return;
+      if (key && valInput) domVals[key] = valInput.value.trim();
+    });
 
-      const raw = valInput.value.trim();
+    editableParams.forEach((meta) => {
+      const key = meta.name;
+      const raw = key in domVals ? domVals[key] : String(meta.value ?? "").trim();
+      meta.value = raw;
+
       let parsedVal = null;
       if (raw !== "") {
         const num = Number(raw);
         parsedVal = Number.isFinite(num) && /^-?\d+(\.\d+)?$/.test(raw) ? num : raw;
       }
 
-      const meta = metaByName[key] || {};
-      meta.value = raw;
-
       const isManualEdit = raw !== "" && meta.source === "Not in BIM";
       out[key] = {
         value: parsedVal,
         unit: meta.unit || "",
         label: meta.label || key,
+        category: meta.category || "General",
         source: isManualEdit ? "Manual Entry" : meta.source || "Archicad Live BIM",
         sheet_name: meta.sheet_name || "Archicad Live Model",
         page_number: meta.page_number || 1,
@@ -380,10 +386,14 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                 </td>
               </tr>`
             : "";
+        const canRemove = addedManualKeys.has(param.name);
         return `
           <tr class="nc-param-row" data-param="${escapeHtml(param.name)}">
             <td>
-              <div style="font-weight:600;">${escapeHtml(param.label)}</div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span style="font-weight:600;">${escapeHtml(param.label)}</span>
+                ${canRemove ? `<button type="button" class="chip-btn nc-remove-manual" data-param="${escapeHtml(param.name)}" style="font-size:10.5px;padding:1px 6px;">Remove</button>` : ""}
+              </div>
               <div class="path-code">${escapeHtml(param.name)}</div>
               ${toggleBtn}
             </td>
@@ -407,14 +417,48 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
       .join("");
   }
 
+  function renderManualPickerItems(hiddenPool) {
+    const q = manualSearchQuery.trim().toLowerCase();
+    const matches = hiddenPool.filter((item) => {
+      if (!q) return true;
+      return (
+        item.label.toLowerCase().includes(q) ||
+        item.name.toLowerCase().includes(q) ||
+        (item.category || "").toLowerCase().includes(q)
+      );
+    });
+    if (!matches.length) {
+      return `<div class="muted" style="padding:10px;font-size:12px;">No matching parameters found.</div>`;
+    }
+    return matches
+      .map(
+        (item) => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border-bottom:1px solid var(--border);">
+            <div>
+              <div style="font-size:12.5px;font-weight:600;">${escapeHtml(item.label)} <span class="muted" style="font-weight:400;">(${escapeHtml(item.unit || "value")})</span></div>
+              <div class="muted" style="font-size:11px;">${escapeHtml(item.category || "General")} &middot; <span class="path-code">${escapeHtml(item.name)}</span></div>
+            </div>
+            <button type="button" class="btn btn-sm nc-add-manual-item" data-param="${escapeHtml(item.name)}" style="padding:2px 10px;font-size:11.5px;">+ Add</button>
+          </div>
+        `
+      )
+      .join("");
+  }
+
   function renderStep2() {
     const p = parsed || {};
     const suggestedOcc = p.suggested_occupancy || "Residential";
     const bimExtracted = editableParams.filter(
-      (item) => !ARCHITECT_INPUT_KEYS.has(item.name) && item.source !== "Not in BIM"
+      (item) => item.source !== "Not in BIM" && item.value !== ""
     );
-    const architectInputs = editableParams.filter(
-      (item) => ARCHITECT_INPUT_KEYS.has(item.name) || item.source === "Not in BIM"
+    const allManualPool = editableParams.filter(
+      (item) => item.source === "Not in BIM" || item.value === ""
+    );
+    const visibleManualInputs = allManualPool.filter(
+      (item) => ESSENTIAL_MANUAL_KEYS.has(item.name) || addedManualKeys.has(item.name) || item.value !== ""
+    );
+    const hiddenManualPool = allManualPool.filter(
+      (item) => !ESSENTIAL_MANUAL_KEYS.has(item.name) && !addedManualKeys.has(item.name) && item.value === ""
     );
 
     return `
@@ -504,10 +548,36 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
         </div>
 
         <div class="card">
-          <h3 class="card-title" style="margin-bottom:4px;">Architect &amp; Site Inputs (Population, Site &amp; Unmodeled Items)</h3>
-          <p class="card-desc" style="margin-bottom:10px;">
-            Enter Male / Female population for NBC sanitary fixture checks, plus site/corridor values not stored in the building BIM model.
-          </p>
+          <div class="pane-header" style="margin:0 0 8px 0;padding:0;border:0;align-items:flex-start;">
+            <div>
+              <h3 class="card-title" style="margin-bottom:4px;">Architect &amp; Site Inputs (Essential Manual Inputs)</h3>
+              <p class="card-desc" style="margin:0;">
+                Only key unmodeled inputs are shown by default. Use <strong>+ Add Manual Parameter</strong> to search and add any other Internal Layout or External Masterplan checklist item.
+              </p>
+            </div>
+            ${
+              hiddenManualPool.length
+                ? `<button type="button" class="btn btn-sm" id="nc-toggle-manual-picker" style="white-space:nowrap;">${showManualPicker ? "Close List" : `+ Add Manual Parameter (${hiddenManualPool.length})`}</button>`
+                : ""
+            }
+          </div>
+          ${
+            showManualPicker && hiddenManualPool.length
+              ? `<div style="margin-bottom:12px;border:1px solid var(--border);border-radius:8px;background:#f8fafc;padding:10px;">
+                  <input
+                    type="text"
+                    id="nc-manual-search"
+                    class="input"
+                    value="${escapeHtml(manualSearchQuery)}"
+                    placeholder="Search checklist items (e.g. road, turning radius, fire door, duct, lift, FAR, landscape, tank, parking)..."
+                    style="width:100%;margin-bottom:8px;background:#fff;"
+                  />
+                  <div id="nc-manual-picker-list" style="max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;background:#fff;">
+                    ${renderManualPickerItems(hiddenManualPool)}
+                  </div>
+                </div>`
+              : ""
+          }
           <div class="table-scroll-full">
             <table class="data-table">
               <thead>
@@ -521,7 +591,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                 </tr>
               </thead>
               <tbody>
-                ${renderParamTableRows(architectInputs)}
+                ${renderParamTableRows(visibleManualInputs)}
               </tbody>
             </table>
           </div>
@@ -557,6 +627,51 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
     root.querySelector("#nc-back-step1")?.addEventListener("click", goBack);
     root.querySelector("#nc-back-step1-bottom")?.addEventListener("click", goBack);
     root.querySelector("#nc-run-check")?.addEventListener("click", runComplianceCheck);
+
+    root.querySelector("#nc-toggle-manual-picker")?.addEventListener("click", () => {
+      showManualPicker = !showManualPicker;
+      render();
+      if (showManualPicker) {
+        root.querySelector("#nc-manual-search")?.focus();
+      }
+    });
+
+    const bindPickerAddButtons = () => {
+      root.querySelectorAll(".nc-add-manual-item").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const key = btn.getAttribute("data-param");
+          if (!key) return;
+          addedManualKeys.add(key);
+          render();
+        });
+      });
+    };
+    bindPickerAddButtons();
+
+    root.querySelector("#nc-manual-search")?.addEventListener("input", (e) => {
+      manualSearchQuery = e.target.value || "";
+      const listBox = root.querySelector("#nc-manual-picker-list");
+      if (!listBox) return;
+      const allManualPool = editableParams.filter(
+        (item) => item.source === "Not in BIM" || item.value === ""
+      );
+      const hiddenManualPool = allManualPool.filter(
+        (item) => !ESSENTIAL_MANUAL_KEYS.has(item.name) && !addedManualKeys.has(item.name) && item.value === ""
+      );
+      listBox.innerHTML = renderManualPickerItems(hiddenManualPool);
+      bindPickerAddButtons();
+    });
+
+    root.querySelectorAll(".nc-remove-manual").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.getAttribute("data-param");
+        if (!key) return;
+        addedManualKeys.delete(key);
+        const item = editableParams.find((p) => p.name === key);
+        if (item) item.value = "";
+        render();
+      });
+    });
 
     root.querySelectorAll(".nc-param-row").forEach((row) => {
       const key = row.getAttribute("data-param");
