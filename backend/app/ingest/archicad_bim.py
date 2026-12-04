@@ -482,6 +482,78 @@ def _compact_box(bb: Any, eid: str = "", extra: dict[str, Any] | None = None) ->
     return item
 
 
+def _norm_dim_m(num_str: str, unit_hint: str = "") -> float:
+    val = float(num_str)
+    u = (unit_hint or "").strip().lower()
+    if u == "mm":
+        return round(val / 1000.0, 3)
+    if u == "m":
+        return round(val, 3)
+    return round(val / 1000.0 if val >= 100.0 else val, 3)
+
+
+def _parse_text_annotation(raw_text: str) -> dict[str, Any] | None:
+    """Parse room, corridor, duct, lift, landscape, plot, or road dimensions from an Archicad 2D Text/Label string."""
+    txt = re.sub(r"\s+", " ", str(raw_text or "")).strip()
+    if not txt or len(txt) > 140:
+        return None
+    low = txt.lower()
+    if any(skip in low for skip in ("cut out", "cut-out", "cutout", "scale ", "section", "elevation", "detail")):
+        return None
+
+    # 1. Explicit W x H dimensions (e.g. "BEDROOM 3830 X 5700", "LIFT 1950 X 2150", "DUCT 1.2 X 0.9")
+    m_wh = re.search(r"(\d+(?:\.\d+)?)\s*(mm|m)?\s*[xX×]\s*(\d+(?:\.\d+)?)\s*(mm|m)?", txt)
+    if m_wh:
+        w_m = _norm_dim_m(m_wh.group(1), m_wh.group(2) or m_wh.group(4) or "")
+        d_m = _norm_dim_m(m_wh.group(3), m_wh.group(4) or m_wh.group(2) or "")
+        if 0.2 <= w_m <= 60.0 and 0.2 <= d_m <= 60.0:
+            area_sqm = round(w_m * d_m, 2)
+            short_m = round(min(w_m, d_m), 3)
+            if any(k in low for k in _CORRIDOR_ZONE_WORDS) and 0.6 <= short_m <= 6.0:
+                return {"kind": "corridor", "val": short_m, "unit": "m", "label": txt, "detail": f"From 2D Text ({w_m}m x {d_m}m)"}
+            if any(k in low for k in ("duct", "service shaft", "plumbing shaft", "electrical shaft")) and 0.15 <= short_m <= 6.0:
+                return {"kind": "duct", "val": short_m, "unit": "m", "label": txt, "detail": f"From 2D Text ({w_m}m x {d_m}m)"}
+            if any(k in low for k in ("lift", "elevator")):
+                return {"kind": "lift", "val": area_sqm, "unit": "sqm", "label": txt, "detail": f"From 2D Text ({w_m}m x {d_m}m)"}
+            if area_sqm >= 4.0 and not any(nw in low for nw in _NON_HABITABLE_ZONE_WORDS):
+                return {"kind": "habitable", "val": area_sqm, "unit": "sqm", "label": txt, "detail": f"From 2D Text ({w_m}m x {d_m}m)"}
+            return None
+
+    # 2. Single width on Corridor / Passage / Road (e.g. "2460 WIDE PASSAGE", "12M WIDE ROAD")
+    m_wide = re.search(r"(\d+(?:\.\d+)?)\s*(mm|m)?\s*wide", low)
+    if m_wide:
+        w_m = _norm_dim_m(m_wide.group(1), m_wide.group(2) or "")
+        if any(k in low for k in _CORRIDOR_ZONE_WORDS) and 0.6 <= w_m <= 6.0:
+            return {"kind": "corridor", "val": w_m, "unit": "m", "label": txt, "detail": f"From 2D Text ({w_m}m wide)"}
+        if "road" in low and 3.0 <= w_m <= 60.0:
+            return {"kind": "road", "val": w_m, "unit": "m", "label": txt, "detail": f"From 2D Text ({w_m}m wide)"}
+
+    if any(k in low for k in _CORRIDOR_ZONE_WORDS):
+        m_cw = re.search(r"(?:corridor|passage|hallway|lobby|foyer|verandah|veranda)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(mm|m)?", low)
+        if m_cw:
+            w_m = _norm_dim_m(m_cw.group(1), m_cw.group(2) or "")
+            if 0.6 <= w_m <= 6.0:
+                return {"kind": "corridor", "val": w_m, "unit": "m", "label": txt, "detail": f"From 2D Text ({w_m}m)"}
+
+    # 3. Explicit Area in SQM (e.g. "PLOT AREA 4500 SQM", "LANDSCAPE 850 SQ.M", "BEDROOM 16.5 SQM")
+    m_sqm = re.search(r"(\d+(?:\.\d+)?)\s*(?:sq\.?\s*m|sqm|m2|m²)", low)
+    if m_sqm:
+        area = round(float(m_sqm.group(1)), 2)
+        if area > 0:
+            if any(k in low for k in ("plot", "site area", "site boundary")):
+                return {"kind": "plot", "val": area, "unit": "sqm", "label": txt, "detail": "From 2D Text"}
+            if any(k in low for k in ("landscape", "green", "garden", "lawn", "plantation")):
+                return {"kind": "landscape", "val": area, "unit": "sqm", "label": txt, "detail": "From 2D Text"}
+            if area >= 4.0 and not any(nw in low for nw in _NON_HABITABLE_ZONE_WORDS):
+                return {"kind": "habitable", "val": area, "unit": "sqm", "label": txt, "detail": "From 2D Text"}
+
+    # 4. Lift label without dimensions
+    if any(k in low for k in ("lift", "elevator")) and len(txt) <= 30:
+        return {"kind": "lift", "val": None, "unit": "", "label": txt, "detail": "From 2D Text"}
+
+    return None
+
+
 def extract_from_live_archicad(project_name_override: str | None = None) -> dict[str, Any]:
     """Connect to the open Archicad instance and map 3D BIM elements to CANONICAL_PARAMETERS."""
     conn = _connect_live_archicad()
@@ -1057,7 +1129,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             "detail": "Corridor Zone",
         }
         for w_val, zname, z, zb in corridor_widths
-    ]
+    ] or text_corridor_items
     habitable_items = [
         {
             "guid": str(z.get("guid") or ""),
@@ -1068,7 +1140,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             "detail": "Habitable Zone",
         }
         for area_val, zname, z, zb in habitable_zones
-    ]
+    ] or text_habitable_items
     f2f_items = [
         {
             "guid": "",
@@ -1243,6 +1315,90 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             built_up_zone_area += float(zarea)
     duct_items.sort(key=lambda x: x["val"] if x["val"] is not None else 9999.0)
 
+    # 2D Text & Label fallback via Tapir GetDetailsOfElements (reads "2460 WIDE PASSAGE", "BEDROOM 3830 X 5700", etc.)
+    text_corridor_items: list[dict[str, Any]] = []
+    text_habitable_items: list[dict[str, Any]] = []
+    text_duct_items: list[dict[str, Any]] = []
+    text_lift_items: list[dict[str, Any]] = []
+    text_landscape_items: list[dict[str, Any]] = []
+    text_plot_items: list[dict[str, Any]] = []
+    text_road_items: list[dict[str, Any]] = []
+
+    if tapir_details_available and hasattr(conn, "types") and hasattr(acc, "ExecuteAddOnCommand"):
+        text_rows = _get_elements("Text", light_meta_props) + _get_elements("Label", light_meta_props)
+        story_num_to_name = {int(round(float(s["number"]))): s["name"] for s in non_template_stories if isinstance(s.get("number"), (int, float))}
+        template_nums = {int(round(float(s["number"]))) for s in template_stories if isinstance(s.get("number"), (int, float))}
+        cmd_id = conn.types.AddOnCommandId("TapirCommand", "GetDetailsOfElements")
+        for start in range(0, len(text_rows), 100):
+            chunk = text_rows[start:start + 100]
+            try:
+                det_res = acc.ExecuteAddOnCommand(
+                    cmd_id,
+                    {"elements": [{"elementId": {"guid": r["guid"]}} for r in chunk]},
+                )
+                det_list = det_res.get("detailsOfElements") if isinstance(det_res, dict) else (det_res if isinstance(det_res, list) else [])
+                if not isinstance(det_list, list):
+                    continue
+                for r, d_item in zip(chunk, det_list):
+                    if not isinstance(d_item, dict):
+                        continue
+                    inner = d_item.get("details") if isinstance(d_item.get("details"), dict) else d_item
+                    raw_txt = inner.get("content") or inner.get("textContent") or inner.get("text") or ""
+                    parsed_t = _parse_text_annotation(str(raw_txt))
+                    if not parsed_t:
+                        continue
+                    f_idx = inner.get("floorIndex")
+                    if isinstance(f_idx, (int, float)) and int(round(float(f_idx))) in template_nums:
+                        continue
+                    st_name = _elem_story_name(r) or (story_num_to_name.get(int(round(float(f_idx))), "") if isinstance(f_idx, (int, float)) else "")
+                    if st_name and any(tw in st_name.lower() for tw in _TEMPLATE_STORY_WORDS):
+                        continue
+                    pt = inner.get("begC") or inner.get("anchorPoint") or inner.get("position") or inner.get("location")
+                    if isinstance(pt, dict) and "x" in pt and "y" in pt and cluster_bounds is not None:
+                        px, py = float(pt["x"]), float(pt["y"])
+                        cx0, cx1, cy0, cy1 = cluster_bounds
+                        if parsed_t["kind"] in ("corridor", "habitable", "duct", "lift") and not (cx0 - 8.0 <= px <= cx1 + 8.0 and cy0 - 8.0 <= py <= cy1 + 8.0):
+                            continue
+                    item_obj = {
+                        "guid": str(r.get("guid") or ""),
+                        "eid": parsed_t["label"],
+                        "story": st_name,
+                        "val": parsed_t["val"],
+                        "unit": parsed_t["unit"],
+                        "detail": parsed_t["detail"],
+                    }
+                    knd = parsed_t["kind"]
+                    if knd == "corridor":
+                        text_corridor_items.append(item_obj)
+                    elif knd == "habitable":
+                        text_habitable_items.append(item_obj)
+                    elif knd == "duct":
+                        text_duct_items.append(item_obj)
+                    elif knd == "lift":
+                        text_lift_items.append(item_obj)
+                    elif knd == "landscape":
+                        text_landscape_items.append(item_obj)
+                    elif knd == "plot":
+                        text_plot_items.append(item_obj)
+                    elif knd == "road":
+                        text_road_items.append(item_obj)
+            except Exception as exc:
+                logger.warning("Tapir GetDetailsOfElements for Text/Label failed: %s", exc)
+                break
+
+        text_corridor_items.sort(key=lambda x: x["val"] if x["val"] is not None else 9999.0)
+        text_habitable_items.sort(key=lambda x: x["val"] if x["val"] is not None else 9999.0)
+        text_duct_items.sort(key=lambda x: x["val"] if x["val"] is not None else 9999.0)
+        text_road_items.sort(key=lambda x: x["val"] if x["val"] is not None else 9999.0)
+        if not lift_items and text_lift_items:
+            lift_items.extend(text_lift_items)
+        if not duct_items and text_duct_items:
+            duct_items.extend(text_duct_items)
+        if not landscape_items and text_landscape_items:
+            landscape_items.extend(text_landscape_items)
+        if not plot_area_zones and text_plot_items:
+            plot_area_zones.extend(text_plot_items)
+
     # Habitable floor count (stories from Ground Floor up to before Terrace/Roof)
     habitable_floors: list[dict[str, Any]] = []
     for s in non_template_stories:
@@ -1273,9 +1429,9 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             stair_box,
         ),
         "corridor_width_m": (
-            corridor_widths[0][0] if corridor_widths else None,
-            _fmt_loc(corridor_widths[0][1], _elem_story_name(corridor_widths[0][2]), corridor_widths[0][3]) if corridor_widths else "No Corridor Zone placed in BIM",
-            f"min(Zone BBox width) across corridor/passage Zones" if corridor_widths else "Requires Archicad Corridor/Passage Zone or manual input",
+            corridor_items[0]["val"] if corridor_items else None,
+            (_fmt_loc(corridor_widths[0][1], _elem_story_name(corridor_widths[0][2]), corridor_widths[0][3]) if corridor_widths else (f"{corridor_items[0]['eid']} · Story: {corridor_items[0]['story']}" if corridor_items else "No Corridor Zone or 2D Text placed in BIM")),
+            ("min(Zone BBox width) across corridor/passage Zones" if corridor_widths else (f"Parsed from {len(corridor_items)} Archicad 2D Text/Label(s)" if corridor_items else "Requires Archicad Corridor Zone, 2D Text (e.g. '2460 WIDE PASSAGE'), or manual input")),
             (_compact_box(corridor_widths[0][3], corridor_widths[0][1], {"story": _elem_story_name(corridor_widths[0][2]), "guid": str(corridor_widths[0][2].get("guid") or ""), "candidates": corridor_items}) if (corridor_widths and corridor_widths[0][3]) else _box_from_items(corridor_items)),
         ),
         "stair_count": (
@@ -1321,10 +1477,16 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             _box_from_items(wash_basin_items, "Wash Basin"),
         ),
         "habitable_room_area_sqm": (
-            habitable_zones[0][0] if habitable_zones else None,
-            _fmt_loc(habitable_zones[0][1], _elem_story_name(habitable_zones[0][2]), habitable_zones[0][3]) if habitable_zones else "No Zone elements placed in BIM",
-            "min(Zone_MeasuredArea) for habitable Zones (>= 5 sqm)" if habitable_zones else "Requires Archicad Zone elements or manual input",
+            habitable_items[0]["val"] if habitable_items else None,
+            (_fmt_loc(habitable_zones[0][1], _elem_story_name(habitable_zones[0][2]), habitable_zones[0][3]) if habitable_zones else (f"{habitable_items[0]['eid']} · Story: {habitable_items[0]['story']}" if habitable_items else "No Zone or Room Dimension Text placed in BIM")),
+            ("min(Zone_MeasuredArea) for habitable Zones (>= 5 sqm)" if habitable_zones else (f"Parsed from {len(habitable_items)} Archicad 2D Room Text/Label(s)" if habitable_items else "Requires Archicad Zones, room dimension text (e.g. 'BEDROOM 3830 X 5700'), or manual input")),
             (_compact_box(habitable_zones[0][3], habitable_zones[0][1], {"story": _elem_story_name(habitable_zones[0][2]), "guid": str(habitable_zones[0][2].get("guid") or ""), "candidates": habitable_items}) if (habitable_zones and habitable_zones[0][3]) else _box_from_items(habitable_items)),
+        ),
+        "access_road_width_m": (
+            text_road_items[0]["val"] if text_road_items else None,
+            f"{text_road_items[0]['eid']} · Story: {text_road_items[0]['story']}" if text_road_items else "",
+            f"Parsed from {len(text_road_items)} Archicad 2D Road Text/Label(s)" if text_road_items else "Enter Road Width manually for building-only models",
+            _box_from_items(text_road_items, "Road"),
         ),
         "building_height_m": (
             building_height_m,
