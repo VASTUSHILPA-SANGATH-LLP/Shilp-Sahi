@@ -19,9 +19,18 @@ def _format_required_text(operator: str, t_min: float | None, t_max: float | Non
 
 _SITE_ONLY_PARAMS = {
     "access_road_width_m",
+    "road_turning_radius_m",
+    "fire_truck_clearance_m",
+    "inter_building_distance_m",
     "buffer_setback_m",
+    "front_setback_m",
     "parking_ecs_total",
+    "car_parking_count",
+    "two_wheeler_parking_count",
     "percolation_pit_count",
+    "dense_landscape_area_sqm",
+    "far_ratio",
+    "plot_area_sqm",
     "fire_water_tank_litres",
     "domestic_water_tank_litres",
 }
