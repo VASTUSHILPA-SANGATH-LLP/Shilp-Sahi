@@ -1240,7 +1240,7 @@ def clear_archicad_highlight() -> dict[str, Any]:
         if acc.IsAddOnCommandAvailable(act.AddOnCommandId("TapirCommand", "HighlightElements")):
             acc.ExecuteAddOnCommand(
                 act.AddOnCommandId("TapirCommand", "HighlightElements"),
-                {"elements": []},
+                {"elements": [], "highlightedColors": []},
             )
             return {"cleared": True, "message": "Cleared Archicad highlight."}
     except Exception as exc:
