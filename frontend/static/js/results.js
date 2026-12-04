@@ -9,6 +9,36 @@ function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
+function extractArchicadTarget(finding) {
+  if (!finding) return { guid: "", elementId: "" };
+  let box = finding.bbox || null;
+  if (!box && finding.bbox_json) {
+    try {
+      box = typeof finding.bbox_json === "string" ? JSON.parse(finding.bbox_json) : finding.bbox_json;
+    } catch {
+      box = null;
+    }
+  }
+  const guid = String(box?.guid || "").trim();
+  let elementId = String(box?.eid || "").trim();
+  if (!elementId && finding.location_label) {
+    const firstPart = String(finding.location_label).split("·")[0].trim();
+    const low = firstPart.toLowerCase();
+    const isGeneric =
+      !firstPart ||
+      low.startsWith("no ") ||
+      low.startsWith("requires ") ||
+      low.startsWith("structural ") ||
+      low.startsWith("gf exterior") ||
+      low.startsWith("archicad ") ||
+      /\b(object|element|span|story|stories)\(s\)\b/i.test(firstPart);
+    if (!isGeneric && firstPart.length <= 40) {
+      elementId = firstPart;
+    }
+  }
+  return { guid, elementId };
+}
+
 const ZOOM_STEPS = ["fit", 100, 125, 140, 175];
 
 export function createResultsView(onOpenSource = null) {
@@ -259,6 +289,13 @@ export function createResultsView(onOpenSource = null) {
                         <div class="card">
                           <div class="field-label">Where to Fix in Archicad</div>
                           <div style="font-size:13px;font-weight:600;margin-top:4px;">${escapeHtml(sel.location_label || "—")}</div>
+                          ${(() => {
+                            const tgt = extractArchicadTarget(sel);
+                            if (!isBimRun || (!tgt.guid && !tgt.elementId)) return "";
+                            return `<div style="margin-top:8px;">
+                              <button type="button" class="btn btn-sm" id="res-highlight-ac" data-guid="${escapeHtml(tgt.guid)}" data-eid="${escapeHtml(tgt.elementId)}">Highlight in Archicad</button>
+                            </div>`;
+                          })()}
                         </div>
                       </div>`
                     : ""
@@ -361,6 +398,37 @@ export function createResultsView(onOpenSource = null) {
         root.querySelector("#res-signoff-status").value,
         root
       );
+    });
+    root.querySelector("#res-highlight-ac")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const guid = btn.dataset.guid || "";
+      const elementId = btn.dataset.eid || "";
+      btn.disabled = true;
+      const origText = btn.textContent;
+      btn.textContent = "Connecting...";
+      try {
+        const res = await apiFetch("/api/checks/archicad/highlight", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ guid: guid || null, element_id: elementId || null }),
+        });
+        if (!res.highlighted && (res.element_id || elementId) && navigator.clipboard?.writeText) {
+          try {
+            await navigator.clipboard.writeText(res.element_id || elementId);
+          } catch {}
+        }
+        showToast(res.message || (res.highlighted ? "Highlighted in Archicad." : "Copied element ID."), !res.highlighted && res.method === "not_found");
+      } catch (err) {
+        if (elementId && navigator.clipboard?.writeText) {
+          try {
+            await navigator.clipboard.writeText(elementId);
+          } catch {}
+        }
+        showToast(err.message || "Could not highlight element in Archicad.", true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
     });
     root.querySelector("#res-page-prev")?.addEventListener("click", () => {
       const cur = rState.previewPage || pageNum;

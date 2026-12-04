@@ -306,7 +306,7 @@ def _compute_parapet_height(
     else:
         preferred_terrace_z = upper_slab_zs[-1] if upper_slab_zs else None
 
-    candidates: list[tuple[float, float, bool, str, Any, str]] = []  # (h, span, is_top_or_named, eid, bb, story)
+    candidates: list[tuple[float, float, bool, str, Any, str, str]] = []  # (h, span, is_top_or_named, eid, bb, story, guid)
 
     def _scan_group(boxes: list[Any], metas: list[dict[str, Any]], is_railing: bool) -> None:
         for b, meta in zip(boxes, metas):
@@ -339,7 +339,7 @@ def _compute_parapet_height(
 
             if is_named_parapet or on_slab or is_railing:
                 st_name = _elem_story_name(meta) or _story_for_z(b.zMin, stories)
-                candidates.append((h, span, bool(is_named_parapet or on_top_terrace), eid or ("Railing" if is_railing else "Wall"), b, st_name))
+                candidates.append((h, span, bool(is_named_parapet or on_top_terrace), eid or ("Railing" if is_railing else "Wall"), b, st_name, str(meta.get("guid") or "")))
 
     _scan_group(wall_boxes, walls_meta, is_railing=False)
     _scan_group(railing_boxes, railings_meta, is_railing=True)
@@ -361,7 +361,7 @@ def _compute_parapet_height(
     sample = next((c for c in matching if c[0] == final_h), matching[0])
     loc = _fmt_loc(sample[3], sample[5], sample[4], f"{len(pool)} segment(s)")
     how = f"Dominant upper-slab Wall/Railing height (0.65-1.65 m) weighted by perimeter length across {len(pool)} segment(s)"
-    fbox = _compact_box(sample[4], sample[3], {"story": sample[5]}) if sample[4] is not None else None
+    fbox = _compact_box(sample[4], sample[3], {"story": sample[5], "guid": sample[6]}) if sample[4] is not None else ({"eid": sample[3], "story": sample[5], "guid": sample[6]} if sample[6] else None)
     return final_h, loc, how, fbox
 
 
@@ -677,6 +677,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
     building_height_m: float | None = None
     bh_loc = ""
     bh_how = ""
+    bh_box: dict[str, Any] | None = None
     struct_pairs = [
         (b, r, typ)
         for rows, bmap, typ in ((walls_meta, wall_boxes_map, "Wall"), (slabs_meta, slab_boxes_map, "Slab"), (roofs_meta, roof_boxes_map, "Roof"))
@@ -694,6 +695,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             top_story = _elem_story_name(top_r) or _story_for_z(top_b.zMin, non_template_stories)
             bh_loc = _fmt_loc(top_eid, top_story, top_b, "Highest structural element")
             bh_how = f"3D Bounding Box max(zMax) - max(0, min(zMin)) across {len(walls_meta)} Walls, {len(slabs_meta)} Slabs, {len(roofs_meta)} Roofs (top at z={round(top_b.zMax, 3)}m)"
+            bh_box = _compact_box(top_b, top_eid, {"story": top_story, "guid": str(top_r.get("guid") or "")})
 
     floor_to_floor_height_m, f2f_loc, f2f_how, story_spans = _compute_floor_to_floor(stories, major_slabs)
     parapet_height_m, parapet_loc, parapet_how, parapet_box = _compute_parapet_height(
@@ -765,7 +767,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                 eid = _elem_id(d) or "Door"
                 if eid not in exit_tags:
                     exit_tags.append(eid)
-                gf_exit_boxes.append(_compact_box(db, eid, {"story": _elem_story_name(d) or _story_for_z(db.zMin, non_template_stories)}))
+                gf_exit_boxes.append(_compact_box(db, eid, {"story": _elem_story_name(d) or _story_for_z(db.zMin, non_template_stories), "guid": str(d.get("guid") or "")}))
 
         exit_count = gf_exits
         exit_how = f"Checked {gf_wide_count} GF doors >= 0.9m via Archicad Position=Exterior and 2D open-side ray check against {len(gf_tall_walls)} GF building walls"
@@ -843,13 +845,17 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             min_stair[0] if min_stair else None,
             _fmt_loc(_elem_id(min_stair[1]) or "Stair", _elem_story_name(min_stair[1]) or _story_for_z(min_stair[2].zMin if min_stair[2] else None, non_template_stories), min_stair[2], f"{len(stairs)} stair(s)") if min_stair else "",
             f"min(Stair Width) across {len(stairs)} non-template Stair element(s)",
-            _compact_box(min_stair[2], _elem_id(min_stair[1]) or "Stair", {"story": _elem_story_name(min_stair[1]) or _story_for_z(min_stair[2].zMin, non_template_stories)}) if (min_stair and min_stair[2]) else None,
+            (
+                _compact_box(min_stair[2], _elem_id(min_stair[1]) or "Stair", {"story": _elem_story_name(min_stair[1]) or _story_for_z(min_stair[2].zMin, non_template_stories), "guid": str(min_stair[1].get("guid") or "")})
+                if (min_stair and min_stair[2])
+                else ({"eid": _elem_id(min_stair[1]) or "Stair", "story": _elem_story_name(min_stair[1]), "guid": str(min_stair[1].get("guid") or "")} if min_stair else None)
+            ),
         ),
         "corridor_width_m": (
             corridor_widths[0][0] if corridor_widths else None,
             _fmt_loc(corridor_widths[0][1], _elem_story_name(corridor_widths[0][2]), corridor_widths[0][3]) if corridor_widths else "No Corridor Zone placed in BIM",
             f"min(Zone BBox width) across corridor/passage Zones" if corridor_widths else "Requires Archicad Corridor/Passage Zone or manual input",
-            _compact_box(corridor_widths[0][3], corridor_widths[0][1]) if (corridor_widths and corridor_widths[0][3]) else None,
+            _compact_box(corridor_widths[0][3], corridor_widths[0][1], {"story": _elem_story_name(corridor_widths[0][2]), "guid": str(corridor_widths[0][2].get("guid") or "")}) if (corridor_widths and corridor_widths[0][3]) else None,
         ),
         "stair_count": (
             len(stairs) if stairs else None,
@@ -867,13 +873,13 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             min_door[0] if min_door else None,
             _fmt_loc(_elem_id(min_door[1]) or "Door", _elem_story_name(min_door[1]) or _story_for_z(min_door[2].zMin if min_door[2] else None, non_template_stories), min_door[2], f"{len(doors)} total") if min_door else "",
             f"min(General_Width) across {len(doors)} non-template Doors -> smallest: {_elem_id(min_door[1]) or 'Door'} ({min_door[0]}m)" if min_door else "",
-            _compact_box(min_door[2], _elem_id(min_door[1]) or "Door", {"story": _elem_story_name(min_door[1]) or _story_for_z(min_door[2].zMin, non_template_stories)}) if (min_door and min_door[2]) else None,
+            _compact_box(min_door[2], _elem_id(min_door[1]) or "Door", {"story": _elem_story_name(min_door[1]) or _story_for_z(min_door[2].zMin, non_template_stories), "guid": str(min_door[1].get("guid") or "")}) if (min_door and min_door[2]) else None,
         ),
         "window_min_width_m": (
             min_win[0] if min_win else None,
             _fmt_loc(_elem_id(min_win[1]) or "Window", _elem_story_name(min_win[1]) or _story_for_z(min_win[2].zMin if min_win[2] else None, non_template_stories), min_win[2], f"{len(windows)} total") if min_win else "",
             f"min(General_Width) across {len(windows)} non-template Windows -> smallest: {_elem_id(min_win[1]) or 'Window'} ({min_win[0]}m)" if min_win else "",
-            _compact_box(min_win[2], _elem_id(min_win[1]) or "Window", {"story": _elem_story_name(min_win[1]) or _story_for_z(min_win[2].zMin, non_template_stories)}) if (min_win and min_win[2]) else None,
+            _compact_box(min_win[2], _elem_id(min_win[1]) or "Window", {"story": _elem_story_name(min_win[1]) or _story_for_z(min_win[2].zMin, non_template_stories), "guid": str(min_win[1].get("guid") or "")}) if (min_win and min_win[2]) else None,
         ),
         "wc_count": (
             wc_count if wc_count > 0 else None,
@@ -897,13 +903,13 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             habitable_zones[0][0] if habitable_zones else None,
             _fmt_loc(habitable_zones[0][1], _elem_story_name(habitable_zones[0][2]), habitable_zones[0][3]) if habitable_zones else "No Zone elements placed in BIM",
             "min(Zone_MeasuredArea) for habitable Zones (>= 5 sqm)" if habitable_zones else "Requires Archicad Zone elements or manual input",
-            _compact_box(habitable_zones[0][3], habitable_zones[0][1]) if (habitable_zones and habitable_zones[0][3]) else None,
+            _compact_box(habitable_zones[0][3], habitable_zones[0][1], {"story": _elem_story_name(habitable_zones[0][2]), "guid": str(habitable_zones[0][2].get("guid") or "")}) if (habitable_zones and habitable_zones[0][3]) else None,
         ),
         "building_height_m": (
             building_height_m,
             bh_loc,
             bh_how,
-            None,
+            bh_box,
         ),
         "floor_to_floor_height_m": (
             floor_to_floor_height_m,
@@ -1072,3 +1078,150 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         "master_parameters": master_params,
         "parameters": master_params,
     }
+
+
+def _resolve_guid_by_element_id(conn: Any, element_id: str) -> str | None:
+    """Resolve an Archicad element GUID by matching General_ElementID / IdAndCategories_ElementID."""
+    target = (element_id or "").strip().lower()
+    if not target:
+        return None
+    acc = conn.commands
+    try:
+        all_props = acc.GetAllPropertyNames()
+        id_props = [p for p in all_props if getattr(p, "type", "") == "BuiltIn" and getattr(p, "nonLocalizedName", "") in ("General_ElementID", "IdAndCategories_ElementID")]
+        if not id_props:
+            return None
+        prop_ids = [r.propertyId for r in acc.GetPropertyIds(id_props) if hasattr(r, "propertyId") and r.propertyId is not None]
+        if not prop_ids:
+            return None
+        for etype in ("Wall", "Door", "Window", "Stair", "Railing", "Zone", "Slab", "Roof", "Object"):
+            try:
+                elems = acc.GetElementsByType(etype)
+            except Exception:
+                continue
+            if not elems:
+                continue
+            for i in range(0, len(elems), 150):
+                chunk = elems[i:i + 150]
+                try:
+                    vals = acc.GetPropertyValuesOfElements(chunk, prop_ids)
+                except Exception:
+                    continue
+                for el, row in zip(chunk, vals):
+                    pvs = getattr(row, "propertyValues", None) or []
+                    for pv_item in pvs:
+                        pv = getattr(pv_item, "propertyValue", None)
+                        v = getattr(pv, "value", None) if pv is not None else None
+                        if v is not None and str(v).strip().lower() == target:
+                            return str(el.elementId.guid)
+    except Exception:
+        return None
+    return None
+
+
+def highlight_archicad_element(guid: str | None = None, element_id: str | None = None) -> dict[str, Any]:
+    """Select and highlight an element in the open Archicad instance via Tapir Add-On (with graceful fallback)."""
+    eid = (element_id or "").strip()
+    target_guid = (guid or "").strip()
+
+    try:
+        conn = _connect_live_archicad()
+    except Exception:
+        return {
+            "highlighted": False,
+            "method": "archicad_offline",
+            "tapir_installed": False,
+            "guid": target_guid or None,
+            "element_id": eid or None,
+            "message": f"Archicad is not running. Copied '{eid or target_guid}' — open Archicad and press Ctrl+F (Find & Select).",
+        }
+
+    acc = conn.commands
+    act = getattr(conn, "types", None)
+
+    if not target_guid and eid:
+        target_guid = _resolve_guid_by_element_id(conn, eid) or ""
+
+    if not target_guid:
+        return {
+            "highlighted": False,
+            "method": "not_found",
+            "tapir_installed": False,
+            "guid": None,
+            "element_id": eid or None,
+            "message": f"Could not locate '{eid}' in the open Archicad model. Copied ID for manual Ctrl+F search.",
+        }
+
+    has_select = False
+    has_highlight = False
+    if act and hasattr(acc, "IsAddOnCommandAvailable") and hasattr(acc, "ExecuteAddOnCommand"):
+        try:
+            has_select = bool(acc.IsAddOnCommandAvailable(act.AddOnCommandId("TapirCommand", "ChangeSelectionOfElements")))
+        except Exception:
+            has_select = False
+        try:
+            has_highlight = bool(acc.IsAddOnCommandAvailable(act.AddOnCommandId("TapirCommand", "HighlightElements")))
+        except Exception:
+            has_highlight = False
+
+    if not has_select and not has_highlight:
+        return {
+            "highlighted": False,
+            "method": "clipboard_fallback",
+            "tapir_installed": False,
+            "guid": target_guid,
+            "element_id": eid or None,
+            "message": f"Archicad connected, but the free Tapir add-on is not installed for 1-click selection. Copied '{eid or target_guid}' — press Ctrl+F (Find & Select) in Archicad.",
+        }
+
+    actions_done: list[str] = []
+    if has_select:
+        try:
+            current_sel = acc.GetSelectedElements() or []
+            remove_list = [{"elementId": {"guid": str(s.elementId.guid)}} for s in current_sel if getattr(s, "elementId", None)]
+            acc.ExecuteAddOnCommand(
+                act.AddOnCommandId("TapirCommand", "ChangeSelectionOfElements"),
+                {
+                    "addElementsToSelection": [{"elementId": {"guid": target_guid}}],
+                    "removeElementsFromSelection": remove_list,
+                },
+            )
+            actions_done.append("selected")
+        except Exception as exc:
+            logger.warning("Tapir ChangeSelectionOfElements failed: %s", exc)
+
+    if has_highlight:
+        try:
+            acc.ExecuteAddOnCommand(
+                act.AddOnCommandId("TapirCommand", "HighlightElements"),
+                {
+                    "elements": [{"elementId": {"guid": target_guid}}],
+                    "highlightedColors": [[239, 68, 68, 255]],
+                    "wireframe3D": False,
+                    "nonHighlightedColor": [180, 180, 180, 80],
+                },
+            )
+            actions_done.append("highlighted")
+        except Exception as exc:
+            logger.warning("Tapir HighlightElements failed: %s", exc)
+
+    if actions_done:
+        label = eid or target_guid
+        return {
+            "highlighted": True,
+            "method": "tapir",
+            "tapir_installed": True,
+            "guid": target_guid,
+            "element_id": eid or None,
+            "message": f"{' & '.join(actions_done).capitalize()} '{label}' in Archicad.",
+        }
+
+    return {
+        "highlighted": False,
+        "method": "tapir_error",
+        "tapir_installed": True,
+        "guid": target_guid,
+        "element_id": eid or None,
+        "message": f"Tapir command failed for '{eid or target_guid}'. Copied ID — press Ctrl+F in Archicad.",
+    }
+

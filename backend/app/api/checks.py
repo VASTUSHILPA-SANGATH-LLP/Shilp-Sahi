@@ -15,7 +15,7 @@ from fastapi.responses import Response
 from ..config import UPLOADS_DIR
 from ..db.database import db_session
 from ..engine.evaluator import evaluate_project
-from ..ingest.archicad_bim import extract_from_live_archicad
+from ..ingest.archicad_bim import extract_from_live_archicad, highlight_archicad_element
 from ..parsers.dxf_parser import convert_dwg_to_dxf, inspect_dxf, parse_dxf
 from ..parsers.excel_parser import generate_template_bytes, inspect_excel, parse_excel
 from ..parsers.models import FindingReviewRequest, ProjectFacts
@@ -171,6 +171,15 @@ async def extract_bim_endpoint(payload: dict[str, Any] = Body(default_factory=di
         "selected_packs": packs,
         **parsed,
     }
+
+
+@router.post("/archicad/highlight")
+async def highlight_archicad_endpoint(payload: dict[str, Any] = Body(default_factory=dict)):
+    guid = str(payload.get("guid") or "").strip() or None
+    element_id = str(payload.get("element_id") or "").strip() or None
+    if not guid and not element_id:
+        raise HTTPException(status_code=400, detail="Provide either guid or element_id.")
+    return highlight_archicad_element(guid=guid, element_id=element_id)
 
 
 @router.post("/run")
