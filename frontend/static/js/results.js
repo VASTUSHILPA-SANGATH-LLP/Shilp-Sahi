@@ -140,6 +140,10 @@ export function createResultsView(onOpenSource = null) {
 
   function render(root) {
     const prevListScroll = root.querySelector(".results-list")?.scrollTop || 0;
+    const prevDiagScroll = root.querySelector(".res-diag-scroll")?.scrollTop || 0;
+    const prevRightScroll = root.querySelector(".pane-right")?.scrollTop || 0;
+    const mainEl = document.querySelector(".app-main");
+    const prevMainScroll = mainEl?.scrollTop || 0;
     const prevWinY = window.scrollY;
     if (rState.loading && !rState.runDetail) {
       root.innerHTML = `<div class="card"><div class="empty-state">Loading compliance check results...</div></div>`;
@@ -356,7 +360,7 @@ export function createResultsView(onOpenSource = null) {
                                   </div>`
                                 : ""
                             }
-                            <div style="max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;">
+                            <div class="res-diag-scroll" style="max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;">
                               <table class="data-table" style="margin:0;font-size:12px;">
                                 <thead>
                                   <tr>
@@ -630,6 +634,11 @@ export function createResultsView(onOpenSource = null) {
 
     const listEl = root.querySelector(".results-list");
     if (listEl && prevListScroll > 0) listEl.scrollTop = prevListScroll;
+    const diagEl = root.querySelector(".res-diag-scroll");
+    if (diagEl && prevDiagScroll > 0) diagEl.scrollTop = prevDiagScroll;
+    const rightEl = root.querySelector(".pane-right");
+    if (rightEl && prevRightScroll > 0) rightEl.scrollTop = prevRightScroll;
+    if (mainEl && prevMainScroll > 0) mainEl.scrollTop = prevMainScroll;
     if (prevWinY > 0) window.scrollTo(0, prevWinY);
   }
 

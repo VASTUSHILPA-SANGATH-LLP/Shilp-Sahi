@@ -342,7 +342,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
           isOpen && items.length
             ? `<tr class="nc-items-row" style="background:#f8fafc;">
                 <td colspan="6" style="padding:10px 14px;">
-                  <div style="max-height:240px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;background:#fff;">
+                  <div class="nc-items-scroll" data-scroll-param="${escapeHtml(param.name)}" style="max-height:240px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;background:#fff;">
                     <table class="data-table" style="margin:0;font-size:12px;">
                       <thead>
                         <tr>
@@ -621,8 +621,22 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
 
   function render() {
     if (!root) return;
+    const prevWinY = window.scrollY;
+    const mainEl = document.querySelector(".app-main");
+    const prevMainScroll = mainEl?.scrollTop || 0;
+    const itemScrolls = {};
+    root.querySelectorAll(".nc-items-scroll").forEach((el) => {
+      const k = el.getAttribute("data-scroll-param");
+      if (k && el.scrollTop > 0) itemScrolls[k] = el.scrollTop;
+    });
     root.innerHTML = step === 1 ? renderStep1() : renderStep2();
     bindEvents();
+    root.querySelectorAll(".nc-items-scroll").forEach((el) => {
+      const k = el.getAttribute("data-scroll-param");
+      if (k && itemScrolls[k]) el.scrollTop = itemScrolls[k];
+    });
+    if (mainEl && prevMainScroll > 0) mainEl.scrollTop = prevMainScroll;
+    if (prevWinY > 0) window.scrollTo(0, prevWinY);
   }
 
   return {
