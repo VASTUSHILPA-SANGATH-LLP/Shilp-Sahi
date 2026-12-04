@@ -15,7 +15,7 @@ from fastapi.responses import Response
 from ..config import UPLOADS_DIR
 from ..db.database import db_session
 from ..engine.evaluator import evaluate_project
-from ..ingest.archicad_bim import clear_archicad_highlight, extract_from_live_archicad, highlight_archicad_element
+from ..ingest.archicad_bim import clear_archicad_highlight, deselect_archicad_elements, extract_from_live_archicad, highlight_archicad_element
 from ..parsers.dxf_parser import convert_dwg_to_dxf, inspect_dxf, parse_dxf
 from ..parsers.excel_parser import generate_template_bytes, inspect_excel, parse_excel
 from ..parsers.models import FindingReviewRequest, ProjectFacts
@@ -182,6 +182,13 @@ async def highlight_archicad_endpoint(payload: dict[str, Any] = Body(default_fac
     if not guid and not guids and not element_id:
         raise HTTPException(status_code=400, detail="Provide either guid(s) or element_id.")
     return highlight_archicad_element(guid=guid, element_id=element_id, guids=guids or None)
+
+
+@router.post("/archicad/deselect")
+async def deselect_archicad_endpoint(payload: dict[str, Any] = Body(default_factory=dict)):
+    raw_guids = payload.get("guids")
+    guids = [str(g).strip() for g in raw_guids if str(g or "").strip()] if isinstance(raw_guids, list) else None
+    return deselect_archicad_elements(guids=guids or None)
 
 
 @router.post("/archicad/clear-highlight")

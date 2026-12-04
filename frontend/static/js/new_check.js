@@ -51,6 +51,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
   let parsed = null;
   let editableParams = [];
   const expandedParams = new Set();
+  let selectedAcGuids = new Set();
 
   async function loadPacks() {
     try {
@@ -364,7 +365,10 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                               <td class="muted">${escapeHtml(it.detail || "—")}</td>
                               <td>${
                                 hasTarget && it.guid
-                                  ? `<button type="button" class="btn btn-sm nc-select-el" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}" style="padding:2px 8px;font-size:11px;">Select</button>`
+                                  ? (() => {
+                                      const rowSel = selectedAcGuids.has(it.guid);
+                                      return `<button type="button" class="btn btn-sm ${rowSel ? "btn-primary" : ""} nc-select-el" data-selected="${rowSel ? "1" : "0"}" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}" style="padding:2px 8px;font-size:11px;">${rowSel ? "Selected" : "Select"}</button>`;
+                                    })()
                                   : `<span class="muted" style="font-size:11px;">—</span>`
                               }</td>
                             </tr>`;
@@ -577,16 +581,29 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
       btn.addEventListener("click", async () => {
         const guid = btn.dataset.guid || "";
         const eid = btn.dataset.eid || "";
+        const isSelected = btn.dataset.selected === "1";
         btn.disabled = true;
         try {
-          const res = await apiFetch("/api/checks/archicad/highlight", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ guid: guid || null, element_id: eid || null }),
-          });
-          showToast(res.message || `Selected ${eid || guid} in Archicad.`, !res.highlighted);
+          if (isSelected) {
+            const res = await apiFetch("/api/checks/archicad/deselect", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ guids: guid ? [guid] : [] }),
+            });
+            if (res.deselected) selectedAcGuids.delete(guid);
+            showToast(res.message || `Deselected ${eid || guid}.`, !res.deselected);
+          } else {
+            const res = await apiFetch("/api/checks/archicad/highlight", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ guid: guid || null, element_id: eid || null }),
+            });
+            if (res.highlighted) selectedAcGuids = new Set(res.guids || (guid ? [guid] : []));
+            showToast(res.message || `Selected ${eid || guid} in Archicad.`, !res.highlighted);
+          }
+          render();
         } catch (err) {
-          showToast(err.message || "Could not select element in Archicad.", true);
+          showToast(err.message || "Could not update Archicad selection.", true);
         } finally {
           btn.disabled = false;
         }

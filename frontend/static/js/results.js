@@ -53,6 +53,7 @@ export function createResultsView(onOpenSource = null) {
     missingReasonFilter: "ALL",
     showNotExpected: false,
     selectedFindingId: null,
+    selectedAcGuids: new Set(),
     diagFilter: "ALL",
     diagExpanded: true,
     zoomMode: "fit",
@@ -297,10 +298,12 @@ export function createResultsView(onOpenSource = null) {
                           ${(() => {
                             const tgt = extractArchicadTarget(sel);
                             if (!isBimRun || (!tgt.guids.length && !tgt.elementId)) return "";
-                            const btnLabel = tgt.guids.length > 1 ? `Select All Failing in Archicad (${tgt.guids.length})` : "Select in Archicad";
-                            return `<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
-                              <button type="button" class="btn btn-sm" id="res-highlight-ac" data-guids="${escapeHtml(JSON.stringify(tgt.guids))}" data-guid="${escapeHtml(tgt.guid)}" data-eid="${escapeHtml(tgt.elementId)}">${escapeHtml(btnLabel)}</button>
-                              <button type="button" class="btn btn-sm" id="res-clear-ac-hl">Clear Highlight</button>
+                            const isAllSelected = tgt.guids.length > 0 && tgt.guids.every((g) => rState.selectedAcGuids.has(g));
+                            const btnLabel = isAllSelected
+                              ? (tgt.guids.length > 1 ? `Selected (${tgt.guids.length}) · Deselect` : "Selected · Deselect")
+                              : (tgt.guids.length > 1 ? `Select All Failing in Archicad (${tgt.guids.length})` : "Select in Archicad");
+                            return `<div style="margin-top:8px;">
+                              <button type="button" class="btn btn-sm ${isAllSelected ? "btn-primary" : ""}" id="res-highlight-ac" data-selected="${isAllSelected ? "1" : "0"}" data-guids="${escapeHtml(JSON.stringify(tgt.guids))}" data-guid="${escapeHtml(tgt.guid)}" data-eid="${escapeHtml(tgt.elementId)}">${escapeHtml(btnLabel)}</button>
                             </div>`;
                           })()}
                         </div>
@@ -390,7 +393,10 @@ export function createResultsView(onOpenSource = null) {
                                         <td><span class="badge ${stCls}">${stLbl}</span></td>
                                         <td>${
                                           it.guid
-                                            ? `<button type="button" class="btn btn-sm res-select-one" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}" style="padding:2px 8px;font-size:11px;">Select</button>`
+                                            ? (() => {
+                                                const rowSel = rState.selectedAcGuids.has(it.guid);
+                                                return `<button type="button" class="btn btn-sm ${rowSel ? "btn-primary" : ""} res-select-one" data-selected="${rowSel ? "1" : "0"}" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}" style="padding:2px 8px;font-size:11px;">${rowSel ? "Selected" : "Select"}</button>`;
+                                              })()
                                             : `<span class="muted" style="font-size:11px;">—</span>`
                                         }</td>
                                       </tr>`;
@@ -500,16 +506,33 @@ export function createResultsView(onOpenSource = null) {
       btn.addEventListener("click", async () => {
         const guid = btn.dataset.guid || "";
         const eid = btn.dataset.eid || "";
+        const isSelected = btn.dataset.selected === "1";
         btn.disabled = true;
         try {
-          const res = await apiFetch("/api/checks/archicad/highlight", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ guid: guid || null, element_id: eid || null }),
-          });
-          showToast(res.message || `Selected ${eid || guid} in Archicad.`, !res.highlighted);
+          if (isSelected) {
+            const res = await apiFetch("/api/checks/archicad/deselect", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ guids: guid ? [guid] : [] }),
+            });
+            if (res.deselected) {
+              rState.selectedAcGuids.delete(guid);
+            }
+            showToast(res.message || `Deselected ${eid || guid}.`, !res.deselected);
+          } else {
+            const res = await apiFetch("/api/checks/archicad/highlight", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ guid: guid || null, element_id: eid || null }),
+            });
+            if (res.highlighted) {
+              rState.selectedAcGuids = new Set(res.guids || (guid ? [guid] : []));
+            }
+            showToast(res.message || `Selected ${eid || guid} in Archicad.`, !res.highlighted);
+          }
+          render(root);
         } catch (err) {
-          showToast(err.message || "Could not select element in Archicad.", true);
+          showToast(err.message || "Could not update Archicad selection.", true);
         } finally {
           btn.disabled = false;
         }
@@ -528,6 +551,7 @@ export function createResultsView(onOpenSource = null) {
     root.querySelector("#res-highlight-ac")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
       const guid = btn.dataset.guid || "";
+      const isSelected = btn.dataset.selected === "1";
       let guids = [];
       try {
         guids = JSON.parse(btn.dataset.guids || "[]");
@@ -537,37 +561,45 @@ export function createResultsView(onOpenSource = null) {
       const elementId = btn.dataset.eid || "";
       btn.disabled = true;
       const origText = btn.textContent;
-      btn.textContent = "Connecting...";
+      btn.textContent = isSelected ? "Deselecting..." : "Selecting...";
       try {
+        if (isSelected) {
+          const res = await apiFetch("/api/checks/archicad/deselect", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ guids }),
+          });
+          if (res.deselected) {
+            guids.forEach((g) => rState.selectedAcGuids.delete(g));
+            if (guid) rState.selectedAcGuids.delete(guid);
+          }
+          showToast(res.message || "Deselected in Archicad.", !res.deselected);
+          render(root);
+          return;
+        }
         const res = await apiFetch("/api/checks/archicad/highlight", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ guids, guid: guid || null, element_id: elementId || null }),
         });
-        if (!res.highlighted && (res.element_id || elementId) && navigator.clipboard?.writeText) {
+        if (res.highlighted) {
+          rState.selectedAcGuids = new Set(res.guids || guids || (guid ? [guid] : []));
+        } else if ((res.element_id || elementId) && navigator.clipboard?.writeText) {
           try {
             await navigator.clipboard.writeText(res.element_id || elementId);
           } catch {}
         }
-        showToast(res.message || (res.highlighted ? "Highlighted in Archicad." : "Copied element ID."), !res.highlighted && res.method === "not_found");
+        showToast(res.message || (res.highlighted ? "Selected in Archicad." : "Copied element ID."), !res.highlighted && res.method === "not_found");
+        render(root);
       } catch (err) {
         if (elementId && navigator.clipboard?.writeText) {
           try {
             await navigator.clipboard.writeText(elementId);
           } catch {}
         }
-        showToast(err.message || "Could not highlight element in Archicad.", true);
-      } finally {
+        showToast(err.message || "Could not update Archicad selection.", true);
         btn.disabled = false;
         btn.textContent = origText;
-      }
-    });
-    root.querySelector("#res-clear-ac-hl")?.addEventListener("click", async () => {
-      try {
-        const res = await apiFetch("/api/checks/archicad/clear-highlight", { method: "POST" });
-        showToast(res.message || "Cleared Archicad highlight.", !res.cleared);
-      } catch (err) {
-        showToast(err.message || "Could not clear Archicad highlight.", true);
       }
     });
     root.querySelector("#res-page-prev")?.addEventListener("click", () => {

@@ -1383,6 +1383,37 @@ def highlight_archicad_element(
     }
 
 
+def deselect_archicad_elements(guids: list[str] | None = None) -> dict[str, Any]:
+    """Deselect specific GUIDs (or all currently selected elements) in the open Archicad instance via Tapir."""
+    try:
+        conn = _connect_live_archicad()
+    except Exception:
+        return {"deselected": False, "message": "Archicad is not running."}
+    acc = conn.commands
+    act = getattr(conn, "types", None)
+    if not (act and hasattr(acc, "IsAddOnCommandAvailable") and hasattr(acc, "ExecuteAddOnCommand")):
+        return {"deselected": False, "message": "Tapir add-on is not available."}
+    try:
+        if not acc.IsAddOnCommandAvailable(act.AddOnCommandId("TapirCommand", "ChangeSelectionOfElements")):
+            return {"deselected": False, "message": "Tapir ChangeSelectionOfElements command is not available."}
+        if guids:
+            remove_list = [{"elementId": {"guid": str(g).strip()}} for g in guids if str(g or "").strip()]
+        else:
+            current_sel = acc.GetSelectedElements() or []
+            remove_list = [{"elementId": {"guid": str(s.elementId.guid)}} for s in current_sel if getattr(s, "elementId", None)]
+        if remove_list:
+            acc.ExecuteAddOnCommand(
+                act.AddOnCommandId("TapirCommand", "ChangeSelectionOfElements"),
+                {
+                    "addElementsToSelection": [],
+                    "removeElementsFromSelection": remove_list,
+                },
+            )
+        return {"deselected": True, "count": len(remove_list), "message": f"Deselected {len(remove_list)} element(s) in Archicad."}
+    except Exception as exc:
+        return {"deselected": False, "message": f"Failed to deselect: {exc}"}
+
+
 def clear_archicad_highlight() -> dict[str, Any]:
     """Clear any persistent Tapir HighlightElements fade in the open Archicad instance."""
     try:
