@@ -581,7 +581,8 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
     non_template_stories = [s for s in stories if s not in template_stories]
     min_valid_story_z = min((s["level"] for s in non_template_stories if s["level"] >= -0.5), default=None)
 
-    light_meta_props = [n for n in ("General_ElementID", "IdAndCategories_ElementID", "General_HomeStoryName") if n in builtin_map]
+    home_story_props = [n for n in builtin_map if "homestory" in n.lower() and "name" in n.lower()]
+    light_meta_props = list(dict.fromkeys([n for n in ("General_ElementID", "IdAndCategories_ElementID") if n in builtin_map] + home_story_props))
     zones_all = _get_elements("Zone", zone_name_candidates + zone_area_candidates + light_meta_props)
     doors_all = _get_elements("Door", ["General_Width", "General_Height"] + common_meta_props)
     windows_all = _get_elements("Window", ["General_Width", "General_Height"] + light_meta_props)
@@ -871,17 +872,38 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
     min_win = win_candidates[0] if win_candidates else None
 
     stair_by_guid: dict[str, tuple[float, dict[str, Any], Any]] = {}
-    for s in stairs:
+    all_stair_items: list[dict[str, Any]] = []
+    for idx_st, s in enumerate(stairs):
         sb = stair_boxes_map.get(s["guid"])
         widths_for_s: list[float] = []
         for k, v in s.items():
             if k in ("guid", "_elem") or not isinstance(v, (int, float)):
                 continue
             val_m = v / 1000.0 if v > 20.0 else float(v)
-            if 0.6 <= val_m <= 5.0:
+            if 0.25 <= val_m <= 10.0:
                 widths_for_s.append(round(val_m, 3))
+        st_name = _elem_story_name(s) or (_story_for_z(sb.zMin, non_template_stories) if sb is not None else "")
+        st_eid = _elem_id(s) or f"Stair {idx_st + 1}"
         if widths_for_s:
-            stair_by_guid[s["guid"]] = (min(widths_for_s), s, sb)
+            w_best = min(widths_for_s)
+            stair_by_guid[s["guid"]] = (w_best, s, sb)
+            all_stair_items.append({
+                "guid": str(s.get("guid") or ""),
+                "eid": st_eid,
+                "story": st_name,
+                "val": w_best,
+                "unit": "m",
+                "detail": "Staircase Flight",
+            })
+        else:
+            all_stair_items.append({
+                "guid": str(s.get("guid") or ""),
+                "eid": st_eid,
+                "story": st_name,
+                "val": None,
+                "unit": "m",
+                "detail": "Width property not exposed by Archicad API — click Select to inspect",
+            })
     stair_candidates = sorted(stair_by_guid.values(), key=lambda x: x[0])
     min_stair = stair_candidates[0] if stair_candidates else None
 
@@ -976,6 +998,11 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         for sp in story_spans
     ]
     stair_box = _build_box_with_candidates(min_stair, stair_candidates, "Stair", unit="m", detail_label="Staircase Flight")
+    if all_stair_items:
+        if stair_box is None:
+            stair_box = _box_from_items(all_stair_items, "Stair")
+        else:
+            stair_box["candidates"] = all_stair_items
 
     suggested_occupancy, occ_reason = _suggest_occupancy(objects, zones, zone_name_candidates)
 
