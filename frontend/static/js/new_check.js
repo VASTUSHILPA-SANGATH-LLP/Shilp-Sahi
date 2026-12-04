@@ -395,18 +395,11 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
             : param.extraction_mode === "text"
             ? "#92400e"
             : "#166534";
-        const modeBadge =
-          !hasVal || param.source === "Not in BIM"
-            ? ""
-            : param.extraction_mode === "text"
-            ? `<span class="badge badge-warn" style="font-size:10.5px;padding:1px 6px;">From 2D Text</span>`
-            : `<span class="badge badge-pass" style="font-size:10.5px;padding:1px 6px;">BIM Element</span>`;
         return `
           <tr class="nc-param-row" data-param="${escapeHtml(param.name)}">
             <td>
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <span style="font-weight:700;color:${nameColor};">${escapeHtml(param.label)}</span>
-                ${modeBadge}
                 ${canRemove ? `<button type="button" class="chip-btn nc-remove-manual" data-param="${escapeHtml(param.name)}" style="font-size:10.5px;padding:1px 6px;">Remove</button>` : ""}
               </div>
               <div class="path-code">${escapeHtml(param.name)}</div>
