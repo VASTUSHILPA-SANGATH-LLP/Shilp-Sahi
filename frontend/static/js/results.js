@@ -10,7 +10,7 @@ function escapeHtml(str) {
 }
 
 function extractArchicadTarget(finding) {
-  if (!finding) return { guid: "", elementId: "" };
+  if (!finding) return { guids: [], guid: "", elementId: "" };
   let box = finding.bbox || null;
   if (!box && finding.bbox_json) {
     try {
@@ -19,7 +19,9 @@ function extractArchicadTarget(finding) {
       box = null;
     }
   }
+  const failingGuids = Array.isArray(box?.failing_guids) ? box.failing_guids.map((g) => String(g || "").trim()).filter(Boolean) : [];
   const guid = String(box?.guid || "").trim();
+  const guids = failingGuids.length ? failingGuids : (guid ? [guid] : []);
   let elementId = String(box?.eid || "").trim();
   if (!elementId && finding.location_label) {
     const firstPart = String(finding.location_label).split("·")[0].trim();
@@ -36,7 +38,7 @@ function extractArchicadTarget(finding) {
       elementId = firstPart;
     }
   }
-  return { guid, elementId };
+  return { guids, guid: guids[0] || "", elementId };
 }
 
 const ZOOM_STEPS = ["fit", 100, 125, 140, 175];
@@ -291,9 +293,10 @@ export function createResultsView(onOpenSource = null) {
                           <div style="font-size:13px;font-weight:600;margin-top:4px;">${escapeHtml(sel.location_label || "—")}</div>
                           ${(() => {
                             const tgt = extractArchicadTarget(sel);
-                            if (!isBimRun || (!tgt.guid && !tgt.elementId)) return "";
+                            if (!isBimRun || (!tgt.guids.length && !tgt.elementId)) return "";
+                            const btnLabel = tgt.guids.length > 1 ? `Select All Failing in Archicad (${tgt.guids.length})` : "Select in Archicad";
                             return `<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
-                              <button type="button" class="btn btn-sm" id="res-highlight-ac" data-guid="${escapeHtml(tgt.guid)}" data-eid="${escapeHtml(tgt.elementId)}">Select in Archicad</button>
+                              <button type="button" class="btn btn-sm" id="res-highlight-ac" data-guids="${escapeHtml(JSON.stringify(tgt.guids))}" data-guid="${escapeHtml(tgt.guid)}" data-eid="${escapeHtml(tgt.elementId)}">${escapeHtml(btnLabel)}</button>
                               <button type="button" class="btn btn-sm" id="res-clear-ac-hl">Clear Highlight</button>
                             </div>`;
                           })()}
@@ -403,6 +406,12 @@ export function createResultsView(onOpenSource = null) {
     root.querySelector("#res-highlight-ac")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
       const guid = btn.dataset.guid || "";
+      let guids = [];
+      try {
+        guids = JSON.parse(btn.dataset.guids || "[]");
+      } catch {
+        guids = [];
+      }
       const elementId = btn.dataset.eid || "";
       btn.disabled = true;
       const origText = btn.textContent;
@@ -411,7 +420,7 @@ export function createResultsView(onOpenSource = null) {
         const res = await apiFetch("/api/checks/archicad/highlight", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ guid: guid || null, element_id: elementId || null }),
+          body: JSON.stringify({ guids, guid: guid || null, element_id: elementId || null }),
         });
         if (!res.highlighted && (res.element_id || elementId) && navigator.clipboard?.writeText) {
           try {

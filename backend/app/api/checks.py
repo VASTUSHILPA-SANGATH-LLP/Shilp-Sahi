@@ -176,10 +176,12 @@ async def extract_bim_endpoint(payload: dict[str, Any] = Body(default_factory=di
 @router.post("/archicad/highlight")
 async def highlight_archicad_endpoint(payload: dict[str, Any] = Body(default_factory=dict)):
     guid = str(payload.get("guid") or "").strip() or None
+    raw_guids = payload.get("guids")
+    guids = [str(g).strip() for g in raw_guids if str(g or "").strip()] if isinstance(raw_guids, list) else []
     element_id = str(payload.get("element_id") or "").strip() or None
-    if not guid and not element_id:
-        raise HTTPException(status_code=400, detail="Provide either guid or element_id.")
-    return highlight_archicad_element(guid=guid, element_id=element_id)
+    if not guid and not guids and not element_id:
+        raise HTTPException(status_code=400, detail="Provide either guid(s) or element_id.")
+    return highlight_archicad_element(guid=guid, element_id=element_id, guids=guids or None)
 
 
 @router.post("/archicad/clear-highlight")

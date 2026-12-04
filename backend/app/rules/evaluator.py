@@ -90,6 +90,19 @@ def _compute_sanitary_requirements(
     }
 
 
+def _check_value_passes(val: float, operator: str, t_min: float | None, t_max: float | None) -> bool:
+    eps = 1e-6
+    if operator == ">=" and t_min is not None:
+        return val + eps >= float(t_min)
+    if operator == "<=" and t_min is not None:
+        return val - eps <= float(t_min)
+    if operator == "==" and t_min is not None:
+        return abs(val - float(t_min)) <= 1e-4
+    if operator == "between" and t_min is not None and t_max is not None:
+        return (float(t_min) - eps) <= val <= (float(t_max) + eps)
+    return False
+
+
 def evaluate_drawing_run(
     conn: sqlite3.Connection,
     run_id: str,
@@ -204,16 +217,7 @@ def evaluate_drawing_run(
                 missing_reason = _infer_missing_reason(param_key, sheet_type, param_data)
                 issue_code = None
             else:
-                eps = 1e-6
-                passed = False
-                if operator == ">=" and t_min is not None:
-                    passed = measured_num + eps >= float(t_min)
-                elif operator == "<=" and t_min is not None:
-                    passed = measured_num - eps <= float(t_min)
-                elif operator == "==" and t_min is not None:
-                    passed = abs(measured_num - float(t_min)) <= 1e-4
-                elif operator == "between" and t_min is not None and t_max is not None:
-                    passed = (float(t_min) - eps) <= measured_num <= (float(t_max) + eps)
+                passed = _check_value_passes(measured_num, operator, t_min, t_max)
 
                 if passed:
                     status = "PASS"
@@ -222,6 +226,34 @@ def evaluate_drawing_run(
                     status = "FAIL"
                     issue_seq += 1
                     issue_code = f"ISS-{issue_seq:03d}"
+
+        bbox_out = dict(bbox) if isinstance(bbox, dict) else bbox
+        if isinstance(bbox_out, dict) and "candidates" in bbox_out:
+            raw_cands = bbox_out.pop("candidates") or []
+            if status in ("FAIL", "REVIEW_REQUIRED") and isinstance(raw_cands, list):
+                failing_guids: list[str] = []
+                failing_eids: list[str] = []
+                for c in raw_cands:
+                    if not isinstance(c, dict) or not c.get("guid") or c.get("val") is None:
+                        continue
+                    try:
+                        c_val = float(c["val"])
+                    except (TypeError, ValueError):
+                        continue
+                    if not _check_value_passes(c_val, operator, t_min, t_max):
+                        g = str(c["guid"])
+                        if g not in failing_guids:
+                            failing_guids.append(g)
+                            eid_c = str(c.get("eid") or "").strip()
+                            if eid_c:
+                                failing_eids.append(eid_c)
+                if failing_guids:
+                    bbox_out["failing_guids"] = failing_guids
+                    bbox_out["failing_eids"] = failing_eids
+                    if len(failing_guids) > 1:
+                        preview_ids = ", ".join(failing_eids[:4]) + ("..." if len(failing_eids) > 4 else "")
+                        suffix = f"{len(failing_guids)} elements fail" + (f" ({preview_ids})" if preview_ids else "")
+                        location_label = f"{location_label} · {suffix}" if location_label else suffix
 
         counts[status] += 1
         findings.append(
@@ -242,7 +274,7 @@ def evaluate_drawing_run(
                 "required_text": req_text,
                 "unit": unit,
                 "page_number": page_number,
-                "bbox_json": json.dumps(bbox) if bbox else None,
+                "bbox_json": json.dumps(bbox_out) if bbox_out else None,
                 "location_label": location_label,
                 "remediation_note": remediation,
                 "reviewer_signoff_note": None,
