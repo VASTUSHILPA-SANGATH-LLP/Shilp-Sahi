@@ -289,6 +289,11 @@ export function createSourceViewer(onRulesChanged, isAdminFn = () => false) {
   }
 
   function render(root) {
+    const prevWinY = window.scrollY;
+    const mainEl = document.querySelector(".app-main");
+    const prevMainScroll = mainEl?.scrollTop || 0;
+    const prevClauseScroll = root.querySelector(".clause-list")?.scrollTop || 0;
+    const prevRightScroll = root.querySelector(".pane-right")?.scrollTop || 0;
     const isIngested = Boolean(svState.ingestStatus?.meta);
 
     root.innerHTML = `
@@ -535,6 +540,13 @@ export function createSourceViewer(onRulesChanged, isAdminFn = () => false) {
       stepZoom(1);
       render(root);
     });
+
+    const clauseEl = root.querySelector(".clause-list");
+    if (clauseEl && prevClauseScroll > 0) clauseEl.scrollTop = prevClauseScroll;
+    const rightEl = root.querySelector(".pane-right");
+    if (rightEl && prevRightScroll > 0) rightEl.scrollTop = prevRightScroll;
+    if (mainEl && prevMainScroll > 0) mainEl.scrollTop = prevMainScroll;
+    if (prevWinY > 0) window.scrollTo(0, prevWinY);
   }
 
   return {

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
 
 import fitz
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 
+from ..config import REPORTS_DIR, UPLOADS_DIR
 from ..db.database import db_session
 from ..reports.exporter import export_run_annotated_pdf, export_run_excel
 
@@ -56,6 +58,33 @@ def list_report_runs():
             }
         )
     return {"runs": runs}
+
+
+@router.delete("/runs/{run_id}")
+def delete_report_run(run_id: str):
+    with db_session() as conn:
+        row = conn.execute("SELECT run_id FROM check_runs WHERE run_id = ?", (run_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"Check run '{run_id}' not found.")
+        conn.execute("DELETE FROM check_findings WHERE run_id = ?", (run_id,))
+        conn.execute("DELETE FROM findings WHERE run_id = ?", (run_id,))
+        conn.execute("DELETE FROM check_runs WHERE run_id = ?", (run_id,))
+    shutil.rmtree(REPORTS_DIR / run_id, ignore_errors=True)
+    return {"deleted": run_id}
+
+
+@router.delete("/runs")
+def clear_all_report_runs():
+    with db_session() as conn:
+        cnt = conn.execute("SELECT COUNT(*) FROM check_runs").fetchone()[0]
+        conn.execute("DELETE FROM check_findings")
+        conn.execute("DELETE FROM findings")
+        conn.execute("DELETE FROM check_runs")
+    for p in REPORTS_DIR.glob("RUN-*"):
+        shutil.rmtree(p, ignore_errors=True)
+    for p in UPLOADS_DIR.glob("STG-*"):
+        shutil.rmtree(p, ignore_errors=True)
+    return {"deleted_count": cnt}
 
 
 @router.get("/{run_id}/excel")

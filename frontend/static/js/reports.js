@@ -1,4 +1,4 @@
-import { apiFetch, showToast } from "./api.js?v=5";
+import { apiFetch, showToast } from "./api.js?v=7";
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -28,15 +28,44 @@ export function createReportsView(onOpenRunResults) {
     }
   }
 
+  async function deleteRun(runId, root) {
+    try {
+      await apiFetch(`/api/reports/runs/${encodeURIComponent(runId)}`, { method: "DELETE" });
+      showToast(`Deleted ${runId}.`);
+      await loadRuns(root);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function clearAllRuns(root) {
+    if (!window.confirm(`Delete all ${repState.runs.length} compliance run(s) from history?`)) return;
+    try {
+      const res = await apiFetch("/api/reports/runs", { method: "DELETE" });
+      showToast(`Cleared ${res.deleted_count ?? 0} run(s) from history.`);
+      await loadRuns(root);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
   function render(root) {
+    const prevWinY = window.scrollY;
+    const mainEl = document.querySelector(".app-main");
+    const prevMainScroll = mainEl?.scrollTop || 0;
+    const prevTblScroll = root.querySelector(".table-scroll-full")?.scrollTop || 0;
+
     root.innerHTML = `
       <div class="card compact-banner">
         <div class="ingest-row">
           <div>
             <h2 class="card-title">Compliance Deliverables History</h2>
-            <p class="card-desc">Download synchronized Excel issue workbooks (.xlsx) and red-box marked-up drawing PDFs (.pdf).</p>
+            <p class="card-desc">Download synchronized Excel issue workbooks (.xlsx) and Compliance Audit PDFs (.pdf).</p>
           </div>
-          <button type="button" class="btn btn-sm" id="rep-refresh-btn">Refresh</button>
+          <div style="display:flex;gap:8px;">
+            ${repState.runs.length ? `<button type="button" class="btn btn-sm" id="rep-clear-all-btn">Clear History</button>` : ""}
+            <button type="button" class="btn btn-sm" id="rep-refresh-btn">Refresh</button>
+          </div>
         </div>
       </div>
 
@@ -89,9 +118,10 @@ export function createReportsView(onOpenRunResults) {
                                 <a class="btn btn-sm" href="/api/reports/${encodeURIComponent(r.run_id)}/excel" target="_blank">Excel (.xlsx)</a>
                                 ${
                                   r.has_pdf
-                                    ? `<a class="btn btn-primary btn-sm" href="/api/reports/${encodeURIComponent(r.run_id)}/pdf" target="_blank">Marked PDF</a>`
+                                    ? `<a class="btn btn-primary btn-sm" href="/api/reports/${encodeURIComponent(r.run_id)}/pdf" target="_blank">Audit PDF</a>`
                                     : ""
                                 }
+                                <button type="button" class="btn btn-sm" data-delete-run="${escapeHtml(r.run_id)}">Delete</button>
                               </div>
                             </td>
                           </tr>
@@ -106,9 +136,18 @@ export function createReportsView(onOpenRunResults) {
     `;
 
     root.querySelector("#rep-refresh-btn")?.addEventListener("click", () => loadRuns(root));
+    root.querySelector("#rep-clear-all-btn")?.addEventListener("click", () => clearAllRuns(root));
     root.querySelectorAll("[data-open-run]").forEach((btn) => {
       btn.addEventListener("click", () => onOpenRunResults?.(btn.dataset.openRun));
     });
+    root.querySelectorAll("[data-delete-run]").forEach((btn) => {
+      btn.addEventListener("click", () => deleteRun(btn.dataset.deleteRun, root));
+    });
+
+    const tblEl = root.querySelector(".table-scroll-full");
+    if (tblEl && prevTblScroll > 0) tblEl.scrollTop = prevTblScroll;
+    if (mainEl && prevMainScroll > 0) mainEl.scrollTop = prevMainScroll;
+    if (prevWinY > 0) window.scrollTo(0, prevWinY);
   }
 
   return {

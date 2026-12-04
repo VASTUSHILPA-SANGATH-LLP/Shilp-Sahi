@@ -53,6 +53,7 @@ export function createResultsView(onOpenSource = null) {
     missingReasonFilter: "ALL",
     showNotExpected: false,
     selectedFindingId: null,
+    lastRenderedFindingId: null,
     selectedAcGuids: new Set(),
     diagFilter: "ALL",
     diagExpanded: true,
@@ -67,11 +68,19 @@ export function createResultsView(onOpenSource = null) {
     try {
       const res = await apiFetch("/api/reports/runs");
       rState.runs = res.runs || [];
-      const chosen = targetRunId || rState.selectedRunId || rState.runs[0]?.run_id || null;
+      const validIds = new Set(rState.runs.map((r) => r.run_id));
+      const chosen =
+        targetRunId && validIds.has(targetRunId)
+          ? targetRunId
+          : rState.selectedRunId && validIds.has(rState.selectedRunId)
+          ? rState.selectedRunId
+          : rState.runs[0]?.run_id || null;
       if (chosen) {
         await loadRunDetail(chosen, root);
       } else {
+        rState.selectedRunId = null;
         rState.runDetail = null;
+        rState.selectedFindingId = null;
       }
     } catch (err) {
       showToast(err.message, true);
@@ -81,15 +90,22 @@ export function createResultsView(onOpenSource = null) {
     }
   }
 
-  async function loadRunDetail(runId, root) {
+  async function loadRunDetail(runId, root, preserveFindingId = null) {
+    const switchingRun = rState.selectedRunId !== runId;
     rState.selectedRunId = runId;
     rState.previewPage = null;
+    if (switchingRun) {
+      rState.selectedAcGuids.clear();
+      rState.diagFilter = "ALL";
+    }
     try {
       rState.runDetail = await apiFetch(`/api/checks/runs/${encodeURIComponent(runId)}`);
-      const firstIssue = (rState.runDetail.findings || []).find(
+      const findings = rState.runDetail.findings || [];
+      const kept = preserveFindingId ? findings.find((f) => f.id === preserveFindingId) : null;
+      const firstIssue = findings.find(
         (f) => f.status === "FAIL" || f.status === "REVIEW_REQUIRED"
       );
-      rState.selectedFindingId = firstIssue?.id || rState.runDetail.findings?.[0]?.id || null;
+      rState.selectedFindingId = kept?.id || firstIssue?.id || findings[0]?.id || null;
     } catch (err) {
       showToast(err.message, true);
     }
@@ -104,7 +120,7 @@ export function createResultsView(onOpenSource = null) {
         body: JSON.stringify({ reviewer_signoff_note: note, status: newStatus }),
       });
       showToast("Reviewer sign-off saved.");
-      await loadRunDetail(rState.selectedRunId, root);
+      await loadRunDetail(rState.selectedRunId, root, findingId);
     } catch (err) {
       showToast(err.message, true);
     }
@@ -635,9 +651,11 @@ export function createResultsView(onOpenSource = null) {
     const listEl = root.querySelector(".results-list");
     if (listEl && prevListScroll > 0) listEl.scrollTop = prevListScroll;
     const diagEl = root.querySelector(".res-diag-scroll");
-    if (diagEl && prevDiagScroll > 0) diagEl.scrollTop = prevDiagScroll;
+    const sameFinding = sel?.id && sel.id === rState.lastRenderedFindingId;
+    if (diagEl && sameFinding && prevDiagScroll > 0) diagEl.scrollTop = prevDiagScroll;
     const rightEl = root.querySelector(".pane-right");
-    if (rightEl && prevRightScroll > 0) rightEl.scrollTop = prevRightScroll;
+    if (rightEl && sameFinding && prevRightScroll > 0) rightEl.scrollTop = prevRightScroll;
+    rState.lastRenderedFindingId = sel?.id || null;
     if (mainEl && prevMainScroll > 0) mainEl.scrollTop = prevMainScroll;
     if (prevWinY > 0) window.scrollTo(0, prevWinY);
   }

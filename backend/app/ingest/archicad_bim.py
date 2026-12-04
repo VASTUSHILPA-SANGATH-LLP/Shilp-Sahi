@@ -557,20 +557,33 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         if not dedup:
             return [{"guid": e.elementId.guid, "_elem": e} for e in elems]
         try:
-            pids = acc.GetPropertyIds([builtin_map[n] for n in dedup])
-            missing_enum = [n for n in dedup if n not in enum_cache]
+            raw_pids = acc.GetPropertyIds([builtin_map[n] for n in dedup])
+            valid_pairs = [
+                (n, r.propertyId)
+                for n, r in zip(dedup, raw_pids)
+                if hasattr(r, "propertyId") and r.propertyId is not None
+            ]
+            if not valid_pairs:
+                return [{"guid": e.elementId.guid, "_elem": e} for e in elems]
+            valid_names = [p[0] for p in valid_pairs]
+            pids = [p[1] for p in valid_pairs]
+            missing_enum = [n for n in valid_names if n not in enum_cache]
             if missing_enum:
-                _build_enum_lookup(pids, dedup)
+                _build_enum_lookup(pids, valid_names)
             rows: list[dict[str, Any]] = []
             for start in range(0, len(elems), 150):
                 chunk = elems[start:start + 150]
-                vals = acc.GetPropertyValuesOfElements(chunk, pids)
-                for elem, prop_list in zip(chunk, vals):
-                    row: dict[str, Any] = {"guid": elem.elementId.guid, "_elem": elem}
-                    for name, item in zip(dedup, prop_list.propertyValues):
-                        pv = getattr(item, "propertyValue", None)
-                        row[name] = _resolve_pv(name, pv)
-                    rows.append(row)
+                try:
+                    vals = acc.GetPropertyValuesOfElements(chunk, pids)
+                    for elem, prop_list in zip(chunk, vals):
+                        row: dict[str, Any] = {"guid": elem.elementId.guid, "_elem": elem}
+                        for name, item in zip(valid_names, prop_list.propertyValues):
+                            pv = getattr(item, "propertyValue", None)
+                            row[name] = _resolve_pv(name, pv)
+                        rows.append(row)
+                except Exception as chunk_exc:
+                    logger.warning("Property chunk failed for %s (%d elems): %s", elem_type, len(chunk), chunk_exc)
+                    rows.extend({"guid": e.elementId.guid, "_elem": e} for e in chunk)
             return rows
         except Exception as exc:
             logger.warning("Property fetch failed for %s (%d elems), using bare elements: %s", elem_type, len(elems), exc)
@@ -766,8 +779,9 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             if db is None:
                 continue
             w = d.get("General_Width")
+            w_m = (float(w) / 1000.0 if float(w) > 20.0 else float(w)) if isinstance(w, (int, float)) and w > 0 else None
             span_w = max(db.xMax - db.xMin, db.yMax - db.yMin)
-            eff_w = float(w) if isinstance(w, (int, float)) and w > 0 else span_w
+            eff_w = w_m if w_m is not None else span_w
             if eff_w < 0.9:
                 continue
             if db.zMin < gf_door_z - 0.6 or db.zMin > gf_door_z + 1.8:
@@ -786,12 +800,20 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                 (str(d[k]).strip().lower() for k in pos_prop_names if d.get(k)),
                 "",
             )
+            if pos_str == "interior":
+                continue
+
+            id_layer_text = " ".join(
+                str(d.get(k) or "")
+                for k in d
+                if k not in ("guid", "_elem") and any(t in k.lower() for t in ("elementid", "layer"))
+            ).lower()
             cx = (db.xMin + db.xMax) / 2.0
             cy = (db.yMin + db.yMax) / 2.0
             is_exit = False
-            if pos_str == "exterior" or any(good in meta_text for good in _EXPLICIT_EXIT_WORDS):
+            if pos_str == "exterior" or any(good in id_layer_text for good in _EXPLICIT_EXIT_WORDS):
                 is_exit = True
-            elif pos_str != "interior" and gf_tall_walls and _has_open_cardinal_ray(cx, cy, gf_tall_walls):
+            elif gf_tall_walls and _has_open_cardinal_ray(cx, cy, gf_tall_walls):
                 is_exit = True
 
             if is_exit:
@@ -799,7 +821,17 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                 eid = _elem_id(d) or "Door"
                 if eid not in exit_tags:
                     exit_tags.append(eid)
-                gf_exit_boxes.append(_compact_box(db, eid, {"story": _elem_story_name(d) or _story_for_z(db.zMin, non_template_stories), "guid": str(d.get("guid") or ""), "val": round(float(d["General_Width"]), 3)}))
+                gf_exit_boxes.append(
+                    _compact_box(
+                        db,
+                        eid,
+                        {
+                            "story": _elem_story_name(d) or _story_for_z(db.zMin, non_template_stories),
+                            "guid": str(d.get("guid") or ""),
+                            "val": round(eff_w, 3),
+                        },
+                    )
+                )
 
         exit_count = gf_exits
         exit_how = f"Checked {gf_wide_count} GF doors >= 0.9m via Archicad Position=Exterior and 2D open-side ray check against {len(gf_tall_walls)} GF building walls"
@@ -855,20 +887,42 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
     urinal_count = len(urinal_items)
 
     # Limiting Door, Window, Stair elements with exact ID / Story / (x, y)
-    door_candidates = [
-        (round(float(d["General_Width"]), 3), d, door_boxes_map.get(d["guid"]))
-        for d in doors
-        if isinstance(d.get("General_Width"), (int, float)) and d["General_Width"] > 0
-    ]
+    def _norm_len_m(raw_v: Any) -> float | None:
+        if not isinstance(raw_v, (int, float)) or raw_v <= 0:
+            return None
+        v = float(raw_v)
+        return round(v / 1000.0 if v > 20.0 else v, 3)
+
+    door_candidates: list[tuple[float, dict[str, Any], Any]] = []
+    all_door_items: list[dict[str, Any]] = []
+    for idx_d, d in enumerate(doors):
+        db = door_boxes_map.get(d["guid"])
+        dw = _norm_len_m(d.get("General_Width"))
+        d_eid = _elem_id(d) or f"Door {idx_d + 1}"
+        d_story = _elem_story_name(d) or (_story_for_z(db.zMin, non_template_stories) if db is not None else "")
+        if dw is not None:
+            door_candidates.append((dw, d, db))
+            all_door_items.append({"guid": str(d.get("guid") or ""), "eid": d_eid, "story": d_story, "val": dw, "unit": "m", "detail": "Door Opening"})
+        else:
+            all_door_items.append({"guid": str(d.get("guid") or ""), "eid": d_eid, "story": d_story, "val": None, "unit": "m", "detail": "Width not exposed — click Select to inspect"})
     door_candidates.sort(key=lambda x: x[0])
+    all_door_items.sort(key=lambda x: (x["val"] is None, x["val"] if x["val"] is not None else 9999.0))
     min_door = door_candidates[0] if door_candidates else None
 
-    win_candidates = [
-        (round(float(w["General_Width"]), 3), w, window_boxes_map.get(w["guid"]))
-        for w in windows
-        if isinstance(w.get("General_Width"), (int, float)) and w["General_Width"] > 0
-    ]
+    win_candidates: list[tuple[float, dict[str, Any], Any]] = []
+    all_win_items: list[dict[str, Any]] = []
+    for idx_w, w in enumerate(windows):
+        wb = window_boxes_map.get(w["guid"])
+        ww = _norm_len_m(w.get("General_Width"))
+        w_eid = _elem_id(w) or f"Window {idx_w + 1}"
+        w_story = _elem_story_name(w) or (_story_for_z(wb.zMin, non_template_stories) if wb is not None else "")
+        if ww is not None:
+            win_candidates.append((ww, w, wb))
+            all_win_items.append({"guid": str(w.get("guid") or ""), "eid": w_eid, "story": w_story, "val": ww, "unit": "m", "detail": "Window Opening"})
+        else:
+            all_win_items.append({"guid": str(w.get("guid") or ""), "eid": w_eid, "story": w_story, "val": None, "unit": "m", "detail": "Width not exposed — click Select to inspect"})
     win_candidates.sort(key=lambda x: x[0])
+    all_win_items.sort(key=lambda x: (x["val"] is None, x["val"] if x["val"] is not None else 9999.0))
     min_win = win_candidates[0] if win_candidates else None
 
     stair_by_guid: dict[str, tuple[float, dict[str, Any], Any]] = {}
@@ -1004,6 +1058,20 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         else:
             stair_box["candidates"] = all_stair_items
 
+    door_box = _build_box_with_candidates(min_door, door_candidates, "Door", unit="m", detail_label="Door Opening")
+    if all_door_items:
+        if door_box is None:
+            door_box = _box_from_items(all_door_items, "Door")
+        else:
+            door_box["candidates"] = all_door_items
+
+    win_box = _build_box_with_candidates(min_win, win_candidates, "Window", unit="m", detail_label="Window Opening")
+    if all_win_items:
+        if win_box is None:
+            win_box = _box_from_items(all_win_items, "Window")
+        else:
+            win_box["candidates"] = all_win_items
+
     suggested_occupancy, occ_reason = _suggest_occupancy(objects, zones, zone_name_candidates)
 
     # Build extracted values: (value, location_label, how_found, fault_box_dict)
@@ -1036,13 +1104,13 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             min_door[0] if min_door else None,
             _fmt_loc(_elem_id(min_door[1]) or "Door", _elem_story_name(min_door[1]) or _story_for_z(min_door[2].zMin if min_door[2] else None, non_template_stories), min_door[2], f"{len(doors)} total") if min_door else "",
             f"min(General_Width) across {len(doors)} non-template Doors -> smallest: {_elem_id(min_door[1]) or 'Door'} ({min_door[0]}m)" if min_door else "",
-            _build_box_with_candidates(min_door, door_candidates, "Door", unit="m", detail_label="Door Opening"),
+            door_box,
         ),
         "window_min_width_m": (
             min_win[0] if min_win else None,
             _fmt_loc(_elem_id(min_win[1]) or "Window", _elem_story_name(min_win[1]) or _story_for_z(min_win[2].zMin if min_win[2] else None, non_template_stories), min_win[2], f"{len(windows)} total") if min_win else "",
             f"min(General_Width) across {len(windows)} non-template Windows -> smallest: {_elem_id(min_win[1]) or 'Window'} ({min_win[0]}m)" if min_win else "",
-            _build_box_with_candidates(min_win, win_candidates, "Window", unit="m", detail_label="Window Opening"),
+            win_box,
         ),
         "wc_count": (
             wc_count if wc_count > 0 else None,

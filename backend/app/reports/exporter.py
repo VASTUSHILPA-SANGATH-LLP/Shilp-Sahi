@@ -98,11 +98,17 @@ def export_run_excel(
         ws.cell(row=ws.max_row, column=1).fill = subhdr_fill
         ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=12)
 
-        male_pop = attrs.get("male_population")
-        female_pop = attrs.get("female_population")
+        try:
+            m_pop = int(float(attrs.get("male_population") or 0))
+        except (TypeError, ValueError):
+            m_pop = 0
+        try:
+            f_pop = int(float(attrs.get("female_population") or 0))
+        except (TypeError, ValueError):
+            f_pop = 0
         pop_text = (
-            f"Male: {male_pop or 0}, Female: {female_pop or 0}, Total: {(male_pop or 0) + (female_pop or 0)}"
-            if (male_pop or female_pop)
+            f"Male: {m_pop}, Female: {f_pop}, Total: {m_pop + f_pop}"
+            if (m_pop or f_pop)
             else "Not specified"
         )
         meta_pairs = [
@@ -413,8 +419,16 @@ def _export_bim_annotated_pdf(
     run_id: str,
     out_dir: Path | None = None,
 ) -> Path:
-    """Generate an A4 BIM Compliance Audit summary + A3 visual 2D floor plans per story with red fault annotations."""
+    """Generate a clean A4 BIM Compliance Audit PDF report."""
     import html as html_esc
+
+    status_display = {
+        "PASS": "Pass",
+        "FAIL": "Fail",
+        "REVIEW_REQUIRED": "Review Required",
+        "INSUFFICIENT_DATA": "Missing Data",
+        "NOT_APPLICABLE": "Not Applicable",
+    }
 
     finding_rows = conn.execute(
         """
@@ -434,11 +448,16 @@ def _export_bim_annotated_pdf(
     attrs = json.loads(run_row["project_attrs_json"] or "{}")
     extracted_params = json.loads(run_row["extracted_params_json"] or "{}")
     bim_summary = attrs.get("bim_summary") or {}
-    bim_plan = attrs.get("bim_plan_geometry") or {}
 
-    male_pop = attrs.get("male_population")
-    female_pop = attrs.get("female_population")
-    pop_str = f"Male: {male_pop or 0}, Female: {female_pop or 0}" if (male_pop or female_pop) else "Not specified"
+    try:
+        m_pop = int(float(attrs.get("male_population") or 0))
+    except (TypeError, ValueError):
+        m_pop = 0
+    try:
+        f_pop = int(float(attrs.get("female_population") or 0))
+    except (TypeError, ValueError):
+        f_pop = 0
+    pop_str = f"Male: {m_pop}, Female: {f_pop}, Total: {m_pop + f_pop}" if (m_pop or f_pop) else "Not specified"
 
     flagged_rows = [r for r in finding_rows if r["status"] in ("FAIL", "REVIEW_REQUIRED")]
     action_html_rows = "".join(
@@ -465,7 +484,7 @@ def _export_bim_annotated_pdf(
     )
     finding_html_rows = "".join(
         f"<tr><td><b>{html_esc.escape(str(r['issue_code'] or '—'))}</b></td>"
-        f"<td>{html_esc.escape(str(r['status']))}</td>"
+        f"<td>{html_esc.escape(status_display.get(str(r['status']), str(r['status'])))}</td>"
         f"<td>{html_esc.escape(str(r['rule_title']))}</td>"
         f"<td>{html_esc.escape(str(r['measured_value'] if r['measured_value'] is not None else '—'))} {html_esc.escape(str(r['unit'] or ''))}</td>"
         f"<td>{html_esc.escape(str(r['required_text'] or ''))}</td>"

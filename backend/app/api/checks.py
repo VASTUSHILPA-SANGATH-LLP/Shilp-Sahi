@@ -589,6 +589,23 @@ def signoff_check_finding(finding_id: str, payload: dict[str, Any] = Body(...)):
             "UPDATE check_findings SET reviewer_signoff_note = ?, status = ? WHERE id = ?",
             (note, eff_status, finding_id),
         )
+        run_id = row["run_id"]
+        all_st = conn.execute("SELECT status FROM check_findings WHERE run_id = ?", (run_id,)).fetchall()
+        new_counts = {
+            "PASS": 0,
+            "FAIL": 0,
+            "REVIEW_REQUIRED": 0,
+            "INSUFFICIENT_DATA": 0,
+            "NOT_APPLICABLE": 0,
+        }
+        for sr in all_st:
+            k = sr["status"]
+            if k in new_counts:
+                new_counts[k] += 1
+        conn.execute(
+            "UPDATE check_runs SET summary_counts_json = ?, summary_json = ? WHERE run_id = ?",
+            (json.dumps(new_counts), json.dumps({"summary": new_counts}), run_id),
+        )
         updated = conn.execute("SELECT * FROM check_findings WHERE id = ?", (finding_id,)).fetchone()
     return dict(updated)
 

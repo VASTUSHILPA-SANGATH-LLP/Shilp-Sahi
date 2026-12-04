@@ -1,11 +1,11 @@
 import { ICONS } from "./icons.js?v=6";
 import { apiFetch, showToast } from "./api.js?v=7";
-import { createSourceViewer } from "./source_viewer.js?v=6";
+import { createSourceViewer } from "./source_viewer.js?v=7";
 import { createChecklistView } from "./checklist.js?v=6";
 import { createNewCheckView } from "./new_check.js?v=19";
-import { createResultsView } from "./results.js?v=19";
-import { createRuleLibraryView } from "./rule_library.js?v=6";
-import { createReportsView } from "./reports.js?v=6";
+import { createResultsView } from "./results.js?v=20";
+import { createRuleLibraryView } from "./rule_library.js?v=7";
+import { createReportsView } from "./reports.js?v=7";
 import { createSettingsView } from "./settings.js?v=6";
 import { createHelpView } from "./help.js?v=7";
 import { createParserDebugView } from "./parser_debug.js?v=6";

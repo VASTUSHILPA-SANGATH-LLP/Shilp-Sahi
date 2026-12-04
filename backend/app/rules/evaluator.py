@@ -94,8 +94,12 @@ def _check_value_passes(val: float, operator: str, t_min: float | None, t_max: f
     eps = 1e-6
     if operator == ">=" and t_min is not None:
         return val + eps >= float(t_min)
+    if operator == ">" and t_min is not None:
+        return val > float(t_min) + eps
     if operator == "<=" and t_min is not None:
         return val - eps <= float(t_min)
+    if operator == "<" and t_min is not None:
+        return val < float(t_min) - eps
     if operator == "==" and t_min is not None:
         return abs(val - float(t_min)) <= 1e-4
     if operator == "between" and t_min is not None and t_max is not None:

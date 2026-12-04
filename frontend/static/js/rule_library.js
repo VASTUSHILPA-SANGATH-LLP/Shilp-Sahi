@@ -1,5 +1,5 @@
-import { apiFetch, showToast } from "./api.js?v=5";
-import { formatStatus, statusBadgeClass, truncateWords } from "./labels.js?v=5";
+import { apiFetch, showToast } from "./api.js?v=7";
+import { formatStatus, statusBadgeClass, truncateWords } from "./labels.js?v=6";
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -14,15 +14,18 @@ const PARAMETER_OPTIONS = [
   "building_height_m",
   "floor_to_floor_height_m",
   "staircase_width_m",
+  "stair_count",
   "corridor_width_m",
   "max_travel_distance_m",
   "exit_count",
+  "door_min_width_m",
   "window_min_width_m",
   "habitable_room_area_sqm",
   "access_road_width_m",
   "buffer_setback_m",
   "parking_ecs_total",
   "wc_count",
+  "urinal_count",
   "wash_basin_count",
 ];
 
@@ -171,7 +174,7 @@ export function createRuleLibraryView(onRulesChanged, onOpenClause) {
             <label class="field">
               <span class="field-label">Operator</span>
               <select id="rf-op" class="input">
-                ${[">=", "<=", "==", "between"].map((op) => `<option value="${op}" ${r.operator === op ? "selected" : ""}>${op}</option>`).join("")}
+                ${[">=", ">", "<=", "<", "==", "between"].map((op) => `<option value="${op}" ${r.operator === op ? "selected" : ""}>${op}</option>`).join("")}
               </select>
             </label>
             <label class="field">
@@ -217,6 +220,10 @@ export function createRuleLibraryView(onRulesChanged, onOpenClause) {
   }
 
   function render(root) {
+    const prevWinY = window.scrollY;
+    const mainEl = document.querySelector(".app-main");
+    const prevMainScroll = mainEl?.scrollTop || 0;
+    const prevTblScroll = root.querySelector(".table-scroll-full")?.scrollTop || 0;
     const approvedTotal = rlState.counts.APPROVED || 0;
     const draftTotal = rlState.counts.DRAFT || 0;
 
@@ -445,6 +452,11 @@ export function createRuleLibraryView(onRulesChanged, onOpenClause) {
         showToast(err.message, true);
       }
     });
+
+    const tblEl = root.querySelector(".table-scroll-full");
+    if (tblEl && prevTblScroll > 0) tblEl.scrollTop = prevTblScroll;
+    if (mainEl && prevMainScroll > 0) mainEl.scrollTop = prevMainScroll;
+    if (prevWinY > 0) window.scrollTo(0, prevWinY);
   }
 
   return {
