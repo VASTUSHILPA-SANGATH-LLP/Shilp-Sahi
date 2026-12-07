@@ -1,0 +1,13 @@
+{
+  "version": "2026.1",
+  "part": "PART B BUILDING MATERIALS",
+  "code": "NBCS 2026 (SP 7)",
+  "coverage_summary": {
+    "auto_model": 0,
+    "architect_input": 0,
+    "unmeasurable_geometry": 0,
+    "not_checkable_process_or_material": 9,
+    "note": "Part B (p. 59-152) specifies material test standards, third-party certification, recycled aggregates, and lists of Indian Standards. No building geometry thresholds."
+  },
+  "rules": []
+}

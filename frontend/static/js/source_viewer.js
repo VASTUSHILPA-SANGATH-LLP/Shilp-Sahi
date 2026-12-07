@@ -345,6 +345,13 @@ export function createSourceViewer(onRulesChanged, isAdminFn = () => false) {
     `;
 
     bindEvents(root);
+
+    const clauseEl = root.querySelector(".clause-list");
+    if (clauseEl && prevClauseScroll > 0) clauseEl.scrollTop = prevClauseScroll;
+    const rightEl = root.querySelector(".pane-right");
+    if (rightEl && prevRightScroll > 0) rightEl.scrollTop = prevRightScroll;
+    if (mainEl && prevMainScroll > 0) mainEl.scrollTop = prevMainScroll;
+    if (prevWinY > 0) window.scrollTo(0, prevWinY);
   }
 
   function renderLeftList(isIngested) {
@@ -405,7 +412,6 @@ export function createSourceViewer(onRulesChanged, isAdminFn = () => false) {
         </div>
         <div class="page-nav">
           ${sel ? `<button type="button" class="btn btn-sm" id="btn-toggle-prose">${svState.showProse ? "Hide Prose" : "Show Prose"}</button>` : ""}
-          ${sel && isAdminFn?.() ? `<button type="button" class="btn btn-primary btn-sm" id="btn-create-draft">Create Rule from Clause</button>` : ""}
         </div>
       </div>
 
@@ -513,10 +519,6 @@ export function createSourceViewer(onRulesChanged, isAdminFn = () => false) {
       render(root);
     });
 
-    root.querySelector("#btn-create-draft")?.addEventListener("click", () => {
-      if (svState.selectedClause) createDraftFromClause(svState.selectedClause);
-    });
-
     root.querySelector("#btn-prev-page")?.addEventListener("click", () => loadPage(svState.pageNum - 1, () => render(root)));
     root.querySelector("#btn-next-page")?.addEventListener("click", () => loadPage(svState.pageNum + 1, () => render(root)));
     root.querySelector("#sv-page-jump")?.addEventListener("submit", (e) => {
@@ -540,13 +542,6 @@ export function createSourceViewer(onRulesChanged, isAdminFn = () => false) {
       stepZoom(1);
       render(root);
     });
-
-    const clauseEl = root.querySelector(".clause-list");
-    if (clauseEl && prevClauseScroll > 0) clauseEl.scrollTop = prevClauseScroll;
-    const rightEl = root.querySelector(".pane-right");
-    if (rightEl && prevRightScroll > 0) rightEl.scrollTop = prevRightScroll;
-    if (mainEl && prevMainScroll > 0) mainEl.scrollTop = prevMainScroll;
-    if (prevWinY > 0) window.scrollTo(0, prevWinY);
   }
 
   return {

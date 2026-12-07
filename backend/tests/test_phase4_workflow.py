@@ -135,27 +135,7 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
         packs = {p["id"]: p for p in packs_resp.json()["packs"]}
         assert packs["national_nbc_2026"]["is_default"] is True
         assert packs["state_gujarat_cgdcr"]["is_default"] is False
-        assert packs["national_nbc_2026"]["approved_rules"] == 4
-
-        seed_approve = client.post(
-            "/api/rules/bulk-approve",
-            json={
-                "rule_ids": [
-                    "NBC_NAT_PARAPET_MIN",
-                    "NBC_NAT_FLOOR_HEIGHT_MIN",
-                    "NBC_NAT_HIGHRISE_HEIGHT_CAP",
-                    "NBC_NAT_STAIR_WIDTH_MIN",
-                    "NBC_NAT_CORRIDOR_WIDTH_MIN",
-                    "NBC_NAT_TRAVEL_DIST_MAX",
-                    "NBC_NAT_ACCESS_ROAD_MIN",
-                    "GJ_CGDCR_PARAPET_MIN",
-                    "GJ_CGDCR_FLOOR_HEIGHT_MIN",
-                    "GJ_CGDCR_WINDOW_WIDTH_MIN",
-                ],
-                "approved_by": "Principal Architect",
-            },
-        )
-        assert seed_approve.status_code == 200
+        assert packs["national_nbc_2026"]["approved_rules"] == 86
 
         manual_resp = client.post(
             "/api/rules",
@@ -173,7 +153,7 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
         )
         assert manual_resp.status_code == 201
         manual_id = manual_resp.json()["rule_id"]
-        assert manual_resp.json()["status"] == "DRAFT"
+        assert manual_resp.json()["threshold_min"] == 0.9
 
         # 2. Live Archicad BIM extraction
         extract_resp = client.post(
@@ -202,35 +182,7 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
         assert params["habitable_room_area_sqm"]["value"] == 14.5
         assert params["building_height_m"]["value"] == 9.225
 
-        # 3. Subtractive model: approved rules run, unapproved DRAFT rule stays excluded
-        baseline_run = client.post(
-            "/api/checks/run",
-            json={
-                "staging_id": parsed["staging_id"],
-                "project_name": parsed["project_name"],
-                "drawing_no": parsed["drawing_no"],
-                "sheet_title": parsed["sheet_title"],
-                "occupancy_group": "Residential",
-                "selected_packs": ["national_nbc_2026", "state_gujarat_cgdcr", "custom_firm_rules"],
-                "parameters": params,
-            },
-        )
-        assert baseline_run.status_code == 200
-        assert baseline_run.json()["total_rules_evaluated"] >= 9
-        assert manual_id not in {f["rule_id"] for f in baseline_run.json()["findings"]}
-
-        # Approve manual rule and revoke one state rule
-        bulk = client.post(
-            "/api/rules/bulk-approve",
-            json={"rule_ids": [manual_id], "approved_by": "Principal Architect"},
-        )
-        assert bulk.status_code == 200
-        assert manual_id in bulk.json()["approved"]
-
-        rev = client.post("/api/rules/GJ_CGDCR_WINDOW_WIDTH_MIN/revoke")
-        assert rev.status_code == 200
-        assert rev.json()["status"] == "DRAFT"
-
+        # 3. Automatic rule evaluation: all national & custom rules run immediately (no Draft/Approve gate)
         active_run = client.post(
             "/api/checks/run",
             json={
@@ -246,40 +198,30 @@ def test_phase4_and_5_end_to_end_workflow(tmp_path: Path, monkeypatch):
         assert active_run.status_code == 200
         run_data = active_run.json()
         run_id = run_data["run_id"]
+        assert run_data["total_rules_evaluated"] >= 86
+        assert manual_id in {f["rule_id"] for f in run_data["findings"]}
         assert run_data["summary_counts"]["PASS"] >= 2
         assert run_data["summary_counts"]["FAIL"] >= 1
         assert run_data["issues_flagged"] >= 1
 
         issue_codes = [f["issue_code"] for f in run_data["findings"] if f["status"] == "FAIL"]
         assert issue_codes[0] == "ISS-001"
-        assert "GJ_CGDCR_WINDOW_WIDTH_MIN" not in {f["rule_id"] for f in run_data["findings"]}
 
-        # 4. BIM-only run has no PDF (404), but Excel export works cleanly
+        # 4. Both PDF (strictly 1 page) and Excel exports work cleanly for BIM runs
         pdf_dl = client.get(f"/api/reports/{run_id}/pdf")
-        assert pdf_dl.status_code == 404
+        assert pdf_dl.status_code == 200
+        assert "pdf" in pdf_dl.headers.get("content-type", "").lower()
+        import fitz
+        with fitz.open(stream=pdf_dl.content, filetype="pdf") as pdf_doc:
+            assert len(pdf_doc) == 1
 
         xlsx_dl = client.get(f"/api/reports/{run_id}/excel")
         assert xlsx_dl.status_code == 200
         wb = load_workbook(BytesIO(xlsx_dl.content))
-        assert wb.sheetnames == ["Summary", "Issues & Findings"]
-        ws = wb["Issues & Findings"]
-        headers = [ws.cell(row=1, column=i).value for i in range(1, 14)]
-        assert headers == [
-            "Issue ID",
-            "Status",
-            "Severity",
-            "Guideline Pack",
-            "Rule Code",
-            "Rule Title",
-            "Sheet / Page",
-            "Location / Element",
-            "Measured Value",
-            "Required Threshold",
-            "Unit",
-            "Recommended Remediation",
-            "Reviewer Sign-Off",
-        ]
-        assert ws.max_row >= 5
+        assert wb.sheetnames == ["Compliance Audit Report"]
+        ws = wb["Compliance Audit Report"]
+        assert "Compliance Audit Report" in str(ws["A1"].value or "")
+        assert ws.max_row >= 10
 
 
 def test_archicad_bim_priority_rules_evaluate_immediately(tmp_path: Path, monkeypatch):
@@ -326,6 +268,6 @@ def test_archicad_bim_priority_rules_evaluate_immediately(tmp_path: Path, monkey
         assert run_resp.status_code == 200, run_resp.text
         run_data = run_resp.json()
         by_rule = {f["rule_id"]: f["status"] for f in run_data["findings"]}
-        assert by_rule["NBC_NAT_STAIR_WIDTH_MIN"] == "PASS"
-        assert by_rule["NBC_NAT_EXIT_COUNT_MIN"] == "PASS"
-        assert by_rule["NBC_NAT_WC_COUNT_MIN"] == "PASS"
+        assert by_rule["NBC_F_4_4_2_4_3_2_STAIR_WIDTH_BY_OCC"] == "PASS"
+        assert by_rule["NBC_F_4_4_2_1_EXIT_COUNT_LOWRISE_SMALL"] == "PASS"
+        assert by_rule["NBC_E2_4_2_2_RES_WC_MIN"] == "PASS"

@@ -19,6 +19,12 @@ from ..rules.models import (
     RuleSource,
     RuleTarget,
 )
+from ..rules.national_registry import (
+    TABLES_DIR,
+    get_national_coverage_summary,
+    load_all_national_rules,
+    load_national_rule_parts,
+)
 from ..rules.seed_rules import seed_guideline_packs_and_rules
 from ..rules.seeder import seed_draft_rules
 from ..rules.store import (
@@ -97,9 +103,12 @@ def get_guideline_packs():
             """
         ).fetchall()
     counts = {r["pack_id"]: dict(r) for r in counts_rows}
+    nat_count = len(load_all_national_rules())
     out = []
     for p in packs:
         c = counts.get(p["id"], {})
+        is_nat = p["id"] == "national_nbc_2026"
+        tot = nat_count if is_nat else int(c.get("total") or 0)
         out.append(
             {
                 "id": p["id"],
@@ -108,12 +117,34 @@ def get_guideline_packs():
                 "code_reference": p["code_reference"],
                 "is_default": bool(p["is_default"]),
                 "description": p["description"],
-                "total_rules": int(c.get("total") or 0),
-                "approved_rules": int(c.get("approved") or 0),
-                "draft_rules": int(c.get("draft") or 0),
+                "total_rules": tot,
+                "approved_rules": tot,
+                "draft_rules": 0,
             }
         )
     return {"packs": out}
+
+
+@router.get("/national")
+def get_national_rules_endpoint():
+    parts = load_national_rule_parts()
+    tables = []
+    if TABLES_DIR.is_dir():
+        for tf in sorted(TABLES_DIR.glob("*.json")):
+            td = json.loads(tf.read_text(encoding="utf-8"))
+            tables.append({
+                "file": tf.name,
+                "table_number": td.get("table_number"),
+                "title": td.get("title"),
+                "pages": td.get("pages", []),
+                "verified": bool(td.get("verified", False)),
+                "rows_count": len(td.get("rows") or []),
+            })
+    return {
+        "parts": parts,
+        "coverage_summary": get_national_coverage_summary(),
+        "tables": tables,
+    }
 
 
 @router.get("")
@@ -177,57 +208,6 @@ def seed_rules_endpoint():
     }
 
 
-@router.post("/draft-from-clause/{clause_id}", status_code=201)
-def create_draft_from_clause_endpoint(clause_id: int):
-    with db_session() as conn:
-        row = conn.execute("SELECT * FROM clauses WHERE id = ?", (clause_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail=f"Clause {clause_id} not found.")
-        draft = build_draft_rule_from_clause(dict(row))
-        src = draft["source"]
-        req = RuleCreateRequest(
-            rule_id=draft["rule_id"],
-            title=draft["title"],
-            source=RuleSource(
-                type="NBC_2026",
-                part=src.get("part") or None,
-                clause_id=src.get("clause"),
-                page=src.get("page"),
-                has_table=bool(src.get("has_table")),
-                has_figure=bool(src.get("has_figure")),
-            ),
-            target=RuleTarget(entity_type="building", filter={}),
-            parameter=draft["parameter"],
-            operator=draft["operator"] if draft["operator"] in (">=", "<=", "==", "between", "present", "count>=") else ">=",
-            threshold=None,
-            unit=None,
-            severity=draft["severity"],
-            check_type="numeric",
-            needs_human_review=True,
-            notes=draft["notes"],
-            changed_by="clause_drafter",
-        )
-        created = create_rule(conn, req)
-        conn.execute(
-            """
-            UPDATE rules
-            SET pack_id = 'national_nbc_2026', rule_code = ?, source_type = 'nbc_clause',
-                clause_id = ?, source_page = ?, visual_table_required = ?, remediation_note = ?
-            WHERE rule_id = ?
-            """,
-            (
-                src.get("clause") or created.rule_id,
-                str(clause_id),
-                src.get("page"),
-                1 if (src.get("has_table") or src.get("has_figure")) else 0,
-                draft["notes"],
-                created.rule_id,
-            ),
-        )
-        saved = conn.execute("SELECT * FROM rules WHERE rule_id = ?", (created.rule_id,)).fetchone()
-        return _serialize_rule_row(saved, _pack_name_map(conn))
-
-
 @router.get("/export-yaml")
 def export_yaml_endpoint(status: str | None = Query(None)):
     with db_session() as conn:
@@ -251,53 +231,6 @@ def import_yaml_endpoint(payload: dict[str, Any] = Body(...)):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return summary
-
-
-@router.post("/bulk-approve")
-def bulk_approve_endpoint(payload: dict[str, Any] = Body(...)):
-    rule_ids = payload.get("rule_ids") or []
-    if not isinstance(rule_ids, list) or not rule_ids:
-        raise HTTPException(status_code=400, detail="rule_ids list is required.")
-    approved_by = str(payload.get("approved_by") or "").strip()
-
-    approved: list[str] = []
-    skipped: list[dict[str, str]] = []
-    now = _utc_now_iso()
-
-    with db_session() as conn:
-        if not approved_by:
-            row_rev = conn.execute("SELECT value FROM app_settings WHERE key = 'reviewer_name'").fetchone()
-            approved_by = (row_rev["value"].strip() if row_rev and row_rev["value"].strip() else "Senior Architect")
-
-        for rid in rule_ids:
-            row = conn.execute("SELECT * FROM rules WHERE rule_id = ?", (rid,)).fetchone()
-            if row is None:
-                skipped.append({"rule_id": str(rid), "reason": "Not found"})
-                continue
-            model = row_to_rule(row)
-            t_min = row["threshold_min"]
-            t_max = row["threshold_max"]
-            eff_thresh = model.threshold
-            if eff_thresh is None and t_min is not None:
-                eff_thresh = [t_min, t_max] if (model.operator == "between" and t_max is not None) else t_min
-            try:
-                validated = validate_threshold_for_operator(model.operator, eff_thresh)
-            except ValueError as exc:
-                skipped.append({"rule_id": str(rid), "reason": str(exc)})
-                continue
-
-            conn.execute(
-                """
-                UPDATE rules
-                SET threshold_json = ?, status = 'APPROVED', needs_human_review = 0,
-                    approved_by = ?, approved_at = ?, version = version + 1, updated_at = ?
-                WHERE rule_id = ?
-                """,
-                (json.dumps(validated), approved_by, now, now, rid),
-            )
-            approved.append(str(rid))
-
-    return {"approved": approved, "skipped": skipped, "approved_by": approved_by}
 
 
 @router.get("/{rule_id}")
@@ -339,6 +272,9 @@ def create_rule_endpoint(payload: dict[str, Any] = Body(...)):
         threshold = [float(t_min), float(t_max)] if (operator == "between" and t_max is not None) else float(t_min)
     elif threshold is not None and t_min is None and isinstance(threshold, (int, float)):
         t_min = float(threshold)
+
+    if threshold is None:
+        raise HTTPException(status_code=400, detail="Rules without a threshold cannot be saved or run.")
 
     raw_src = payload.get("source")
     if isinstance(raw_src, dict):
@@ -448,8 +384,8 @@ def update_rule_endpoint(rule_id: str, payload: dict[str, Any] = Body(...)):
             """
             UPDATE rules
             SET title = ?, parameter = ?, operator = ?, threshold_json = ?, unit = ?,
-                severity = ?, notes = ?, status = 'DRAFT', needs_human_review = 1,
-                approved_by = NULL, approved_at = NULL, version = version + 1, updated_at = ?,
+                severity = ?, notes = ?, status = 'APPROVED', needs_human_review = 0,
+                version = version + 1, updated_at = ?,
                 pack_id = ?, rule_code = ?, occupancy_filter = ?, min_height_m = ?, max_height_m = ?,
                 threshold_min = ?, threshold_max = ?, visual_table_required = ?, remediation_note = ?
             WHERE rule_id = ?
@@ -474,107 +410,6 @@ def update_rule_endpoint(rule_id: str, payload: dict[str, Any] = Body(...)):
                 rem_note,
                 rule_id,
             ),
-        )
-        updated = conn.execute("SELECT * FROM rules WHERE rule_id = ?", (rule_id,)).fetchone()
-        return _serialize_rule_row(updated, _pack_name_map(conn))
-
-
-@router.post("/{rule_id}/approve")
-def approve_rule_endpoint(rule_id: str, payload: dict[str, Any] = Body(default={})):
-    now = _utc_now_iso()
-    with db_session() as conn:
-        row = conn.execute("SELECT * FROM rules WHERE rule_id = ?", (rule_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail=f"Rule '{rule_id}' not found.")
-
-        model = row_to_rule(row)
-        if "approved_by" in payload:
-            reviewer = str(payload.get("approved_by") or "").strip()
-            if not reviewer:
-                raise HTTPException(status_code=400, detail="approved_by is required to approve a rule.")
-        else:
-            rev_row = conn.execute("SELECT value FROM app_settings WHERE key = 'reviewer_name'").fetchone()
-            reviewer = rev_row["value"].strip() if rev_row and rev_row["value"].strip() else "Senior Architect"
-
-        eff_op = str(payload.get("operator") or model.operator).strip()
-        t_min = payload["threshold_min"] if "threshold_min" in payload else row["threshold_min"]
-        t_max = payload["threshold_max"] if "threshold_max" in payload else row["threshold_max"]
-
-        if "threshold" in payload:
-            eff_threshold = payload["threshold"]
-        elif "threshold_min" in payload or "threshold_max" in payload:
-            if t_min in (None, ""):
-                eff_threshold = None
-            elif eff_op == "between" and t_max not in (None, ""):
-                eff_threshold = [float(t_min), float(t_max)]
-            else:
-                eff_threshold = float(t_min)
-        else:
-            eff_threshold = model.threshold
-            if eff_threshold is None and t_min is not None:
-                eff_threshold = [float(t_min), float(t_max)] if (eff_op == "between" and t_max is not None) else float(t_min)
-
-        try:
-            validated = validate_threshold_for_operator(eff_op, eff_threshold)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        eff_unit = payload["unit"] if "unit" in payload else model.unit
-        eff_notes = str(payload["notes"]).strip() if payload.get("notes") is not None else model.notes
-        if isinstance(validated, (list, tuple)) and len(validated) == 2:
-            t_min_store, t_max_store = float(validated[0]), float(validated[1])
-        elif isinstance(validated, (int, float)):
-            t_min_store, t_max_store = float(validated), t_max
-        else:
-            t_min_store, t_max_store = t_min, t_max
-
-        conn.execute(
-            """
-            UPDATE rules
-            SET operator = ?, threshold_json = ?, threshold_min = ?, threshold_max = ?,
-                unit = ?, notes = ?, status = 'APPROVED', needs_human_review = 0,
-                approved_by = ?, approved_at = ?, version = version + 1, updated_at = ?
-            WHERE rule_id = ?
-            """,
-            (
-                eff_op,
-                json.dumps(validated),
-                t_min_store,
-                t_max_store,
-                eff_unit,
-                eff_notes,
-                reviewer,
-                now,
-                now,
-                rule_id,
-            ),
-        )
-        updated = conn.execute("SELECT * FROM rules WHERE rule_id = ?", (rule_id,)).fetchone()
-        conn.execute(
-            """
-            INSERT INTO rule_versions (rule_id, version, rule_json, changed_by, changed_at, change_note)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (rule_id, int(updated["version"]), row_to_rule(updated).model_dump_json(), reviewer, now, "Approved rule"),
-        )
-        return _serialize_rule_row(updated, _pack_name_map(conn))
-
-
-@router.post("/{rule_id}/revoke")
-def revoke_rule_endpoint(rule_id: str):
-    now = _utc_now_iso()
-    with db_session() as conn:
-        row = conn.execute("SELECT * FROM rules WHERE rule_id = ?", (rule_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail=f"Rule '{rule_id}' not found.")
-        conn.execute(
-            """
-            UPDATE rules
-            SET status = 'DRAFT', needs_human_review = 1, approved_by = NULL, approved_at = NULL,
-                version = version + 1, updated_at = ?
-            WHERE rule_id = ?
-            """,
-            (now, rule_id),
         )
         updated = conn.execute("SELECT * FROM rules WHERE rule_id = ?", (rule_id,)).fetchone()
         return _serialize_rule_row(updated, _pack_name_map(conn))

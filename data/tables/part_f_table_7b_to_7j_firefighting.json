@@ -1,0 +1,148 @@
+{
+  "table_id": "part_f_table_7b_to_7j",
+  "table_number": "Tables 7B-7J",
+  "title": "Firefighting Protection Levels Across Educational, Institutional, Assembly, Business, Mercantile, Industrial & Storage",
+  "part": "PART F FIRE AND LIFE SAFETY",
+  "source_clauses": [
+    "4.9(a)",
+    "5.1.1(a)",
+    "5.1.2.1",
+    "5.1.3(a)",
+    "D-6.1"
+  ],
+  "pages": [
+    2796,
+    2798,
+    2799,
+    2800,
+    2802,
+    2803,
+    2804,
+    2805,
+    2806,
+    2807,
+    2809,
+    2810,
+    2811,
+    2816
+  ],
+  "page_images": [
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2796.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2798.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2799.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2800.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2802.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2803.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2804.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2805.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2806.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2807.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2809.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2810.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2811.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2816.png"
+  ],
+  "verified": false,
+  "units": {
+    "height_m": "m",
+    "floor_area_m2": "m2"
+  },
+  "columns": [
+    "table",
+    "occupancy_group",
+    "condition",
+    "protection_level"
+  ],
+  "rows": [
+    {
+      "table": "7B",
+      "occupancy_group": "B",
+      "condition": "Educational: 24-45 m OR <24 m with 501-1000 m2",
+      "protection_level": "HL-3"
+    },
+    {
+      "table": "7B",
+      "occupancy_group": "B",
+      "condition": "Educational: >= 1001 m2 OR 45-60 m",
+      "protection_level": "CL-4"
+    },
+    {
+      "table": "7C",
+      "occupancy_group": "C",
+      "condition": "Hospital: <= 45 m, 501-1000 m2",
+      "protection_level": "CL-3"
+    },
+    {
+      "table": "7C",
+      "occupancy_group": "C",
+      "condition": "Hospital: <= 45 m, > 1000 m2",
+      "protection_level": "CL-4"
+    },
+    {
+      "table": "7C",
+      "occupancy_group": "C",
+      "condition": "Hospital: 45-60 m",
+      "protection_level": "CL-5"
+    },
+    {
+      "table": "7D",
+      "occupancy_group": "D",
+      "condition": "Assembly: 9-15 m (or <9 m with 501-1000 m2)",
+      "protection_level": "HL-3"
+    },
+    {
+      "table": "7D",
+      "occupancy_group": "D",
+      "condition": "Assembly: >= 1001 m2 OR > 15 m",
+      "protection_level": "CL-4"
+    },
+    {
+      "table": "7E",
+      "occupancy_group": "E",
+      "condition": "Business: 15-45 m (or <15 m with 500-1000 m2)",
+      "protection_level": "CL-2"
+    },
+    {
+      "table": "7E",
+      "occupancy_group": "E",
+      "condition": "Business: 1001-3000 m2",
+      "protection_level": "CL-3"
+    },
+    {
+      "table": "7E",
+      "occupancy_group": "E",
+      "condition": "Business: >= 3001 m2",
+      "protection_level": "CL-4"
+    },
+    {
+      "table": "7E",
+      "occupancy_group": "E",
+      "condition": "Business: 45-60 m",
+      "protection_level": "CL-5"
+    },
+    {
+      "table": "7F",
+      "occupancy_group": "F",
+      "condition": "Mercantile: 15-30 m (or <15 m with 501-1000 m2)",
+      "protection_level": "HL-3"
+    },
+    {
+      "table": "7F",
+      "occupancy_group": "F",
+      "condition": "Mercantile: >= 1001 m2",
+      "protection_level": "CL-4"
+    },
+    {
+      "table": "7F",
+      "occupancy_group": "F",
+      "condition": "Underground Shopping Complex",
+      "protection_level": "CL-5"
+    },
+    {
+      "table": "7H",
+      "occupancy_group": "H",
+      "condition": "Storage: built-up area <= 500 m2",
+      "protection_level": "HL-4"
+    }
+  ]
+}

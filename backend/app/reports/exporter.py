@@ -460,61 +460,46 @@ def _export_bim_annotated_pdf(
     pop_str = f"Male: {m_pop}, Female: {f_pop}, Total: {m_pop + f_pop}" if (m_pop or f_pop) else "Not specified"
 
     flagged_rows = [r for r in finding_rows if r["status"] in ("FAIL", "REVIEW_REQUIRED")]
+    shown_flagged = flagged_rows[:18]
     action_html_rows = "".join(
         f"<tr style='background:#fef2f2;'><td><b style='color:#b91c1c;'>{html_esc.escape(str(r['issue_code'] or '—'))}</b></td>"
-        f"<td><b>{html_esc.escape(str(r['rule_title']))}</b><br/><span style='color:#64748b;'>{html_esc.escape(str(r['remediation_note'] or ''))}</span></td>"
+        f"<td><b>{html_esc.escape(str(r['rule_title']))}</b><br/><span style='color:#64748b;'>{html_esc.escape(str(r['remediation_note'] or '')[:140])}</span></td>"
         f"<td><b style='color:#b91c1c;'>{html_esc.escape(str(r['measured_value'] if r['measured_value'] is not None else '—'))} {html_esc.escape(str(r['unit'] or ''))}</b></td>"
         f"<td><b>{html_esc.escape(str(r['required_text'] or ''))}</b></td>"
-        f"<td>{html_esc.escape(str(r['location_label'] or '—'))}</td></tr>"
-        for r in flagged_rows
+        f"<td>{html_esc.escape(str(r['location_label'] or '—')[:60])}</td></tr>"
+        for r in shown_flagged
     )
-    stories_rows = "".join(
-        f"<tr><td>{html_esc.escape(str(s.get('number', '')))}</td>"
-        f"<td>{html_esc.escape(str(s.get('name', '')))}</td>"
-        f"<td>{html_esc.escape(str(s.get('level', '')))} m</td></tr>"
-        for s in (bim_summary.get("stories") or [])
+    passed_rows = [r for r in finding_rows if r["status"] == "PASS"]
+    passed_summary = ", ".join(
+        f"{r['clause_id'] or r['rule_code']} ({r['measured_value']} {r['unit'] or ''})".strip()
+        for r in passed_rows[:16]
     )
-    param_rows = "".join(
-        f"<tr><td><b>{html_esc.escape(str(p.get('label') or k))}</b></td>"
-        f"<td>{html_esc.escape(str(p.get('value') if p.get('value') is not None else '—'))} {html_esc.escape(str(p.get('unit') or ''))}</td>"
-        f"<td>{html_esc.escape(str(p.get('how_found') or '—'))}</td>"
-        f"<td>{html_esc.escape(str(p.get('location_label') or '—'))}</td></tr>"
-        for k, p in extracted_params.items()
-        if isinstance(p, dict) and p.get("value") is not None
-    )
-    finding_html_rows = "".join(
-        f"<tr><td><b>{html_esc.escape(str(r['issue_code'] or '—'))}</b></td>"
-        f"<td>{html_esc.escape(status_display.get(str(r['status']), str(r['status'])))}</td>"
-        f"<td>{html_esc.escape(str(r['rule_title']))}</td>"
-        f"<td>{html_esc.escape(str(r['measured_value'] if r['measured_value'] is not None else '—'))} {html_esc.escape(str(r['unit'] or ''))}</td>"
-        f"<td>{html_esc.escape(str(r['required_text'] or ''))}</td>"
-        f"<td>{html_esc.escape(str(r['location_label'] or '—'))}</td></tr>"
-        for r in finding_rows
+    extra_flagged_note = (
+        f"<p class='note'>Showing {len(shown_flagged)} of {len(flagged_rows)} flagged issues. See Excel (.xlsx) for the complete list.</p>"
+        if len(flagged_rows) > len(shown_flagged)
+        else ""
     )
 
     audit_html = f"""
     <style>
-      body {{ font-family: sans-serif; font-size: 8.5pt; line-height: 1.38; color: #1e293b; }}
-      h1 {{ font-size: 14pt; color: #0f172a; margin: 0 0 4pt 0; }}
-      h2 {{ font-size: 10.5pt; color: #1d4ed8; margin: 9pt 0 3pt 0; }}
+      body {{ font-family: sans-serif; font-size: 7.8pt; line-height: 1.3; color: #1e293b; }}
+      h1 {{ font-size: 13pt; color: #0f172a; margin: 0 0 3pt 0; }}
+      h2 {{ font-size: 9.5pt; color: #1d4ed8; margin: 7pt 0 3pt 0; }}
       .meta {{ margin: 0 0 2pt 0; }}
-      .rule {{ border-bottom: 1pt solid #cbd5e1; margin: 5pt 0 8pt 0; }}
-      table {{ width: 100%; border-collapse: collapse; margin: 3pt 0 7pt 0; font-size: 8pt; }}
-      th, td {{ border: 0.6pt solid #cbd5e1; padding: 3.5pt 5pt; text-align: left; vertical-align: top; }}
+      .rule {{ border-bottom: 1pt solid #cbd5e1; margin: 4pt 0 6pt 0; }}
+      table {{ width: 100%; border-collapse: collapse; margin: 2pt 0 5pt 0; font-size: 7.4pt; }}
+      th, td {{ border: 0.5pt solid #cbd5e1; padding: 2.5pt 4pt; text-align: left; vertical-align: top; }}
       th {{ background-color: #f8fafc; font-weight: bold; color: #0f172a; }}
+      .note {{ color: #475569; font-size: 7.2pt; margin: 3pt 0 0 0; }}
     </style>
-    <h1>Shilp Sahi &mdash; Archicad BIM Compliance Audit</h1>
+    <h1>Shilp Sahi &mdash; Archicad BIM Compliance Audit (1-Page Summary)</h1>
     <p class="meta"><b>Project:</b> {html_esc.escape(str(run_row['project_name']))} &nbsp;|&nbsp; <b>Run:</b> {html_esc.escape(run_id)}</p>
-    <p class="meta"><b>Occupancy:</b> {html_esc.escape(str(attrs.get('occupancy_group') or 'Residential'))} &nbsp;|&nbsp; <b>Population:</b> {html_esc.escape(pop_str)}</p>
-    <p class="meta"><b>Rule Books:</b> {html_esc.escape(pack_labels)}</p>
-    <p class="meta"><b>Summary:</b> Pass: {counts.get('PASS', 0)} &nbsp;|&nbsp; Fail: {counts.get('FAIL', 0)} &nbsp;|&nbsp; Review: {counts.get('REVIEW_REQUIRED', 0)} &nbsp;|&nbsp; Missing: {counts.get('INSUFFICIENT_DATA', 0)} &nbsp;|&nbsp; N/A: {counts.get('NOT_APPLICABLE', 0)}</p>
+    <p class="meta"><b>Occupancy:</b> {html_esc.escape(str(attrs.get('occupancy_group') or 'Residential'))} &nbsp;|&nbsp; <b>Population:</b> {html_esc.escape(pop_str)} &nbsp;|&nbsp; <b>Rule Books:</b> {html_esc.escape(pack_labels)}</p>
+    <p class="meta"><b>Summary:</b> Pass: <b>{counts.get('PASS', 0)}</b> &nbsp;|&nbsp; Fail: <b style='color:#b91c1c;'>{counts.get('FAIL', 0)}</b> &nbsp;|&nbsp; Review: <b>{counts.get('REVIEW_REQUIRED', 0)}</b> &nbsp;|&nbsp; Missing: <b>{counts.get('INSUFFICIENT_DATA', 0)}</b> &nbsp;|&nbsp; N/A: <b>{counts.get('NOT_APPLICABLE', 0)}</b></p>
     <div class="rule"></div>
-    {"<h2>1. Required Changes (Where to Fix in Archicad)</h2><table><tr><th>Issue</th><th>Rule &amp; What to Change</th><th>Measured</th><th>Required</th><th>Exact Element / Story / Location</th></tr>" + action_html_rows + "</table>" if action_html_rows else ""}
-    {"<h2>2. Story Levels</h2><table><tr><th>#</th><th>Story Name</th><th>Elevation</th></tr>" + stories_rows + "</table>" if stories_rows else ""}
-    <h2>3. Extracted BIM Parameters &amp; Method</h2>
-    <table><tr><th>Parameter</th><th>Value</th><th>How It Was Found</th><th>Limiting Element / Story</th></tr>{param_rows}</table>
-    <h2>4. Full Compliance Findings</h2>
-    <table><tr><th>Issue</th><th>Status</th><th>Rule</th><th>Measured</th><th>Required</th><th>Fault Location</th></tr>{finding_html_rows}</table>
+    {"<h2>1. Required Changes (Issues to Fix in Archicad)</h2><table><tr><th style='width:46pt;'>Issue</th><th>Rule &amp; What to Change</th><th style='width:54pt;'>Measured</th><th style='width:78pt;'>Required</th><th style='width:95pt;'>Location</th></tr>" + action_html_rows + "</table>" + extra_flagged_note if action_html_rows else "<h2>1. Required Changes</h2><p class='meta' style='color:#15803d;'><b>No failures or review-required issues flagged.</b></p>"}
+    {f"<h2>2. Passing Checks ({len(passed_rows)})</h2><p class='meta'>{html_esc.escape(passed_summary)}</p>" if passed_rows else ""}
+    <p class="note">Full {len(finding_rows)}-rule audit, extracted BIM parameters, and missing-input checklist are available in the Excel (.xlsx) report.</p>
     """
 
     target_dir = out_dir or (REPORTS_DIR / run_id)
@@ -525,15 +510,13 @@ def _export_bim_annotated_pdf(
     with _PDF_GEN_LOCK:
         bio = io.BytesIO()
         mediabox = fitz.paper_rect("a4")
-        where = mediabox + (38, 34, -38, -34)
+        where = mediabox + (28, 26, -28, -26)
         story = fitz.Story(html=audit_html)
         writer = fitz.DocumentWriter(bio)
-        more = True
-        while more:
-            dev = writer.begin_page(mediabox)
-            more, _ = story.place(where)
-            story.draw(dev, None)
-            writer.end_page()
+        dev = writer.begin_page(mediabox)
+        story.place(where)
+        story.draw(dev, None)
+        writer.end_page()
         writer.close()
         out_path.write_bytes(bio.getvalue())
 

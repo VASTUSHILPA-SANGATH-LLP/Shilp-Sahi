@@ -1,0 +1,1208 @@
+{
+  "version": "2026.1",
+  "part": "PART F FIRE AND LIFE SAFETY",
+  "code": "NBCS 2026 (SP 7)",
+  "coverage_summary": {
+    "auto_model": 12,
+    "architect_input": 40,
+    "unmeasurable_geometry": 14,
+    "not_checkable_process_or_material": 360,
+    "note": "Comprehensive Part F + Annex D coverage: exit doors, exit capacities (Tables 2 & 3), travel distance & common path (Table 4), dead ends, staircases, landings, headroom, handrails, external stairs, exit ramps, compartmentation (Table 6), fire doors, shafts/ducts, basements, refuge areas (D-4.2), and static fire water tanks (Tables 7A/7K/7M)."
+  },
+  "rules": [
+    {
+      "id": "NBC_F_4_4_2_4_1_EXIT_DOOR_WIDTH",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.1(b)",
+      "page": 2774,
+      "title": "Minimum exit doorway clear width (>= 1.0 m; >= 2.0 m for Assembly)",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Egress & Exits",
+      "applies_when": {
+        "occupancies_not": [
+          "Assembly"
+        ]
+      },
+      "parameter": "exit_door_min_width_m",
+      "comparator": ">=",
+      "threshold": 1.0,
+      "unit": "m",
+      "fix_message": "Widen all exterior/fire exit doorways to at least 1.0 m (1000 mm) clear width.",
+      "missing_data_message": "No exterior exit door width found; model exterior doors on Ground Floor or enter exit_door_min_width_m.",
+      "source_text_snippet": "No exit doorway should be less than 1 000 mm in width. Door width in exits should also meet requirement of level components given in Table 3 except assembly buildings, where door width should be not less than 2 000 mm."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_1_EXIT_DOOR_WIDTH_ASSEMBLY",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.1(b)",
+      "page": 2774,
+      "title": "Minimum exit doorway clear width for Assembly buildings (>= 2.0 m)",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Egress & Exits",
+      "applies_when": {
+        "occupancies": [
+          "Assembly"
+        ]
+      },
+      "parameter": "exit_door_min_width_m",
+      "comparator": ">=",
+      "threshold": 2.0,
+      "unit": "m",
+      "fix_message": "Widen all exit doorways in Assembly buildings to at least 2.0 m (2000 mm) clear width.",
+      "missing_data_message": "Provide exit doorway minimum clear width in m (exit_door_min_width_m).",
+      "source_text_snippet": "...except assembly buildings, where door width should be not less than 2 000 mm (see Fig. 12)."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_1_EXIT_DOOR_HEIGHT",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.1(b) & 4.2.11",
+      "page": 2774,
+      "title": "Minimum fire exit doorway clear height (>= 2.0 m)",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Egress & Exits",
+      "applies_when": {},
+      "parameter": "exit_door_min_height_m",
+      "comparator": ">=",
+      "threshold": 2.0,
+      "unit": "m",
+      "fix_message": "Increase all exit doorway heights to at least 2.0 m (2000 mm) clear opening height.",
+      "missing_data_message": "Provide minimum exit doorway clear height in m (exit_door_min_height_m).",
+      "source_text_snippet": "Doorways should be not less than 2 000 mm in height. (4.2.11: However, the height of fire exit door should be at least 2.0 m.)"
+    },
+    {
+      "id": "NBC_F_4_2_9_EXIT_DOOR_SWING",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.2.9",
+      "page": 2766,
+      "title": "Fire exit doors swing outward in direction of exit (non-sliding/non-overhead)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Egress & Exits",
+      "applies_when": {},
+      "parameter": "exit_door_swing_outward",
+      "comparator": "==",
+      "threshold": 1,
+      "unit": "bool",
+      "fix_message": "Ensure all fire exit doors swing in the direction of exit travel and replace any sliding or overhead doors on exits.",
+      "missing_data_message": "Confirm whether fire exit doors swing outward and are hinged (exit_door_swing_outward: 1=Yes, 0=No).",
+      "source_text_snippet": "Doors in fire exits should open in the direction of exit... Over-head or sliding doors should not be installed."
+    },
+    {
+      "id": "NBC_F_4_2_11_EXIT_PASSAGE_HEADROOM",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.2.11",
+      "page": 2767,
+      "title": "Fire exits and exit passageways minimum clear ceiling height (>= 2.4 m)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Egress & Exits",
+      "applies_when": {},
+      "parameter": "exit_passage_clear_height_m",
+      "comparator": ">=",
+      "threshold": 2.4,
+      "unit": "m",
+      "fix_message": "Maintain at least 2.4 m clear ceiling height throughout all fire exits and exit passageways.",
+      "missing_data_message": "Enter clear ceiling height of fire exits / exit passageways in m (exit_passage_clear_height_m).",
+      "source_text_snippet": "Unless otherwise specified, all the fire exits and exit passageways to exit discharge should have a clear ceiling height of at least 2.4 m."
+    },
+    {
+      "id": "NBC_F_4_4_2_1_EXIT_COUNT_MIN_2",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.1, 6.1.1.1(d) & 6.5.1",
+      "page": 2771,
+      "title": "Minimum 2 independent fire exits (high-rise, Business, or floor area >= 500 sqm)",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Egress & Exits",
+      "applies_when": {
+        "requires_two_exits": true
+      },
+      "parameter": "exit_count",
+      "comparator": ">=",
+      "threshold": 2,
+      "unit": "count",
+      "fix_message": "Provide at least 2 remote, independent exterior fire exits on the discharge floor.",
+      "missing_data_message": "Provide ground-floor exterior exit door count (exit_count).",
+      "source_text_snippet": "6.5.1: In all business buildings... minimum two exits should be provided. 6.1.1.1(d): floor area of 500 m2 on any one or more floors should have access to minimum two separate means of exits. 6.1: All high rises (>15 m) should have a minimum of two staircases/exits."
+    },
+    {
+      "id": "NBC_F_4_4_2_1_EXIT_COUNT_LOWRISE_SMALL",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.1",
+      "page": 2771,
+      "title": "Minimum exterior exit provision for low-rise small buildings (>= 1 exit)",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Egress & Exits",
+      "applies_when": {
+        "requires_two_exits": false
+      },
+      "parameter": "exit_count",
+      "comparator": ">=",
+      "threshold": 1,
+      "unit": "count",
+      "fix_message": "Provide at least 1 unobstructed exterior exit doorway (>= 1.0 m wide) leading outside the building footprint.",
+      "missing_data_message": "Provide ground-floor exterior exit door count (exit_count).",
+      "source_text_snippet": "The minimum required number of exits in a building should be determined based on occupant load (Table 2) and width required per person (Table 3)."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_2_CORRIDOR_WIDTH",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.2(a)",
+      "page": 2777,
+      "title": "Minimum exit corridor clear width (>= Table 3 capacity width, min 1.0 m)",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Egress & Exits",
+      "applies_when": {
+        "occupancies_not": [
+          "Assembly",
+          "Mercantile"
+        ]
+      },
+      "parameter": "corridor_width_m",
+      "comparator": ">=",
+      "table_lookup": {
+        "table_file": "part_f_table_3_capacity_factors.json",
+        "mode": "corridor_capacity_width_m",
+        "min_floor_m": 1.0
+      },
+      "unit": "m",
+      "fix_message": "Widen exit access corridors to at least the Table 3 occupant capacity width (and not less than 1.0 m exit doorway width).",
+      "missing_data_message": "Place a Corridor Zone / 2D Text in Archicad or enter corridor_width_m.",
+      "source_text_snippet": "Corridors and passageways should be of width not less than the calculated aggregate width of exit doorways leading from them in the direction of travel to the exit (see Table 3 and Table 4)."
+    },
+    {
+      "id": "NBC_F_6_4_2_2_CORRIDOR_WIDTH_MALL_ASM",
+      "part": "PART F",
+      "section": "6 Specific Occupancy Requirements",
+      "clause": "6.4.2.2(c)",
+      "page": 2846,
+      "title": "Minimum exit passageway clear width for Assembly / Mercantile (>= 2.0 m)",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Egress & Exits",
+      "applies_when": {
+        "occupancies": [
+          "Assembly",
+          "Mercantile"
+        ]
+      },
+      "parameter": "corridor_width_m",
+      "comparator": ">=",
+      "threshold": 2.0,
+      "unit": "m",
+      "fix_message": "Widen exit passageways in Assembly / Mercantile buildings to at least 2.0 m clear width.",
+      "missing_data_message": "Enter exit passageway / corridor clear width in m (corridor_width_m).",
+      "source_text_snippet": "6.4.2.2(c): The minimum width of an exit passageway should be 2.0 m."
+    },
+    {
+      "id": "NBC_F_4_4_2_2_TRAVEL_DISTANCE",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.2(a)",
+      "page": 2772,
+      "title": "Maximum travel distance to nearest fire exit (Table 4)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "Egress & Exits",
+      "applies_when": {},
+      "parameter": "max_travel_distance_m",
+      "comparator": "<=",
+      "table_lookup": {
+        "table_file": "part_f_table_4_travel_distance.json",
+        "mode": "max_travel_distance_m"
+      },
+      "unit": "m",
+      "fix_message": "Add another fire exit or relocate exit stairs so travel distance from the most remote point does not exceed Table 4.",
+      "missing_data_message": "Enter maximum travel distance to nearest fire exit in m (max_travel_distance_m).",
+      "source_text_snippet": "Fire exits should be so located that the travel distance on the floor should not exceed the distance given in Table 4 (p. 2775-2776)."
+    },
+    {
+      "id": "NBC_F_4_4_2_2_DEAD_END_CORRIDOR",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.2(c)",
+      "page": 2772,
+      "title": "Maximum dead-end corridor length (<= 6 m Edu/Inst/Asm; <= 15 m others)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "Egress & Exits",
+      "applies_when": {},
+      "parameter": "dead_end_length_m",
+      "comparator": "<=",
+      "table_lookup": {
+        "mode": "dead_end_corridor_m"
+      },
+      "unit": "m",
+      "fix_message": "Eliminate or shorten dead-end corridors to <= 6.0 m (Educational, Institutional, Assembly) or <= 15.0 m (other occupancies).",
+      "missing_data_message": "Enter maximum dead-end corridor length in m (dead_end_length_m; enter 0 if no dead-end corridors).",
+      "source_text_snippet": "The dead-end corridor length in exit access should not exceed 6 m for educational, institutional and assembly occupancies. For other occupancies, the same should not exceed 15 m (see Fig. 9)."
+    },
+    {
+      "id": "NBC_F_TABLE4_NOTE1_COMMON_PATH",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "Table 4 Note 1, 6.3.2(a) & 6.4.2.2(b)",
+      "page": 2776,
+      "title": "Maximum common path of travel (<= 50% of Table 4 travel distance; <= 30 m Inst/Asm)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Egress & Exits",
+      "applies_when": {},
+      "parameter": "common_path_length_m",
+      "comparator": "<=",
+      "table_lookup": {
+        "table_file": "part_f_table_4_travel_distance.json",
+        "mode": "common_path_m"
+      },
+      "unit": "m",
+      "fix_message": "Provide two independent egress directions earlier so common path of travel stays within 50% of Table 4 travel distance (max 30 m in Institutional/Malls).",
+      "missing_data_message": "Enter maximum common path of travel in m (common_path_length_m).",
+      "source_text_snippet": "Table 4 Note 1: The common path of travel should be not more than 50 percent of the above distances. (6.3.2(a) & 6.4.2.2(b): common path up to 30 m.)"
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_1_STAIR_COUNT_HIGHRISE",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.3.1 & 6.1",
+      "page": 2777,
+      "title": "Minimum 2 staircases for high-rise (> 15 m) buildings",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "min_height_gt_m": 15.0
+      },
+      "parameter": "stair_count",
+      "comparator": ">=",
+      "threshold": 2,
+      "unit": "count",
+      "fix_message": "Provide at least 2 independent enclosed exit staircases for buildings exceeding 15 m height.",
+      "missing_data_message": "Model Stair elements in Archicad or enter stair_count.",
+      "source_text_snippet": "All high rises and special buildings, as mentioned in 1.2, should have a minimum of two staircases."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_1_STAIR_COUNT_MULTISTOREY",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.3.1",
+      "page": 2777,
+      "title": "Minimum staircase provision for multi-storey low-rise buildings (>= 1)",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "min_storeys": 2,
+        "max_height_m": 15.0
+      },
+      "parameter": "stair_count",
+      "comparator": ">=",
+      "threshold": 1,
+      "unit": "count",
+      "fix_message": "Provide at least 1 continuous exit staircase connecting upper floors to the level of exit discharge.",
+      "missing_data_message": "Model Stair elements in Archicad or enter stair_count.",
+      "source_text_snippet": "All exit staircases should discharge, at the level of exit discharge, to the exit discharge."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_2_STAIR_WIDTH_BY_OCC",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.3.2(e)",
+      "page": 2778,
+      "title": "Minimum internal staircase clear width by occupancy (1.25 m Res; 1.50 m Edu/Bus/Merc; 2.00 m Inst/Asm)",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "has_stairs": true
+      },
+      "parameter": "staircase_width_m",
+      "comparator": ">=",
+      "table_lookup": {
+        "mode": "stair_min_width_by_occupancy_m"
+      },
+      "unit": "m",
+      "fix_message": "Widen internal staircases to meet cl. 4.4.2.4.3.2(e): 1.25 m (Residential A-I..A-III), 1.50 m (Hotel/Educational/Business/Mercantile/Industrial), or 2.00 m (Institutional/Assembly).",
+      "missing_data_message": "Provide internal staircase clear width in m (staircase_width_m).",
+      "source_text_snippet": "e) Minimum width should be provided for staircases: Residential (one/two family): 1.00 m; Residential (A-I, A-II, A-III): 1.25 m; Hotel (A-IV, A-V): 1.50 m; Assembly: 2.00 m; Educational: 1.50 m; Institutional: 2.00 m; All other buildings: 1.50 m."
+    },
+    {
+      "id": "NBC_F_4_4_2_3_STAIR_CAPACITY_WIDTH",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.3(c)",
+      "page": 2772,
+      "title": "Staircase width sufficient for floor occupant load (Tables 2 & 3)",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "has_stairs": true
+      },
+      "parameter": "staircase_width_m",
+      "comparator": ">=",
+      "table_lookup": {
+        "table_file": "part_f_table_3_capacity_factors.json",
+        "mode": "per_stair_capacity_width_m"
+      },
+      "unit": "m",
+      "fix_message": "Increase staircase width or add another staircase so aggregate stair width meets Table 3 mm/person capacity for the floor population.",
+      "missing_data_message": "Provide staircase_width_m, stair_count, and floor area or population.",
+      "source_text_snippet": "Width per person for stairways, and level components and ramps are to be determined using the capacity factors in accordance with Table 3."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_2_STAIR_LANDING_WIDTH",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.2.13 & 4.4.2.4.3.2(e)",
+      "page": 2768,
+      "title": "Minimum staircase landing clear width (>= required stair width)",
+      "severity": "Major",
+      "data_source": "model",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "has_stairs": true
+      },
+      "parameter": "stair_landing_width_m",
+      "comparator": ">=",
+      "table_lookup": {
+        "mode": "stair_min_width_by_occupancy_m"
+      },
+      "unit": "m",
+      "fix_message": "Widen staircase landings so egress width is not reduced below the required staircase width.",
+      "missing_data_message": "Enter minimum staircase landing clear width in m (stair_landing_width_m).",
+      "source_text_snippet": "4.2.13: The capacity of the means of egress required from any storey of the building should not be reduced along the path of egress travel."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_2_STAIR_HEADROOM",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.3.2(h)(1)",
+      "page": 2778,
+      "title": "Minimum clear headroom under staircase and landings (>= 2.2 m)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "has_stairs": true
+      },
+      "parameter": "stair_headroom_m",
+      "comparator": ">=",
+      "threshold": 2.2,
+      "unit": "m",
+      "fix_message": "Adjust stair soffit/landing beams so clear vertical headroom under stairs and landings is at least 2.2 m.",
+      "missing_data_message": "Enter minimum clear headroom under stairs/landings in m (stair_headroom_m).",
+      "source_text_snippet": "h)(1) The minimum headroom in a passage under the landing of a staircase and under the staircase should be 2.2 m."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_2_STAIR_FIRE_RATING",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.3.2(a) & 3.4.1",
+      "page": 2778,
+      "title": "Internal staircase construction & enclosure fire rating (>= 120 min)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "has_stairs": true,
+        "min_storeys": 2
+      },
+      "parameter": "stair_fire_rating_min",
+      "comparator": ">=",
+      "threshold": 120,
+      "unit": "min",
+      "fix_message": "Construct internal staircases and enclosure walls of non-combustible materials with >= 120 min fire resistance rating.",
+      "missing_data_message": "Enter internal staircase fire resistance rating in minutes (stair_fire_rating_min).",
+      "source_text_snippet": "a) Internal stairs should be constructed of non-combustible materials throughout, and should have fire resistant rating of minimum 120 min."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_4_HANDRAIL_HEIGHT",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.3.4(h) & 4.4.2.4.3.5(k)",
+      "page": 2779,
+      "title": "Stair and ramp handrail height range (1.00 m to 1.20 m)",
+      "severity": "Major",
+      "data_source": "model",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "has_stairs": true
+      },
+      "parameter": "handrail_height_m",
+      "comparator": "between",
+      "threshold": [
+        1.0,
+        1.2
+      ],
+      "unit": "m",
+      "fix_message": "Set staircase/ramp handrail height between 1.00 m (1000 mm) and 1.20 m (1200 mm) with baluster gap <= 150 mm.",
+      "missing_data_message": "Model Railing elements in Archicad or enter handrail_height_m.",
+      "source_text_snippet": "h) Handrails, to be provided on both sides, should be of a height not less than 1 000 mm and not exceeding 1 200 mm."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_4_EXT_STAIR_WIDTH",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.3.4(g)",
+      "page": 2779,
+      "title": "External fire staircase minimum clear flight width (>= 1.50 m)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "has_external_stair": true
+      },
+      "parameter": "external_stair_width_m",
+      "comparator": ">=",
+      "threshold": 1.5,
+      "unit": "m",
+      "fix_message": "Widen external fire staircase straight flights to at least 1.50 m (1500 mm) with inclination <= 45 deg.",
+      "missing_data_message": "Enter external fire staircase clear width in m (external_stair_width_m).",
+      "source_text_snippet": "g) External stairs should have straight flight not less than 1 500 mm wide."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_4_EXT_STAIR_SEPARATION",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.3.4(d)",
+      "page": 2779,
+      "title": "External staircase distance from unprotected wall openings (>= 3.0 m)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "has_external_stair": true
+      },
+      "parameter": "external_stair_opening_sep_m",
+      "comparator": ">=",
+      "threshold": 3.0,
+      "unit": "m",
+      "fix_message": "Maintain >= 3.0 m separation from external stair to facade openings, or protect openings within 3.0 m with >= 60 min fire-rated assemblies.",
+      "missing_data_message": "Enter distance from external stair to nearest unprotected window/opening in m (external_stair_opening_sep_m).",
+      "source_text_snippet": "If such openings exists within 3 m from an external staircase, they should be protected with fire rated doors/window assemblies with rating of at least 60 min (see Fig. 14)."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_5_EXIT_RAMP_SLOPE",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.3.5(b)",
+      "page": 2779,
+      "title": "Exit ramp maximum slope (<= 8.0% / 1 in 12)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "has_exit_ramp": true
+      },
+      "parameter": "exit_ramp_max_slope_pct",
+      "comparator": "<=",
+      "threshold": 8.33,
+      "unit": "%",
+      "fix_message": "Reduce egress ramp gradient so slope does not exceed 1 in 12 (8.33% / 8 percent).",
+      "missing_data_message": "Enter exit ramp maximum slope in % (exit_ramp_max_slope_pct).",
+      "source_text_snippet": "b) The slope of a ramp should not exceed 1 in 12 (8 percent)... NOTE — Above requirements are not applicable to basement car parking ramps."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_5_RAMP_LANDING",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.3.5(d),(h)",
+      "page": 2779,
+      "title": "Exit ramp minimum landing length (>= 1.50 m)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "has_exit_ramp": true
+      },
+      "parameter": "ramp_landing_length_m",
+      "comparator": ">=",
+      "threshold": 1.5,
+      "unit": "m",
+      "fix_message": "Provide >= 1.50 m x 1.50 m landings at top, bottom, doors, and direction changes on exit ramps.",
+      "missing_data_message": "Enter exit ramp landing length in m (ramp_landing_length_m).",
+      "source_text_snippet": "d) Any changes in travel direction in ramp should be preceded by landings of minimum 1.5 m x 1.5 m size; h) Every landing should be not less than 1 500 mm long in the direction of travel."
+    },
+    {
+      "id": "NBC_F_4_5_3_COMPARTMENT_AREA",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.5.3",
+      "page": 2784,
+      "title": "Maximum floor fire compartment area (Table 6)",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Fire Protection",
+      "applies_when": {
+        "table_6_applies": true
+      },
+      "parameter": "max_compartment_area_sqm",
+      "comparator": "<=",
+      "table_lookup": {
+        "table_file": "part_f_table_6_compartmentation.json",
+        "mode": "max_compartment_area_sqm"
+      },
+      "unit": "sqm",
+      "fix_message": "Subdivide floor plate with 120 min fire barriers and fire doors so no compartment exceeds Table 6 area limits.",
+      "missing_data_message": "Enter maximum fire compartment area on any floor in sqm (max_compartment_area_sqm).",
+      "source_text_snippet": "Floor(s) should be compartmented with area as given in Table 6 (p. 2784-2786)."
+    },
+    {
+      "id": "NBC_F_4_2_7_STAIR_LOBBY_FIRE_DOOR_RATING",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.2.7 & 4.4.2.4.3.2(h)(2)",
+      "page": 2766,
+      "title": "Exit stairwell and pressurized lift lobby fire door rating (>= 120 min)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "Fire Protection",
+      "applies_when": {
+        "min_height_gt_m": 15.0
+      },
+      "parameter": "stair_fire_door_rating_min",
+      "comparator": ">=",
+      "threshold": 120,
+      "unit": "min",
+      "fix_message": "Install certified 120 min fire doors (with >= 30 min insulation) at entrances to enclosed exit stairwells and pressurized lift lobbies.",
+      "missing_data_message": "Enter stairwell / lift lobby fire door rating in minutes (stair_fire_door_rating_min).",
+      "source_text_snippet": "For non-naturally ventilated areas (that is, pressurized areas), fire doors with 120 min fire resistance rating should be provided and particularly at the entrance to lift lobby and stair well. (4.4.2.4.3.2(h)(2): Access to fire exit staircase should be through a fire door of a minimum 120 min fire resistance rating.)"
+    },
+    {
+      "id": "NBC_F_4_6_1_CORRIDOR_FIRE_DOOR_RATING",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.6.1",
+      "page": 2786,
+      "title": "Sleeping / patient exit access corridor self-closing fire door rating (>= 30 min)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Fire Protection",
+      "applies_when": {
+        "occupancies": [
+          "Institutional"
+        ]
+      },
+      "parameter": "corridor_fire_door_rating_min",
+      "comparator": ">=",
+      "threshold": 30,
+      "unit": "min",
+      "fix_message": "Provide 60 min fire-resistant corridor walls with >= 30 min self-closing fire doors for patient/sleeping rooms.",
+      "missing_data_message": "Enter room-to-corridor fire door rating in minutes (corridor_fire_door_rating_min).",
+      "source_text_snippet": "Exit access corridors of guest rooms and indoor patient department/areas having patients lacking self-preservation and for sleeping accommodations... should be provided with 60 min fire resistant wall and 30 min self-closing fire doors."
+    },
+    {
+      "id": "NBC_F_3_5_4_4_SERVICE_SHAFT_FIRE_RATING",
+      "part": "PART F",
+      "section": "3 Fire Prevention",
+      "clause": "3.5.4.4",
+      "page": 2756,
+      "title": "Service ducts/shafts enclosure and inspection door fire rating (>= 120 min)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "Fire Protection",
+      "applies_when": {
+        "min_storeys": 2
+      },
+      "parameter": "service_shaft_fire_rating_min",
+      "comparator": ">=",
+      "threshold": 120,
+      "unit": "min",
+      "fix_message": "Enclose vertical service ducts/shafts in >= 120 min fire-resistant walls with >= 120 min (30 min insulation) inspection doors and floor fire-stops.",
+      "missing_data_message": "Enter service duct/shaft enclosure & inspection door fire rating in minutes (service_shaft_fire_rating_min).",
+      "source_text_snippet": "Openings in walls or floors which are necessary to be provided to allow passages of all building services... should be protected by enclosure in the form of ducts/shafts having a fire resistance not less than 120 min. The inspection door for electrical shafts/ducts should be not less than 120 min, with 30 min insulation."
+    },
+    {
+      "id": "NBC_F_3_5_7_3_4_DUCTWORK_FIRE_RATING",
+      "part": "PART F",
+      "section": "3 Fire Prevention",
+      "clause": "3.5.7.3.4",
+      "page": 2763,
+      "title": "HVAC / service ductwork minimum fire resistance rating within compartment (>= 30 min)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Fire Protection",
+      "applies_when": {
+        "occupancies_not": [
+          "Residential"
+        ]
+      },
+      "parameter": "duct_fire_rating_min",
+      "comparator": ">=",
+      "threshold": 30,
+      "unit": "min",
+      "fix_message": "Use ductwork with >= 30 min fire resistance rating within compartments (and >= 120 min or fire dampers where crossing compartments).",
+      "missing_data_message": "Enter HVAC/service ductwork fire rating in minutes (duct_fire_rating_min).",
+      "source_text_snippet": "The ducting within compartment would require minimum fire resistance rating of 30 min... If such duct crosses adjacent compartment/floor and not having fire dampers... it would require fire resistance duct work rating of 120 min."
+    },
+    {
+      "id": "NBC_F_4_2_19_2_BASEMENT_EXITS",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.2.19.2",
+      "page": 2768,
+      "title": "Minimum independent fire exits from basement (>= 2)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "Basement",
+      "applies_when": {
+        "min_basements": 1
+      },
+      "parameter": "basement_exit_count",
+      "comparator": ">=",
+      "threshold": 2,
+      "unit": "count",
+      "fix_message": "Provide at least 2 independent enclosed basement fire exits discharging to ground level.",
+      "missing_data_message": "Enter number of independent fire exits serving the basement (basement_exit_count).",
+      "source_text_snippet": "The fire exits in a basement should be sufficient to provide for the capacity of the basement occupancy as determined in accordance with 4.4.2.1. In no case should there be fewer than two independent basement exits."
+    },
+    {
+      "id": "NBC_F_4_2_19_5_BASEMENT_CLEAR_HEIGHT",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.2.19.5",
+      "page": 2769,
+      "title": "Basement minimum clear ceiling height (>= 3.4 m)",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Basement",
+      "applies_when": {
+        "min_basements": 1
+      },
+      "parameter": "basement_clear_height_m",
+      "comparator": ">=",
+      "threshold": 3.4,
+      "unit": "m",
+      "fix_message": "Increase basement floor-to-ceiling clear height to at least 3.4 m for smoke extraction and firefighting visibility.",
+      "missing_data_message": "Enter basement minimum clear ceiling height in m (basement_clear_height_m).",
+      "source_text_snippet": "Basements should have a minimum clear height of 3.4 m towards effective performance in the event of fire/smoke."
+    },
+    {
+      "id": "NBC_F_4_2_19_4_BASEMENT_FIRE_DOOR",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.2.19.4",
+      "page": 2769,
+      "title": "Car-parking basement approach fire door rating (>= 120 min)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "Basement",
+      "applies_when": {
+        "min_basements": 1
+      },
+      "parameter": "basement_fire_door_rating_min",
+      "comparator": ">=",
+      "threshold": 120,
+      "unit": "min",
+      "fix_message": "Protect all door openings connecting upper occupancies to basement car parking with 120 min fire doors.",
+      "missing_data_message": "Enter fire resistance rating (min) of doors leading to the basement (basement_fire_door_rating_min).",
+      "source_text_snippet": "Where a basement is used for car parking and also there is direct approach from any occupancy above to the basement, door openings leading to the basement should be protected with fire doors with 120 min fire resistance rating."
+    },
+    {
+      "id": "NBC_F_4_6_2_BASEMENT_SMOKE_VENT",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.6.2(b)",
+      "page": 2787,
+      "title": "Basement smoke ventilation area (>= 2.5% of floor area, or 12 ACPH mechanical)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Basement",
+      "applies_when": {
+        "min_basements": 1
+      },
+      "parameter": "basement_vent_area_pct",
+      "comparator": ">=",
+      "threshold": 2.5,
+      "unit": "%",
+      "fix_message": "Provide perimeter smoke vents >= 2.5% of basement floor area or a fire-rated 12 ACPH mechanical smoke extraction system.",
+      "missing_data_message": "Enter basement natural smoke vent % of floor area (enter 2.5 if 12 ACPH fire-rated mechanical smoke exhaust is provided).",
+      "source_text_snippet": "b) Vents with cross-sectional area (aggregate) not less than 2.5 percent of the floor area spread evenly round the perimeter of the basement should be provided... Alternatively, a system of mechanical ventilation system may be provided (12 ACPH)."
+    },
+    {
+      "id": "NBC_F_D_4_2_REFUGE_AREA",
+      "part": "PART F",
+      "section": "Annex D High Rise Buildings",
+      "clause": "D-4.2(c)",
+      "page": 2873,
+      "title": "Refuge area provision for buildings > 24 m height (>= 15 sqm or 0.3 sqm/person for 2 floors)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "High-Rise & Lifts",
+      "applies_when": {
+        "min_height_gt_m": 24.0
+      },
+      "parameter": "refuge_area_sqm",
+      "comparator": ">=",
+      "table_lookup": {
+        "table_file": "part_f_table_2_occupant_load.json",
+        "mode": "refuge_area_sqm"
+      },
+      "unit": "sqm",
+      "fix_message": "Provide refuge area >= max(15 sqm, 0.3 sqm/person for 2 consecutive floors + 0.9 sqm wheelchair space per 200 occupants) in buildings > 24 m.",
+      "missing_data_message": "Enter provided refuge area per refuge level in sqm (refuge_area_sqm).",
+      "source_text_snippet": "Alternate to refuge spaces, refuge areas should be provided in buildings of height more than 24 m... considering area of 0.3 m2 per person for two consecutive floors plus 0.9 m2 wheelchair space per 200 occupants, or a minimum of 15 m2, whichever is higher."
+    },
+    {
+      "id": "NBC_F_5_1_2_1_FIRE_WATER_TANK",
+      "part": "PART F",
+      "section": "5 Fire Protection",
+      "clause": "5.1.2.1 & 5.1.1(a)",
+      "page": 2823,
+      "title": "Static firefighting water storage tank capacity (Tables 7A, 7K & 7M)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "Fire Protection",
+      "applies_when": {
+        "requires_fire_water_tank": true
+      },
+      "parameter": "fire_water_tank_litres",
+      "comparator": ">=",
+      "table_lookup": {
+        "table_file": "part_f_table_7k_7m_fire_water_base.json",
+        "mode": "fire_water_tank_litres"
+      },
+      "unit": "litres",
+      "fix_message": "Increase underground/terrace static firefighting water tank capacity to satisfy Tables 7A-7J and base flow*duration in Tables 7K/7M.",
+      "missing_data_message": "Enter static firefighting water storage tank capacity in litres (fire_water_tank_litres).",
+      "source_text_snippet": "The effective capacity of the reservoir... for various types of occupancies should be as indicated in Table 7A to Table 7J (with base calculations in Table 7K and Table 7M)."
+    },
+    {
+      "id": "NBC_F_6_4_1_2_MIXED_MALL_HEIGHT_CAP",
+      "part": "PART F",
+      "section": "6 Specific Occupancy Requirements",
+      "clause": "6.4.1.2",
+      "page": 2844,
+      "title": "Mixed-use Assembly / Mercantile (mall) occupancy height limit (<= 30.0 m)",
+      "severity": "Major",
+      "data_source": "model",
+      "input_group": "Building Geometry",
+      "applies_when": {
+        "occupancies": [
+          "Assembly",
+          "Mercantile"
+        ]
+      },
+      "parameter": "building_height_m",
+      "comparator": "<=",
+      "threshold": 30.0,
+      "unit": "m",
+      "fix_message": "Limit mixed-use Assembly/Mercantile portion height to 30.0 m (occupancies above 30 m must be Business/Residential with 240 min separation and independent exits).",
+      "missing_data_message": "Provide building height in m (building_height_m).",
+      "source_text_snippet": "Buildings provided with multiple services/facilities like shopping, cinema theatres, multiplexes, restaurants/food court as part of mixed use assembly/mercantile occupancy should preferably limit the height of the assembly/mercantile occupancy portion of the buildings to 30 m."
+    },
+    {
+      "id": "NBC_F_3_5_4_2_FIRE_WALL_DOOR_AREA",
+      "part": "PART F",
+      "section": "3 Fire Prevention",
+      "clause": "3.5.4.2",
+      "page": 2755,
+      "title": "Fire-resistant wall doorway maximum opening area (<= 5.6 sqm)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Fire Protection",
+      "applies_when": {
+        "table_6_applies": true
+      },
+      "parameter": "fire_wall_door_max_area_sqm",
+      "comparator": "<=",
+      "threshold": 5.6,
+      "unit": "sqm",
+      "fix_message": "Limit doorways in fire-resistant compartment walls (Types 1-3) to <= 5.6 sqm area and <= 2.75 m width/height with 120 min fire doors.",
+      "missing_data_message": "Enter max doorway area in fire-resistant walls in sqm (fire_wall_door_max_area_sqm).",
+      "source_text_snippet": "For Types 1 to 3 constructions, a doorway or opening in a fire resistant wall on any floor should be limited to 5.6 m2 in area with a maximum height/width of 2.75 m. Every wall opening should be protected with fire-resisting doors, having the fire rating of not less than 120 min."
+    },
+    {
+      "id": "NBC_F_3_5_5_3_1_SUBSTATION_SEPARATION",
+      "part": "PART F",
+      "section": "3 Fire Prevention",
+      "clause": "3.5.5.3.1",
+      "page": 2758,
+      "title": "Oil-filled substation / utility building distance from adjoining building (>= 6.0 m)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "Fire Protection",
+      "applies_when": {
+        "has_substation": true
+      },
+      "parameter": "substation_separation_m",
+      "comparator": ">=",
+      "threshold": 6.0,
+      "unit": "m",
+      "fix_message": "Locate oil-filled substation/utility building at least 6.0 m away from adjoining buildings.",
+      "missing_data_message": "Enter distance from oil-filled substation to nearest building in m (substation_separation_m).",
+      "source_text_snippet": "Such substation/utility building should be at least 6 m away (or as per local requirements/actual width of fire driveway) from the adjoining building(s)."
+    },
+    {
+      "id": "NBC_F_3_5_6_4_EXIT_SIGN_MAX_SPACING",
+      "part": "PART F",
+      "section": "3 Fire Prevention",
+      "clause": "3.5.6.4",
+      "page": 2762,
+      "title": "Maximum distance from any exit access point to visible exit directional sign (<= 30 m)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Egress & Exits",
+      "applies_when": {},
+      "parameter": "exit_sign_max_spacing_m",
+      "comparator": "<=",
+      "threshold": 30.0,
+      "unit": "m",
+      "fix_message": "Place illuminated exit directional signs so no point in exit access is > 30 m from a visible exit sign and at all turns.",
+      "missing_data_message": "Enter max distance to nearest visible exit sign in m (exit_sign_max_spacing_m).",
+      "source_text_snippet": "Exit signs should be provided such that no point in an exit access is more than 30 m from a visible exit directional sign."
+    },
+    {
+      "id": "NBC_F_4_2_15_TURNSTILE_BYPASS_DIST",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.2.15",
+      "page": 2768,
+      "title": "Alternative hinged exit door within 3.0 m of turnstiles / access-control gates",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Egress & Exits",
+      "applies_when": {
+        "has_turnstiles": true
+      },
+      "parameter": "turnstile_bypass_door_dist_m",
+      "comparator": "<=",
+      "threshold": 3.0,
+      "unit": "m",
+      "fix_message": "Provide an unobstructed alternative exit doorway within 3.0 m of every turnstile or one-way access gate.",
+      "missing_data_message": "Enter distance from turnstile to nearest alternative exit door in m (turnstile_bypass_door_dist_m).",
+      "source_text_snippet": "Alternative door openings of required exit width should be available within 3 m of such devices, if installed."
+    },
+    {
+      "id": "NBC_F_4_2_18_EXIT_WALKWAY_SLOPE",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.2.18(b)",
+      "page": 2768,
+      "title": "Exit access walking surface maximum longitudinal slope (<= 5.0% / 1 in 20)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Egress & Exits",
+      "applies_when": {},
+      "parameter": "exit_walkway_slope_pct",
+      "comparator": "<=",
+      "threshold": 5.0,
+      "unit": "%",
+      "fix_message": "Keep exit access walkway longitudinal slope <= 1 in 20 (5%) and cross slope <= 1 in 48, or meet ramp requirements.",
+      "missing_data_message": "Enter max longitudinal slope of exit access walking surfaces in % (exit_walkway_slope_pct; 0 if level).",
+      "source_text_snippet": "b) The slope of walking surface in the direction of travel should not exceed 1 in 20 unless the ramp requirements are met (see 4.4.2.4.3.5)."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_2_HANDRAIL_PROJECTION",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.3.2(f),(g)",
+      "page": 2778,
+      "title": "Staircase handrail projection into clear width (<= 90 mm)",
+      "severity": "Minor",
+      "data_source": "input",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "has_stairs": true
+      },
+      "parameter": "handrail_projection_mm",
+      "comparator": "<=",
+      "threshold": 90.0,
+      "unit": "mm",
+      "fix_message": "Keep handrail projection into staircase clear width <= 90 mm (and provide handrails on both sides if width >= 1500 mm).",
+      "missing_data_message": "Enter handrail projection into stair width in mm (handrail_projection_mm).",
+      "source_text_snippet": "f) A handrail should be provided on one side of the staircase of width less than 1 500 mm, and on both sides of the staircase of width 1 500 mm and more. The projection of handrail(s) in the staircase width should not be more than 90 mm."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_4_EXT_STAIR_ANGLE",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.3.4(f)",
+      "page": 2779,
+      "title": "External staircase maximum inclination angle (<= 45 deg)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "has_external_stair": true
+      },
+      "parameter": "external_stair_angle_deg",
+      "comparator": "<=",
+      "threshold": 45.0,
+      "unit": "deg",
+      "fix_message": "Reduce external staircase pitch to <= 45 degrees from horizontal.",
+      "missing_data_message": "Enter external staircase angle from horizontal in degrees (external_stair_angle_deg).",
+      "source_text_snippet": "f) No external staircase, should be inclined at an angle greater than 45 deg from the horizontal."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_4_BALUSTER_GAP",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.3.4(h)",
+      "page": 2779,
+      "title": "Staircase / ramp railing maximum clear baluster gap (<= 150 mm)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "has_stairs": true
+      },
+      "parameter": "baluster_max_gap_mm",
+      "comparator": "<=",
+      "threshold": 150.0,
+      "unit": "mm",
+      "fix_message": "Space balustrade verticals so clear gap does not exceed 150 mm.",
+      "missing_data_message": "Enter maximum clear gap between stair/ramp balusters in mm (baluster_max_gap_mm).",
+      "source_text_snippet": "There should be provisions of balusters with maximum gap of 150 mm."
+    },
+    {
+      "id": "NBC_F_4_4_2_4_3_4_SPIRAL_STAIR_DIA",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.4.2.4.3.4(j)",
+      "page": 2779,
+      "title": "Spiral staircase minimum diameter (>= 1.50 m, max building height 9.0 m)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Staircases & Ramps",
+      "applies_when": {
+        "has_spiral_stair": true
+      },
+      "parameter": "spiral_stair_diameter_m",
+      "comparator": ">=",
+      "threshold": 1.5,
+      "unit": "m",
+      "fix_message": "Ensure spiral staircase is >= 1.50 m diameter and used only in low-occupant buildings <= 9.0 m high.",
+      "missing_data_message": "Enter spiral staircase diameter in m (spiral_stair_diameter_m).",
+      "source_text_snippet": "j) The use of spiral staircase should be limited to low occupant load and to a building not exceeding 9 m in height. A spiral staircase should be not less than 1 500 mm in diameter."
+    },
+    {
+      "id": "NBC_F_4_5_3_2_UTILITY_ROOM_FIRE_RATING",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.5.3.2",
+      "page": 2786,
+      "title": "Critical utility rooms (Electrical, UPS, Server, Lift Machine) fire enclosure (>= 120 min)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "Fire Protection",
+      "applies_when": {
+        "has_utility_room": true
+      },
+      "parameter": "utility_room_fire_rating_min",
+      "comparator": ">=",
+      "threshold": 120.0,
+      "unit": "min",
+      "fix_message": "Enclose electrical, UPS, battery, server, and lift machine rooms on all sides with >= 2 h (120 min) fire-rated construction.",
+      "missing_data_message": "Enter critical utility room enclosure fire rating in minutes (utility_room_fire_rating_min).",
+      "source_text_snippet": "All critical utility rooms within each compartment area construction should be 2 h fire rated. Rooms such as electrical room, server room, UPS room, battery room, lift machine rooms..."
+    },
+    {
+      "id": "NBC_F_4_5_3_6_COMMERCIAL_KITCHEN_FIRE_RATING",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.5.3.6",
+      "page": 2786,
+      "title": "Commercial / live-cooking kitchen fire separation rating (>= 120 min)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "Fire Protection",
+      "applies_when": {
+        "has_commercial_kitchen": true
+      },
+      "parameter": "kitchen_fire_separation_min",
+      "comparator": ">=",
+      "threshold": 120.0,
+      "unit": "min",
+      "fix_message": "Segregate live-cooking commercial kitchens from other building areas with >= 120 min fire-rated construction.",
+      "missing_data_message": "Enter commercial kitchen fire separation rating in minutes (kitchen_fire_separation_min).",
+      "source_text_snippet": "All live cooking areas with any type of fuel... in hotels, IT parks, business buildings cafeteria, hostels, educational facility, food courts, malls, any commercial kitchens should be 120 min fire rated segregated from other areas."
+    },
+    {
+      "id": "NBC_F_4_6_2_BASEMENT_INTAKE_EXHAUST_SEP",
+      "part": "PART F",
+      "section": "4 Life Safety",
+      "clause": "4.6.2(g)",
+      "page": 2787,
+      "title": "Basement fresh supply air intake separation from smoke exhaust discharge (>= 5.0 m)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Basement",
+      "applies_when": {
+        "min_basements": 1
+      },
+      "parameter": "basement_intake_exhaust_sep_m",
+      "comparator": ">=",
+      "threshold": 5.0,
+      "unit": "m",
+      "fix_message": "Separate basement supply air intake openings at least 5.0 m from any smoke exhaust discharge opening.",
+      "missing_data_message": "Enter separation between basement supply air intake and exhaust discharge in m (basement_intake_exhaust_sep_m).",
+      "source_text_snippet": "Supply air should not be less than 5 m from any exhaust discharge openings."
+    },
+    {
+      "id": "NBC_F_5_1_3_FALSE_CEILING_VOID_SPRINKLER",
+      "part": "PART F",
+      "section": "5 Fire Protection",
+      "clause": "5.1.3(c)",
+      "page": 2828,
+      "title": "Automatic sprinklers in false ceiling voids > 800 mm height",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Fire Protection",
+      "applies_when": {
+        "has_false_ceiling_over_800mm": true
+      },
+      "parameter": "false_ceiling_sprinklered",
+      "comparator": "==",
+      "threshold": 1,
+      "unit": "bool",
+      "fix_message": "Install automatic sprinklers inside all false ceiling voids exceeding 800 mm in height.",
+      "missing_data_message": "Confirm whether false ceiling voids > 800 mm are sprinklered (false_ceiling_sprinklered: 1=Yes, 0=No).",
+      "source_text_snippet": "c) Automatic sprinklers should be installed in false ceiling voids exceeding 800 mm in height."
+    },
+    {
+      "id": "NBC_F_6_2_2_EDU_ROOM_2_DOORS",
+      "part": "PART F",
+      "section": "6 Specific Occupancy Requirements",
+      "clause": "6.2.2(a)",
+      "page": 2841,
+      "title": "Educational rooms with capacity > 45 persons must have >= 2 doorways",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "Egress & Exits",
+      "applies_when": {
+        "occupancies": [
+          "Educational"
+        ]
+      },
+      "parameter": "large_classroom_min_doors",
+      "comparator": ">=",
+      "threshold": 2,
+      "unit": "count",
+      "fix_message": "Provide at least 2 outward/panic-bar doorways in every educational room holding > 45 persons.",
+      "missing_data_message": "Enter minimum doorway count in classrooms/halls > 45 persons (large_classroom_min_doors).",
+      "source_text_snippet": "a) Every room with a capacity of over 45 persons in area should have at least two doorways."
+    },
+    {
+      "id": "NBC_F_D2_HIGHRISE_FIREFIGHTING_SHAFTS",
+      "part": "PART F",
+      "section": "Annex D High Rise Buildings",
+      "clause": "D-2",
+      "page": 2872,
+      "title": "Minimum firefighting shafts for high-rise buildings (>= 1; >= 2 if >= 3 compartments)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "High-Rise & Lifts",
+      "applies_when": {
+        "min_height_gt_m": 15.0
+      },
+      "parameter": "firefighting_shaft_count",
+      "comparator": ">=",
+      "threshold": 1,
+      "unit": "count",
+      "fix_message": "Provide >= 1 firefighting shaft (lobby + 120 min stair + fireman's lift) per tower/compartment (>= 2 if >= 3 compartments).",
+      "missing_data_message": "Enter number of firefighting shafts provided (firefighting_shaft_count).",
+      "source_text_snippet": "One firefighting shaft should be planned for each residential building/tower, in an educational building/block, and for each compartment... In buildings/floors having three or more compartments, there should be at least two firefighting shafts."
+    },
+    {
+      "id": "NBC_F_D8_HELIPAD_OVER_200M",
+      "part": "PART F",
+      "section": "Annex D High Rise Buildings",
+      "clause": "D-8",
+      "page": 2880,
+      "title": "Rooftop helipad provision for super-tall buildings (> 200 m)",
+      "severity": "Minor",
+      "data_source": "input",
+      "input_group": "High-Rise & Lifts",
+      "applies_when": {
+        "min_height_gt_m": 200.0
+      },
+      "parameter": "helipad_present",
+      "comparator": "==",
+      "threshold": 1,
+      "unit": "bool",
+      "fix_message": "Provide a rooftop helipad with foam/hydrant protection for buildings exceeding 200 m in height.",
+      "missing_data_message": "Confirm whether rooftop helipad is provided (helipad_present: 1=Yes, 0=No).",
+      "source_text_snippet": "For high rise buildings above 200 m in height, provision for helipad is recommended for specific requirements like landing of fire equipment."
+    },
+    {
+      "id": "NBC_F_E1_ATRIUM_SMOKE_EXHAUST_ACPH",
+      "part": "PART F",
+      "section": "Annex E Atrium",
+      "clause": "E-1(e)",
+      "page": 2881,
+      "title": "Atrium smoke extraction rate (>= 6 ACPH Business; >= 8 ACPH Hotel/Assembly)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "Fire Protection",
+      "applies_when": {
+        "has_atrium": true
+      },
+      "parameter": "atrium_smoke_exhaust_acph",
+      "comparator": ">=",
+      "table_lookup": {
+        "mode": "atrium_acph"
+      },
+      "unit": "ACPH",
+      "fix_message": "Design atrium smoke extraction for >= 6 ACPH (Business) or >= 8 ACPH (Hotel/Assembly) with 250 C / 120 min fans.",
+      "missing_data_message": "Enter atrium smoke extraction rate in ACPH (atrium_smoke_exhaust_acph).",
+      "source_text_snippet": "e) Atrium in business occupancy should be planned with 6 air changes per hour (ACPH) while atrium in hotels and assembly occupancy should be planned with 8 ACPH smoke extraction system."
+    },
+    {
+      "id": "NBC_F_G5_BASEMENT_PARKING_STAIR_DIST",
+      "part": "PART F",
+      "section": "Annex G Car Parking Facilities",
+      "clause": "G-5(f)",
+      "page": 2887,
+      "title": "Automated/basement parking max distance to nearest escape stair (<= 45 m) & stair width >= 1.25 m",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Basement",
+      "applies_when": {
+        "min_basements": 1
+      },
+      "parameter": "parking_max_stair_dist_m",
+      "comparator": "<=",
+      "threshold": 45.0,
+      "unit": "m",
+      "fix_message": "Locate fire escape stairs (>= 1250 mm wide) so no point in parking is > 45 m from a staircase.",
+      "missing_data_message": "Enter max distance from any parking bay to nearest escape staircase in m (parking_max_stair_dist_m).",
+      "source_text_snippet": "f) Fire escape staircases, at least 1 250 mm wide should be provided at appropriate locations so that no place is more than 45 m from the nearest staircase."
+    },
+    {
+      "id": "NBC_F_G6_EV_PARKING_COMPARTMENT_AREA",
+      "part": "PART F",
+      "section": "Annex G Car Parking Facilities",
+      "clause": "G-6",
+      "page": 2887,
+      "title": "Basement EV parking & charging compartment maximum area (<= 1000 sqm)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "Basement",
+      "applies_when": {
+        "min_basements": 1,
+        "has_ev_parking": true
+      },
+      "parameter": "ev_basement_compartment_sqm",
+      "comparator": "<=",
+      "threshold": 1000.0,
+      "unit": "sqm",
+      "fix_message": "Limit basement EV parking/charging compartments to <= 1000 sqm (located at ground or first basement only).",
+      "missing_data_message": "Enter basement EV parking compartment area in sqm (ev_basement_compartment_sqm).",
+      "source_text_snippet": "In the case of basements, maximum sizes of such a compartment for the EV parking (and charging) stations should be 1 000 m2."
+    }
+  ]
+}

@@ -68,9 +68,11 @@ export function createResultsView(onOpenSource = null) {
     runs: [],
     selectedRunId: null,
     runDetail: null,
+    viewMode: "findings",
     filter: "ALL",
     missingReasonFilter: "ALL",
     showNotExpected: false,
+    showNotApplicable: false,
     selectedFindingId: null,
     lastRenderedFindingId: null,
     selectedAcGuids: new Set(),
@@ -145,6 +147,16 @@ export function createResultsView(onOpenSource = null) {
     }
   }
 
+  function sortFindings(items) {
+    const rank = { FAIL: 0, REVIEW_REQUIRED: 1, PASS: 2, INSUFFICIENT_DATA: 3, NOT_APPLICABLE: 4 };
+    return [...items].sort((a, b) => {
+      const ra = rank[a.status] ?? 5;
+      const rb = rank[b.status] ?? 5;
+      if (ra !== rb) return ra - rb;
+      return String(a.issue_code || a.clause_id || "").localeCompare(String(b.issue_code || b.clause_id || ""));
+    });
+  }
+
   function filteredFindings() {
     const all = rState.runDetail?.findings || [];
     let out = all;
@@ -158,7 +170,7 @@ export function createResultsView(onOpenSource = null) {
     if (rState.missingReasonFilter !== "ALL") {
       out = out.filter((f) => (f.missing_reason || "") === rState.missingReasonFilter);
     }
-    return out;
+    return sortFindings(out);
   }
 
   function stageWidthStyle() {
@@ -201,7 +213,17 @@ export function createResultsView(onOpenSource = null) {
       NOT_EXPECTED_ON_SHEET: allFindings.filter((f) => f.missing_reason === "NOT_EXPECTED_ON_SHEET").length,
     };
     const rawList = filteredFindings();
-    const list = rawList.filter((f) => rState.showNotExpected || f.missing_reason !== "NOT_EXPECTED_ON_SHEET");
+    const naHiddenCount = rawList.filter((f) => f.status === "NOT_APPLICABLE").length;
+    const list = rawList.filter((f) => {
+      if (!rState.showNotExpected && f.missing_reason === "NOT_EXPECTED_ON_SHEET") return false;
+      if (!rState.showNotApplicable && rState.filter === "ALL" && f.status === "NOT_APPLICABLE") return false;
+      return true;
+    });
+    const sortedRulesAll = sortFindings(allFindings);
+    const rulesNaCount = sortedRulesAll.filter((f) => f.status === "NOT_APPLICABLE").length;
+    const visibleRulesAll = rState.showNotApplicable
+      ? sortedRulesAll
+      : sortedRulesAll.filter((f) => f.status !== "NOT_APPLICABLE");
     const sel = allFindings.find((f) => f.id === rState.selectedFindingId) || list[0] || null;
     const isBimRun = d?.file_type === "archicad_bim";
     const pageNum = rState.previewPage || sel?.page_number || 1;
@@ -223,6 +245,8 @@ export function createResultsView(onOpenSource = null) {
             </select>
           </div>
           <div class="page-nav">
+            <button type="button" class="btn btn-sm ${rState.viewMode === "findings" ? "btn-primary" : ""}" id="res-mode-findings">Detailed Findings</button>
+            <button type="button" class="btn btn-sm ${rState.viewMode === "rules" ? "btn-primary" : ""}" id="res-mode-rules">Rules for this building (${allFindings.length})</button>
             <a class="btn btn-sm" href="/api/reports/${encodeURIComponent(rState.selectedRunId)}/excel" target="_blank">Download Excel (.xlsx)</a>
             ${
               hasDownloadPdf
@@ -261,7 +285,89 @@ export function createResultsView(onOpenSource = null) {
           : ""
       }
 
-      <div class="split-pane">
+      ${(() => {
+        const bp = d?.building_profile || {};
+        if (!bp.occupancy) return "";
+        const checkedCnt = (c.PASS ?? 0) + (c.FAIL ?? 0);
+        const applicableCnt = allFindings.length - (c.NOT_APPLICABLE ?? 0);
+        return `
+          <div class="card compact-banner" style="font-size:12.5px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+            <div>
+              <strong>Building Profile:</strong> ${escapeHtml(bp.occupancy)} (Group ${escapeHtml(bp.occupancy_code || "—")})
+              &middot; Height: <strong>${bp.height_m != null ? `${bp.height_m} m` : "—"}</strong>${bp.is_high_rise ? " (High-Rise)" : ""}
+              &middot; Storeys: <strong>${bp.storeys ?? "—"}</strong>
+              &middot; Basements: <strong>${bp.basement_count ?? 0}</strong>
+              &middot; Population: <strong>${bp.population ?? "not provided"}</strong>
+            </div>
+            <div>
+              <strong>Coverage:</strong> ${applicableCnt} applicable / ${allFindings.length} total &middot; ${checkedCnt} checked &middot; ${c.INSUFFICIENT_DATA ?? 0} need input
+            </div>
+          </div>
+        `;
+      })()}
+
+      ${
+        rState.viewMode === "rules"
+          ? `<div class="card">
+              <div class="pane-header">
+                <h2 class="card-title">Rules for this building (${allFindings.length})</h2>
+              </div>
+              <div class="table-scroll-full">
+                <table class="data-table" style="font-size:12.5px;">
+                  <thead>
+                    <tr>
+                      <th>Clause</th>
+                      <th>Rule</th>
+                      <th>Threshold</th>
+                      <th>Measured</th>
+                      <th>Result</th>
+                      <th>Reason / Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${visibleRulesAll
+                      .map((f) => {
+                        const measStr = f.measured_value !== null && f.measured_value !== undefined ? `${f.measured_value} ${f.unit || ""}`.trim() : "—";
+                        const reqRaw = String(f.required_text || f.required_value || "—");
+                        const hasUnverified = reqRaw.includes("[table value, unverified]");
+                        const reqClean = reqRaw.replace("[table value, unverified]", "").trim();
+                        const stLabel =
+                          f.status === "PASS" ? "Pass" :
+                          f.status === "FAIL" ? "Fail" :
+                          f.status === "NOT_APPLICABLE" ? "Not applicable" : "Missing input";
+                        const stCls =
+                          f.status === "PASS" ? "badge-pass" :
+                          f.status === "FAIL" ? "badge-fail" :
+                          f.status === "NOT_APPLICABLE" ? "badge-neutral" : "badge-info";
+                        return `
+                          <tr>
+                            <td style="white-space:nowrap;">
+                              ${f.source_page ? `<a href="#" data-open-nbc-page="${f.source_page}" data-open-nbc-clause="${escapeHtml(f.clause_id || "")}">${escapeHtml(f.clause_id || f.rule_code || "—")} (p.${f.source_page})</a>` : escapeHtml(f.clause_id || "—")}
+                            </td>
+                            <td style="font-weight:600;">${escapeHtml(f.rule_title)}</td>
+                            <td>
+                              ${escapeHtml(reqClean || "—")}
+                              ${hasUnverified ? `<span class="badge badge-warn" style="font-size:10px;padding:1px 5px;margin-left:4px;">table value, unverified</span>` : ""}
+                            </td>
+                            <td>${escapeHtml(measStr)}</td>
+                            <td><span class="badge ${stCls}">${stLabel}</span></td>
+                            <td class="muted">${escapeHtml(f.status === "PASS" ? "Compliant" : f.remediation_note || f.location_label || "—")}</td>
+                          </tr>
+                        `;
+                      })
+                      .join("")}
+                  </tbody>
+                </table>
+              </div>
+              ${
+                rulesNaCount > 0
+                  ? `<div style="margin-top:12px;text-align:center;">
+                      <button type="button" class="btn btn-sm res-toggle-na">${rState.showNotApplicable ? `Hide ${rulesNaCount} Not Applicable` : `Show More (${rulesNaCount} Not Applicable)`}</button>
+                    </div>`
+                  : ""
+              }
+            </div>`
+          : `<div class="split-pane">
         <div class="card pane-left">
           <div class="pane-header">
             <h2 class="card-title">Findings (${list.length})</h2>
@@ -305,6 +411,13 @@ export function createResultsView(onOpenSource = null) {
                       `;
                     })
                     .join("")
+            }
+            ${
+              naHiddenCount > 0 && rState.filter === "ALL"
+                ? `<div style="padding:10px;text-align:center;">
+                    <button type="button" class="btn btn-sm res-toggle-na" style="width:100%;">${rState.showNotApplicable ? `Hide ${naHiddenCount} Not Applicable` : `Show More (${naHiddenCount} Not Applicable)`}</button>
+                  </div>`
+                : ""
             }
           </div>
         </div>
@@ -499,9 +612,24 @@ export function createResultsView(onOpenSource = null) {
               : ""
           }
         </div>
-      </div>
+      </div>`
+      }
     `;
 
+    root.querySelector("#res-mode-findings")?.addEventListener("click", () => {
+      rState.viewMode = "findings";
+      render(root);
+    });
+    root.querySelector("#res-mode-rules")?.addEventListener("click", () => {
+      rState.viewMode = "rules";
+      render(root);
+    });
+    root.querySelectorAll(".res-toggle-na").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        rState.showNotApplicable = !rState.showNotApplicable;
+        render(root);
+      });
+    });
     root.querySelector("#res-run-select")?.addEventListener("change", (e) => {
       loadRunDetail(e.target.value, root);
     });

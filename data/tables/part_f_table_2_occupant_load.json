@@ -1,0 +1,216 @@
+{
+  "table_id": "part_f_table_2",
+  "table_number": "Table 2",
+  "title": "Occupant Load",
+  "part": "PART F FIRE AND LIFE SAFETY",
+  "source_clauses": [
+    "4.3",
+    "4.4.2.1",
+    "H-4.1(j)"
+  ],
+  "pages": [
+    2769,
+    2770,
+    2771
+  ],
+  "page_images": [
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2769.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2770.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2771.png"
+  ],
+  "verified": false,
+  "units": {
+    "net_m2_per_person": "m2/person",
+    "gross_m2_per_person": "m2/person"
+  },
+  "columns": [
+    "sl_no",
+    "occupancy_group",
+    "sub_category",
+    "net_m2_per_person",
+    "gross_m2_per_person"
+  ],
+  "rows": [
+    {
+      "sl_no": "i)",
+      "occupancy_group": "A",
+      "sub_category": "Residential",
+      "net_m2_per_person": 12.5,
+      "gross_m2_per_person": null
+    },
+    {
+      "sl_no": "ii)",
+      "occupancy_group": "B",
+      "sub_category": "Educational",
+      "net_m2_per_person": 3.0,
+      "gross_m2_per_person": null
+    },
+    {
+      "sl_no": "iii)(a)",
+      "occupancy_group": "C",
+      "sub_category": "Nursing homes",
+      "net_m2_per_person": null,
+      "gross_m2_per_person": 12.0
+    },
+    {
+      "sl_no": "iii)(b)",
+      "occupancy_group": "C",
+      "sub_category": "Clinic (daycare)",
+      "net_m2_per_person": null,
+      "gross_m2_per_person": 12.0
+    },
+    {
+      "sl_no": "iii)(c)",
+      "occupancy_group": "C",
+      "sub_category": "Inpatient area in hospital",
+      "net_m2_per_person": 11.0,
+      "gross_m2_per_person": null
+    },
+    {
+      "sl_no": "iii)(d)",
+      "occupancy_group": "C",
+      "sub_category": "Outpatient area in hospital",
+      "net_m2_per_person": 7.0,
+      "gross_m2_per_person": null
+    },
+    {
+      "sl_no": "iv)(a)",
+      "occupancy_group": "D",
+      "sub_category": "Concentrated use without fixed seating",
+      "net_m2_per_person": 0.65,
+      "gross_m2_per_person": null
+    },
+    {
+      "sl_no": "iv)(b)",
+      "occupancy_group": "D",
+      "sub_category": "Less concentrated use without fixed seating",
+      "net_m2_per_person": 1.4,
+      "gross_m2_per_person": null
+    },
+    {
+      "sl_no": "iv)(d)",
+      "occupancy_group": "D",
+      "sub_category": "Dining areas and restaurants with seating and table",
+      "net_m2_per_person": 1.8,
+      "gross_m2_per_person": null
+    },
+    {
+      "sl_no": "iv)(e)",
+      "occupancy_group": "D",
+      "sub_category": "Gymnasium, sports room, library",
+      "net_m2_per_person": 4.6,
+      "gross_m2_per_person": null
+    },
+    {
+      "sl_no": "iv)(g)",
+      "occupancy_group": "D",
+      "sub_category": "Mall - Basement with sales floor",
+      "net_m2_per_person": 2.1,
+      "gross_m2_per_person": null
+    },
+    {
+      "sl_no": "iv)(h)",
+      "occupancy_group": "D",
+      "sub_category": "Mall - Street floor",
+      "net_m2_per_person": 2.1,
+      "gross_m2_per_person": null
+    },
+    {
+      "sl_no": "iv)(j)",
+      "occupancy_group": "D",
+      "sub_category": "Mall - Upper sales floor",
+      "net_m2_per_person": 4.3,
+      "gross_m2_per_person": null
+    },
+    {
+      "sl_no": "iv)(k)",
+      "occupancy_group": "D",
+      "sub_category": "Mall - Food court",
+      "net_m2_per_person": null,
+      "gross_m2_per_person": 1.8
+    },
+    {
+      "sl_no": "v)(a)",
+      "occupancy_group": "F",
+      "sub_category": "Mercantile - Street floor and above",
+      "net_m2_per_person": null,
+      "gross_m2_per_person": 2.1
+    },
+    {
+      "sl_no": "v)(b)",
+      "occupancy_group": "F",
+      "sub_category": "Mercantile - Below street floor",
+      "net_m2_per_person": null,
+      "gross_m2_per_person": 3.0
+    },
+    {
+      "sl_no": "vi)",
+      "occupancy_group": "E",
+      "sub_category": "Business",
+      "net_m2_per_person": 7.1,
+      "gross_m2_per_person": null
+    },
+    {
+      "sl_no": "vii)",
+      "occupancy_group": "E",
+      "sub_category": "Datacentres (overall)",
+      "net_m2_per_person": null,
+      "gross_m2_per_person": 20.0
+    },
+    {
+      "sl_no": "vii)(a)",
+      "occupancy_group": "E",
+      "sub_category": "Datacentres - Admin areas",
+      "net_m2_per_person": null,
+      "gross_m2_per_person": 10.0
+    },
+    {
+      "sl_no": "vii)(b)",
+      "occupancy_group": "E",
+      "sub_category": "Datacentres - Data hall / server / equipment",
+      "net_m2_per_person": null,
+      "gross_m2_per_person": 50.0
+    },
+    {
+      "sl_no": "viii)(a)",
+      "occupancy_group": "G",
+      "sub_category": "Industrial - Low hazard (G-1)",
+      "net_m2_per_person": null,
+      "gross_m2_per_person": 20.0
+    },
+    {
+      "sl_no": "viii)(b)",
+      "occupancy_group": "G",
+      "sub_category": "Industrial - Moderate hazard (G-2)",
+      "net_m2_per_person": null,
+      "gross_m2_per_person": 15.0
+    },
+    {
+      "sl_no": "viii)(c)",
+      "occupancy_group": "G",
+      "sub_category": "Industrial - High hazard (G-3)",
+      "net_m2_per_person": null,
+      "gross_m2_per_person": 10.0
+    },
+    {
+      "sl_no": "ix)",
+      "occupancy_group": "H",
+      "sub_category": "Storage",
+      "net_m2_per_person": null,
+      "gross_m2_per_person": 30.0
+    },
+    {
+      "sl_no": "x)",
+      "occupancy_group": "J",
+      "sub_category": "Hazardous",
+      "net_m2_per_person": null,
+      "gross_m2_per_person": 10.0
+    }
+  ],
+  "notes": [
+    "Note 2: Dormitory portions of homes for the aged, orphanages, etc.: >= 7.5 m2 gross/person.",
+    "Note 3: Commercial kitchen: 9.3 m2 net/person.",
+    "Note 4: Assembly with fixed seats: number of seats * 1.2.",
+    "Note 5: Car parking areas under occupancy other than storage: 30 m2/person."
+  ]
+}

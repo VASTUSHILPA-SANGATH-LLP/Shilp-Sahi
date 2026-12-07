@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 import ctypes
+import math
 import re
 from typing import Any
 
@@ -386,14 +387,105 @@ def _compute_parapet_height(
     return final_h, loc, how, fbox
 
 
-def _has_open_cardinal_ray(cx: float, cy: float, bldg_walls: list[Any]) -> bool:
-    tol = 0.45
-    step = 1.2
-    blocked_pos_x = any(w.xMin > cx + step and (w.yMin - tol) <= cy <= (w.yMax + tol) for w in bldg_walls)
-    blocked_neg_x = any(w.xMax < cx - step and (w.yMin - tol) <= cy <= (w.yMax + tol) for w in bldg_walls)
-    blocked_pos_y = any(w.yMin > cy + step and (w.xMin - tol) <= cx <= (w.xMax + tol) for w in bldg_walls)
-    blocked_neg_y = any(w.yMax < cy - step and (w.xMin - tol) <= cx <= (w.xMax + tol) for w in bldg_walls)
-    return not (blocked_pos_x and blocked_neg_x and blocked_pos_y and blocked_neg_y)
+def _build_gf_footprint_grid(
+    gf_walls: list[Any],
+    gf_slabs: list[Any],
+    cell_m: float = 0.25,
+    pad_m: float = 2.0,
+) -> dict[str, Any] | None:
+    """Build a 2D exterior mask from ground-floor wall and slab outlines via outer-border flood fill."""
+    boxes = [b for b in (gf_walls + gf_slabs) if b is not None]
+    if not boxes:
+        return None
+    x0 = min(b.xMin for b in boxes) - pad_m
+    x1 = max(b.xMax for b in boxes) + pad_m
+    y0 = min(b.yMin for b in boxes) - pad_m
+    y1 = max(b.yMax for b in boxes) + pad_m
+    nx = int(math.ceil((x1 - x0) / cell_m)) + 1
+    ny = int(math.ceil((y1 - y0) / cell_m)) + 1
+    if nx <= 2 or ny <= 2 or nx * ny > 1_500_000:
+        return None
+
+    # 0 = open, 1 = occupied (wall or slab)
+    occ = bytearray(nx * ny)
+
+    def _fill_box(b: Any, expand: float = 0.0) -> None:
+        ix0 = max(0, int(math.floor((b.xMin - expand - x0) / cell_m)))
+        ix1 = min(nx - 1, int(math.ceil((b.xMax + expand - x0) / cell_m)))
+        iy0 = max(0, int(math.floor((b.yMin - expand - y0) / cell_m)))
+        iy1 = min(ny - 1, int(math.ceil((b.yMax + expand - y0) / cell_m)))
+        for iy in range(iy0, iy1 + 1):
+            row_off = iy * nx
+            for ix in range(ix0, ix1 + 1):
+                occ[row_off + ix] = 1
+
+    for s in gf_slabs:
+        if s is not None:
+            _fill_box(s, expand=0.0)
+    for w in gf_walls:
+        if w is not None:
+            _fill_box(w, expand=0.10)
+
+    # Flood-fill from outer border to mark cells strictly outside the building footprint
+    ext = bytearray(nx * ny)
+    stack: list[tuple[int, int]] = []
+    for ix in range(nx):
+        for iy in (0, ny - 1):
+            idx = iy * nx + ix
+            if not occ[idx] and not ext[idx]:
+                ext[idx] = 1
+                stack.append((ix, iy))
+    for iy in range(ny):
+        for ix in (0, nx - 1):
+            idx = iy * nx + ix
+            if not occ[idx] and not ext[idx]:
+                ext[idx] = 1
+                stack.append((ix, iy))
+
+    while stack:
+        cx_i, cy_i = stack.pop()
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx_i = cx_i + dx
+            ny_i = cy_i + dy
+            if 0 <= nx_i < nx and 0 <= ny_i < ny:
+                nidx = ny_i * nx + nx_i
+                if not occ[nidx] and not ext[nidx]:
+                    ext[nidx] = 1
+                    stack.append((nx_i, ny_i))
+
+    return {"x0": x0, "y0": y0, "nx": nx, "ny": ny, "cell_m": cell_m, "ext": ext}
+
+
+def _door_opens_outside_footprint(db: Any, grid: dict[str, Any] | None) -> bool:
+    """Return True if a point just beyond the door on its open (normal) side lies outside the footprint."""
+    if db is None or grid is None:
+        return False
+    cx = (db.xMin + db.xMax) / 2.0
+    cy = (db.yMin + db.yMax) / 2.0
+    dx = db.xMax - db.xMin
+    dy = db.yMax - db.yMin
+    # Probe perpendicular to the door's long axis (normal to the host wall)
+    normals = [(0.0, 1.0), (0.0, -1.0)] if dx >= dy else [(1.0, 0.0), (-1.0, 0.0)]
+    x0 = grid["x0"]
+    y0 = grid["y0"]
+    nx = grid["nx"]
+    ny = grid["ny"]
+    cell_m = grid["cell_m"]
+    ext = grid["ext"]
+
+    for nx_dir, ny_dir in normals:
+        # Check points just beyond the door leaf/wall thickness (0.75 m and 1.15 m)
+        outside_hits = 0
+        for dist in (0.75, 1.15):
+            px = cx + nx_dir * dist
+            py = cy + ny_dir * dist
+            ix = int(math.floor((px - x0) / cell_m))
+            iy = int(math.floor((py - y0) / cell_m))
+            if ix < 0 or ix >= nx or iy < 0 or iy >= ny or ext[iy * nx + ix]:
+                outside_hits += 1
+        if outside_hits >= 1:
+            return True
+    return False
 
 
 def _suggest_occupancy(objects: list[dict[str, Any]], zones: list[dict[str, Any]], zone_name_candidates: list[str]) -> tuple[str, str]:
@@ -641,9 +733,9 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         try:
             raw_pids = acc.GetPropertyIds([builtin_map[n] for n in dedup])
             valid_pairs = [
-                (n, r.propertyId)
+                (n, r.propertyId if hasattr(r, "propertyId") else r)
                 for n, r in zip(dedup, raw_pids)
-                if hasattr(r, "propertyId") and r.propertyId is not None
+                if (hasattr(r, "propertyId") and r.propertyId is not None) or isinstance(r, str)
             ]
             if not valid_pairs:
                 return [{"guid": e.elementId.guid, "_elem": e} for e in elems]
@@ -863,6 +955,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             b for b in valid_wall_boxes
             if (b.zMax - b.zMin) >= 2.0 and b.zMin <= gf_door_z + 1.5 and b.zMax >= gf_door_z + 1.5
         ]
+        gf_slabs: list[Any] = []
         if major_slabs and gf_tall_walls:
             gf_slabs = [s for s in major_slabs if gf_door_z - 1.5 <= s.zMax <= gf_door_z + 4.5] or major_slabs
             sx0 = min(s.xMin for s in gf_slabs) - 1.5
@@ -873,9 +966,12 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             if slab_walls:
                 gf_tall_walls = slab_walls
 
+        gf_footprint_grid = _build_gf_footprint_grid(gf_tall_walls, gf_slabs)
+
         gf_exits = 0
         exit_tags: list[str] = []
         gf_wide_count = 0
+        exit_door_height_items: list[dict[str, Any]] = []
         for d, db in zip(doors, door_boxes):
             if db is None:
                 continue
@@ -883,7 +979,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             w_m = (float(w) / 1000.0 if float(w) > 20.0 else float(w)) if isinstance(w, (int, float)) and w > 0 else None
             span_w = max(db.xMax - db.xMin, db.yMax - db.yMin)
             eff_w = w_m if w_m is not None else span_w
-            if eff_w < 0.9:
+            if eff_w < 0.75:
                 continue
             if db.zMin < gf_door_z - 0.6 or db.zMin > gf_door_z + 1.8:
                 continue
@@ -904,22 +1000,16 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             if pos_str == "interior":
                 continue
 
-            id_layer_text = " ".join(
-                str(d.get(k) or "")
-                for k in d
-                if k not in ("guid", "_elem") and any(t in k.lower() for t in ("elementid", "layer"))
-            ).lower()
-            cx = (db.xMin + db.xMax) / 2.0
-            cy = (db.yMin + db.yMax) / 2.0
             is_exit = False
-            if pos_str == "exterior" or any(good in id_layer_text for good in _EXPLICIT_EXIT_WORDS):
+            if pos_str == "exterior":
                 is_exit = True
-            elif gf_tall_walls and _has_open_cardinal_ray(cx, cy, gf_tall_walls):
+            elif gf_footprint_grid is not None and _door_opens_outside_footprint(db, gf_footprint_grid):
                 is_exit = True
 
             if is_exit:
                 gf_exits += 1
                 eid = _elem_id(d) or "Door"
+                st_lbl = _elem_story_name(d) or _story_for_z(db.zMin, non_template_stories) or "GROUND FLOOR"
                 if eid not in exit_tags:
                     exit_tags.append(eid)
                 gf_exit_boxes.append(
@@ -927,15 +1017,26 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                         db,
                         eid,
                         {
-                            "story": _elem_story_name(d) or _story_for_z(db.zMin, non_template_stories),
+                            "story": st_lbl,
                             "guid": str(d.get("guid") or ""),
                             "val": round(eff_w, 3),
                         },
                     )
                 )
+                dh_raw = d.get("General_Height")
+                dh_m = (float(dh_raw) / 1000.0 if float(dh_raw) > 20.0 else float(dh_raw)) if isinstance(dh_raw, (int, float)) and dh_raw > 0 else round(db.zMax - db.zMin, 3)
+                if dh_m and dh_m > 0.5:
+                    exit_door_height_items.append({
+                        "guid": str(d.get("guid") or ""),
+                        "eid": eid,
+                        "story": st_lbl,
+                        "val": round(dh_m, 3),
+                        "unit": "m",
+                        "detail": "GF Exterior Exit Door Height",
+                    })
 
         exit_count = gf_exits
-        exit_how = f"Checked {gf_wide_count} GF doors >= 0.9m via Archicad Position=Exterior and 2D open-side ray check against {len(gf_tall_walls)} GF building walls"
+        exit_how = f"Checked {gf_wide_count} GF doors >= 0.75m via Archicad Position=Exterior and 2D building footprint exterior check ({len(gf_tall_walls)} walls, {len(gf_slabs)} slabs)"
         if exit_tags:
             exit_loc = f"GF Exterior Doors ({', '.join(exit_tags[:6])}) · Story: {_story_for_z(gf_door_z, non_template_stories) or 'GROUND FLOOR'}"
 
@@ -1416,11 +1517,14 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         if not habitable_items and text_habitable_items:
             habitable_items.extend(text_habitable_items)
 
-    # Habitable floor count (stories from Ground Floor up to before Terrace/Roof)
+    # Habitable floor count & Basement detection
     habitable_floors: list[dict[str, Any]] = []
-    for s in non_template_stories:
+    basement_stories: list[dict[str, Any]] = []
+    sorted_stories = sorted(non_template_stories, key=lambda x: x["level"])
+    for s in sorted_stories:
         lname = s["name"].lower()
-        if s["level"] < -0.5:
+        if s["level"] < -0.5 or "basement" in lname:
+            basement_stories.append(s)
             continue
         if any(aw in lname for aw in _ABOVE_TERRACE_WORDS) or any(rw in lname for rw in _TOP_ROOF_STOP_WORDS):
             continue
@@ -1429,6 +1533,124 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         {"guid": "", "eid": s["name"], "story": s["name"], "val": s["level"], "unit": "m", "detail": f"Story #{s['number']}"}
         for s in habitable_floors
     ]
+
+    basement_count_val = len(basement_stories)
+    basement_clear_h: float | None = None
+    basement_h_items: list[dict[str, Any]] = []
+    for bs in basement_stories:
+        next_above = [st for st in sorted_stories if st["level"] > bs["level"] + 1.5]
+        if next_above:
+            # Subtract nominal 0.20 m slab thickness for clear ceiling height estimate
+            ch = round((next_above[0]["level"] - bs["level"]) - 0.20, 3)
+            basement_h_items.append({"guid": "", "eid": bs["name"], "story": bs["name"], "val": ch, "unit": "m", "detail": f"Span to {next_above[0]['name']} minus 0.20m slab"})
+    if basement_h_items:
+        basement_h_items.sort(key=lambda x: x["val"])
+        basement_clear_h = basement_h_items[0]["val"]
+
+    # Exit door min width & height (only across exterior exit doors, never internal toilet doors)
+    exit_width_items = sorted([it for it in exit_items if it.get("val") is not None], key=lambda x: x["val"])
+    exit_door_min_w = exit_width_items[0]["val"] if exit_width_items else None
+    exit_height_sorted = sorted(exit_door_height_items if doors else [], key=lambda x: x["val"])
+    exit_door_min_h = exit_height_sorted[0]["val"] if exit_height_sorted else None
+
+    # Built-up area & max single floor area (from Zones if available, else major Slabs)
+    slab_story_areas: dict[str, float] = {}
+    for s_meta in slabs_meta:
+        sb = slab_boxes_map.get(s_meta["guid"])
+        if sb is None or not _in_cluster(sb, margin=10.0):
+            continue
+        a_s = (sb.xMax - sb.xMin) * (sb.yMax - sb.yMin)
+        if a_s >= 15.0:
+            st_n = _elem_story_name(s_meta) or _story_for_z(sb.zMax, non_template_stories) or "Floor"
+            if not any(tw in st_n.lower() for tw in _TOP_ROOF_STOP_WORDS + _ABOVE_TERRACE_WORDS):
+                slab_story_areas[st_n] = slab_story_areas.get(st_n, 0.0) + a_s
+    total_bua_val = round(built_up_zone_area, 2) if built_up_zone_area > 10.0 else (round(sum(slab_story_areas.values()), 2) if slab_story_areas else None)
+    max_floor_area_val = round(max(slab_story_areas.values()), 2) if slab_story_areas else (round(built_up_zone_area / max(1, len(habitable_floors)), 2) if built_up_zone_area > 10.0 else None)
+    bldg_max_len_val = round(max(cluster_bounds[1] - cluster_bounds[0], cluster_bounds[3] - cluster_bounds[2]), 2) if cluster_bounds else None
+
+    # Masonry parapet thickness, max height, and slenderness (Part C Sec 4 9.1.5.2 & 10.2.5.2)
+    parapet_thick_items: list[dict[str, Any]] = []
+    parapet_max_h_items: list[dict[str, Any]] = []
+    parapet_slender_items: list[dict[str, Any]] = []
+    if isinstance(parapet_box, dict):
+        p_guids = {c.get("guid") for c in (parapet_box.get("candidates") or []) if c.get("guid")}
+        for wm in walls_meta:
+            wg = str(wm.get("guid") or "")
+            if wg in p_guids:
+                wb = wall_boxes_map.get(wg)
+                if wb is None:
+                    continue
+                ph = round(wb.zMax - wb.zMin, 3)
+                pt = round(min(wb.xMax - wb.xMin, wb.yMax - wb.yMin), 3)
+                if 0.05 <= pt <= 0.80 and ph > 0.3:
+                    peid = _elem_id(wm) or "Parapet Wall"
+                    pst = _elem_story_name(wm) or _story_for_z(wb.zMin, non_template_stories)
+                    parapet_thick_items.append({"guid": wg, "eid": peid, "story": pst, "val": pt, "unit": "m", "detail": f"Height {ph}m"})
+                    parapet_max_h_items.append({"guid": wg, "eid": peid, "story": pst, "val": ph, "unit": "m", "detail": f"Thickness {pt}m"})
+                    parapet_slender_items.append({"guid": wg, "eid": peid, "story": pst, "val": round(ph / pt, 2), "unit": "ratio", "detail": f"{ph}m / {pt}m"})
+    parapet_thick_items.sort(key=lambda x: x["val"])
+    parapet_max_h_items.sort(key=lambda x: -x["val"])
+    parapet_slender_items.sort(key=lambda x: -x["val"])
+
+    # Handrail height from Railing elements
+    handrail_items: list[dict[str, Any]] = []
+    for rm in railings_meta:
+        rb = railing_boxes_map.get(rm["guid"])
+        if rb is None or not _in_cluster(rb):
+            continue
+        rh = round(rb.zMax - rb.zMin, 3)
+        if 0.50 <= rh <= 1.60:
+            handrail_items.append({
+                "guid": str(rm.get("guid") or ""),
+                "eid": _elem_id(rm) or "Railing",
+                "story": _elem_story_name(rm) or _story_for_z(rb.zMin, non_template_stories),
+                "val": rh,
+                "unit": "m",
+                "detail": "Railing / Handrail Height",
+            })
+    handrail_items.sort(key=lambda x: x["val"])
+
+    # Kitchen sinks, bath/showers, cleaner's sinks, fireman's lifts, escalators, and low glazing (< 1.5 m above floor)
+    kitchen_sink_items: list[dict[str, Any]] = []
+    bath_shower_items: list[dict[str, Any]] = []
+    cleaners_sink_items: list[dict[str, Any]] = []
+    firemans_lift_items: list[dict[str, Any]] = []
+    escalator_items: list[dict[str, Any]] = []
+    for o in objects:
+        raw_lib = str(o.get("IdAndCategories_LibraryPartName") or "").strip()
+        o_eid = _elem_id(o) or raw_lib[:20] or "Object"
+        o_meta = f"{raw_lib} {o_eid} {o.get('General_Layer') or ''}".lower()
+        ob = object_boxes_map.get(o["guid"])
+        o_story = _elem_story_name(o) or (_story_for_z(ob.zMin, non_template_stories) if ob is not None else "")
+        bi = {"guid": str(o.get("guid") or ""), "eid": o_eid, "story": o_story, "val": None, "unit": "", "detail": raw_lib or "Object"}
+        if any(k in o_meta for k in ("kitchen sink", "double sink", "single sink", "pantry sink")) or ("sink" in o_meta and "wash" not in o_meta and "basin" not in o_meta and "cleaner" not in o_meta):
+            kitchen_sink_items.append(bi)
+        if any(k in o_meta for k in ("shower", "bathtub", "bath tub", "jacuzzi")):
+            bath_shower_items.append(bi)
+        if any(k in o_meta for k in ("cleaner", "janitor", "slop sink", "mop sink")):
+            cleaners_sink_items.append(bi)
+        if any(k in o_meta for k in ("fireman", "fire lift", "evacuation lift")):
+            firemans_lift_items.append(bi)
+        if any(k in o_meta for k in ("escalator", "moving walk", "travelator")):
+            escalator_items.append(bi)
+
+    low_glazing_items: list[dict[str, Any]] = []
+    for w in windows:
+        wb = window_boxes_map.get(w["guid"])
+        if wb is None or not _in_cluster(wb):
+            continue
+        st_name = _elem_story_name(w) or _story_for_z(wb.zMin, non_template_stories)
+        st_lvl = next((s["level"] for s in non_template_stories if s["name"] == st_name), ground_z)
+        sill_h = round(max(0.0, wb.zMin - st_lvl), 3)
+        if sill_h < 1.50:
+            low_glazing_items.append({
+                "guid": str(w.get("guid") or ""),
+                "eid": _elem_id(w) or "Window",
+                "story": st_name,
+                "val": sill_h,
+                "unit": "m",
+                "detail": f"Sill {sill_h}m above story (< 1.5m critical impact zone)",
+            })
 
     dense_landscape_total = round(sum(it["val"] for it in landscape_items if it.get("val")), 2) if landscape_items else None
     plot_area_auto = round(sum(it["val"] for it in plot_area_zones if it.get("val")), 2) if plot_area_zones else None
@@ -1618,6 +1840,108 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             parapet_loc,
             parapet_how,
             parapet_box,
+        ),
+        "exit_door_min_width_m": (
+            exit_door_min_w,
+            f"{exit_width_items[0]['eid']} · Story: {exit_width_items[0]['story']}" if exit_width_items else "No exterior exit door detected on Ground Floor",
+            f"min(Clear Width) across {len(exit_width_items)} exterior exit door(s) leading outside building footprint" if exit_width_items else "Requires exterior exit door in BIM",
+            _box_from_items(exit_width_items, "Exit Door"),
+        ),
+        "exit_door_min_height_m": (
+            exit_door_min_h,
+            f"{exit_height_sorted[0]['eid']} · Story: {exit_height_sorted[0]['story']}" if exit_height_sorted else "No exterior exit door detected on Ground Floor",
+            f"min(Height) across {len(exit_height_sorted)} exterior exit door(s)" if exit_height_sorted else "Requires exterior exit door in BIM",
+            _box_from_items(exit_height_sorted, "Exit Door"),
+        ),
+        "basement_count": (
+            basement_count_val,
+            ", ".join(s["name"] for s in basement_stories) if basement_stories else "0 basements in story settings",
+            f"Count of Archicad stories below ground (level < -0.5m or named Basement): {basement_count_val}",
+            None,
+        ),
+        "basement_clear_height_m": (
+            basement_clear_h,
+            f"{basement_h_items[0]['eid']}" if basement_h_items else "",
+            "Basement story elevation span minus 0.20m slab" if basement_h_items else "No basement in model",
+            _box_from_items(basement_h_items, "Basement"),
+        ),
+        "total_built_up_area_sqm": (
+            total_bua_val,
+            f"{len(habitable_floors)} habitable floor(s)" if total_bua_val else "",
+            "Sum of floor Zones (or major floor Slabs) across habitable floors" if total_bua_val else "Requires floor Slabs/Zones or manual input",
+            None,
+        ),
+        "max_floor_area_sqm": (
+            max_floor_area_val,
+            "Largest habitable floor plate" if max_floor_area_val else "",
+            "max(Floor Slab/Zone area) across habitable stories" if max_floor_area_val else "Requires floor Slabs/Zones or manual input",
+            None,
+        ),
+        "building_max_length_m": (
+            bldg_max_len_val,
+            "Connected building cluster envelope" if bldg_max_len_val else "",
+            "max(ΔX, ΔY) of connected building footprint" if bldg_max_len_val else "",
+            None,
+        ),
+        "parapet_min_thickness_m": (
+            parapet_thick_items[0]["val"] if parapet_thick_items else None,
+            f"{parapet_thick_items[0]['eid']} · Story: {parapet_thick_items[0]['story']}" if parapet_thick_items else "",
+            f"min(Wall thickness) across {len(parapet_thick_items)} parapet wall segment(s)" if parapet_thick_items else "No masonry parapet wall detected",
+            _box_from_items(parapet_thick_items, "Parapet Wall"),
+        ),
+        "parapet_max_height_m": (
+            parapet_max_h_items[0]["val"] if parapet_max_h_items else None,
+            f"{parapet_max_h_items[0]['eid']} · Story: {parapet_max_h_items[0]['story']}" if parapet_max_h_items else "",
+            f"max(Wall height) across {len(parapet_max_h_items)} parapet wall segment(s)" if parapet_max_h_items else "No masonry parapet wall detected",
+            _box_from_items(parapet_max_h_items, "Parapet Wall"),
+        ),
+        "parapet_max_slenderness": (
+            parapet_slender_items[0]["val"] if parapet_slender_items else None,
+            f"{parapet_slender_items[0]['eid']} · Story: {parapet_slender_items[0]['story']}" if parapet_slender_items else "",
+            f"max(Height / Thickness) across {len(parapet_slender_items)} parapet wall segment(s)" if parapet_slender_items else "No masonry parapet wall detected",
+            _box_from_items(parapet_slender_items, "Parapet Wall"),
+        ),
+        "handrail_height_m": (
+            handrail_items[0]["val"] if handrail_items else None,
+            f"{handrail_items[0]['eid']} · Story: {handrail_items[0]['story']}" if handrail_items else "",
+            f"Railing height across {len(handrail_items)} Railing element(s)" if handrail_items else "No Railing element modeled — enter manually if stairs/ramps have handrails",
+            _box_from_items(handrail_items, "Railing"),
+        ),
+        "kitchen_sink_count": (
+            len(kitchen_sink_items) if kitchen_sink_items else None,
+            f"{len(kitchen_sink_items)} Kitchen Sink(s)" if kitchen_sink_items else "",
+            f"Matched {len(kitchen_sink_items)} Kitchen/Pantry Sink Object(s)" if kitchen_sink_items else "No Kitchen Sink object detected in BIM",
+            _box_from_items(kitchen_sink_items, "Kitchen Sink"),
+        ),
+        "bath_shower_count": (
+            len(bath_shower_items) if bath_shower_items else None,
+            f"{len(bath_shower_items)} Bath/Shower fixture(s)" if bath_shower_items else "",
+            f"Matched {len(bath_shower_items)} Shower/Bathtub Object(s)" if bath_shower_items else "No Shower/Bathtub object detected in BIM",
+            _box_from_items(bath_shower_items, "Shower/Bath"),
+        ),
+        "cleaners_sink_count": (
+            len(cleaners_sink_items) if cleaners_sink_items else None,
+            f"{len(cleaners_sink_items)} Cleaner's Sink(s)" if cleaners_sink_items else "",
+            f"Matched {len(cleaners_sink_items)} Cleaner/Janitor Sink Object(s)" if cleaners_sink_items else "No Cleaner's Sink object detected in BIM",
+            _box_from_items(cleaners_sink_items, "Cleaner's Sink"),
+        ),
+        "firemans_lift_count": (
+            len(firemans_lift_items) if firemans_lift_items else None,
+            f"{len(firemans_lift_items)} Fireman's Lift(s)" if firemans_lift_items else "",
+            f"Matched {len(firemans_lift_items)} Fireman's Lift Object(s)" if firemans_lift_items else "Enter Fireman's Lift count if height > 15m",
+            _box_from_items(firemans_lift_items, "Fireman's Lift"),
+        ),
+        "low_glazing_count": (
+            len(low_glazing_items),
+            f"{len(low_glazing_items)} glazing opening(s) < 1.5m sill" if low_glazing_items else "0 low glazing panels",
+            f"Windows with sill < 1.5m above floor level ({len(low_glazing_items)} found)",
+            _box_from_items(low_glazing_items, "Low Glazing"),
+        ),
+        "has_escalator": (
+            1 if escalator_items else 0,
+            f"{len(escalator_items)} Escalator(s)" if escalator_items else "0 Escalators in BIM",
+            "Detected Escalator/Moving Walk objects in BIM",
+            _box_from_items(escalator_items, "Escalator"),
         ),
     }
 

@@ -1,10 +1,10 @@
 import { ICONS } from "./icons.js?v=6";
 import { apiFetch, showToast } from "./api.js?v=7";
-import { createSourceViewer } from "./source_viewer.js?v=7";
+import { createSourceViewer } from "./source_viewer.js?v=8";
 import { createChecklistView } from "./checklist.js?v=6";
-import { createNewCheckView } from "./new_check.js?v=26";
-import { createResultsView } from "./results.js?v=22";
-import { createRuleLibraryView } from "./rule_library.js?v=8";
+import { createNewCheckView } from "./new_check.js?v=27";
+import { createResultsView } from "./results.js?v=26";
+import { createRuleLibraryView } from "./rule_library.js?v=9";
 import { createReportsView } from "./reports.js?v=7";
 import { createSettingsView } from "./settings.js?v=6";
 import { createHelpView } from "./help.js?v=7";
@@ -63,7 +63,7 @@ const NAV_ITEMS = [
   {
     key: "rules",
     label: "Rule Library",
-    subtitle: "Manage National, Gujarat, Maharashtra, MP, and Firm rules; approve thresholds and add manual rules.",
+    subtitle: "Browse all versioned NBCS 2026 rules by Part, coverage summary, and table verification status.",
     icon: ICONS.rules,
     adminOnly: true,
   },
@@ -172,7 +172,7 @@ function renderHealth() {
   ingestEl.textContent = state.health.ingested
     ? `${state.health.ingest_meta?.clause_count?.toLocaleString() || ""} clauses`
     : "Pending Ingest";
-  rulesEl.textContent = `${state.health.rules_approved} / ${state.health.rules_total}`;
+  rulesEl.textContent = `${state.health.rules_total} active`;
 }
 
 function renderView() {

@@ -32,9 +32,6 @@ const OCCUPANCY_GROUPS = [
 const ESSENTIAL_MANUAL_KEYS = new Set([
   "male_population",
   "female_population",
-  "corridor_width_m",
-  "max_travel_distance_m",
-  "access_road_width_m",
 ]);
 
 export function createNewCheckView(onRunComplete, onOpenRules) {
@@ -46,6 +43,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
   let running = false;
   let projectNameInput = "";
   let parsed = null;
+  let groupedInputs = [];
   let editableParams = [];
   const expandedParams = new Set();
   const addedManualKeys = new Set();
@@ -120,6 +118,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
         selectedPacks = data.selected_packs;
       }
       editableParams = normalizeParameters(data);
+      groupedInputs = Array.isArray(data.grouped_inputs) ? data.grouped_inputs : [];
       addedManualKeys.clear();
       showManualPicker = false;
       manualSearchQuery = "";
@@ -249,7 +248,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                   <div style="font-weight:600;font-size:13px;">${escapeHtml(p.name || p.id)}</div>
                   ${
                     approvedCount !== ""
-                      ? `<div class="muted" style="font-size:12px;">${escapeHtml(approvedCount)} approved rules</div>`
+                      ? `<div class="muted" style="font-size:12px;">${escapeHtml(approvedCount)} active rules</div>`
                       : ""
                   }
                 </div>
@@ -461,12 +460,92 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
     const allManualPool = editableParams.filter(
       (item) => item.source === "Not in BIM" || item.value === ""
     );
+    const groupedKeySet = new Set(["male_population", "female_population"]);
+    groupedInputs.forEach((g) => (g.fields || []).forEach((f) => groupedKeySet.add(f.parameter)));
     const visibleManualInputs = allManualPool.filter(
-      (item) => ESSENTIAL_MANUAL_KEYS.has(item.name) || addedManualKeys.has(item.name) || item.value !== ""
+      (item) => groupedKeySet.has(item.name) || addedManualKeys.has(item.name) || item.value !== ""
     );
     const hiddenManualPool = allManualPool.filter(
-      (item) => !ESSENTIAL_MANUAL_KEYS.has(item.name) && !addedManualKeys.has(item.name) && item.value === ""
+      (item) => !groupedKeySet.has(item.name) && !addedManualKeys.has(item.name) && item.value === ""
     );
+
+    const renderGroupedInputsHtml = () => {
+      const paramMap = new Map(editableParams.map((it) => [it.name, it]));
+      const popKeys = ["male_population", "female_population"].filter((k) => paramMap.has(k));
+      const sections = [];
+      if (popKeys.length) {
+        sections.push({
+          group: "Occupant Load & Population (used for Exit Capacity, Sanitary & Water Demand)",
+          fields: popKeys.map((k) => ({ parameter: k, label: paramMap.get(k).label, unit: paramMap.get(k).unit, clauses: ["Part F Table 2 / Table 3", "Part E Sec 2 Table 1-15"] })),
+        });
+      }
+      groupedInputs.forEach((g) => {
+        const unextracted = (g.fields || []).filter((f) => {
+          const pm = paramMap.get(f.parameter);
+          return !pm || pm.source === "Not in BIM" || pm.value === "";
+        });
+        if (unextracted.length) {
+          sections.push({ group: g.group, fields: unextracted });
+        }
+      });
+      const extraManual = visibleManualInputs.filter((it) => !groupedKeySet.has(it.name));
+      if (extraManual.length) {
+        sections.push({
+          group: "Additional Manual Parameters",
+          fields: extraManual.map((it) => ({ parameter: it.name, label: it.label, unit: it.unit, clauses: [] })),
+        });
+      }
+      if (!sections.length) {
+        return `<div class="muted" style="font-size:13px;">All applicable parameters were extracted from the BIM model.</div>`;
+      }
+      return sections
+        .map((sec) => {
+          const rows = sec.fields
+            .map((f) => {
+              const pm = paramMap.get(f.parameter) || { name: f.parameter, label: f.label, value: "", unit: f.unit || "", source: "Not in BIM" };
+              const clauseStr = (f.clauses || []).join(" · ");
+              const canRemove = addedManualKeys.has(pm.name);
+              return `
+                <tr class="nc-param-row" data-param="${escapeHtml(pm.name)}">
+                  <td>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <span style="font-weight:700;color:${pm.value !== "" ? "#166534" : "#991b1b"};">${escapeHtml(pm.label || f.label)}</span>
+                      ${canRemove ? `<button type="button" class="chip-btn nc-remove-manual" data-param="${escapeHtml(pm.name)}" style="font-size:10.5px;padding:1px 6px;">Remove</button>` : ""}
+                    </div>
+                    <div class="path-code">${escapeHtml(pm.name)}</div>
+                  </td>
+                  <td>
+                    <input type="text" class="input nc-param-val" value="${escapeHtml(pm.value)}" placeholder="not provided" style="width:120px;" />
+                  </td>
+                  <td class="muted">${escapeHtml(pm.unit || f.unit || "")}</td>
+                  <td style="font-size:12px;color:var(--ink-muted);">${escapeHtml(clauseStr || pm.how_found || "—")}</td>
+                </tr>
+              `;
+            })
+            .join("");
+          return `
+            <div style="margin-bottom:14px;">
+              <div style="font-weight:700;font-size:13px;padding:6px 10px;background:#f1f5f9;border-radius:6px 6px 0 0;border:1px solid var(--border);border-bottom:0;">
+                ${escapeHtml(sec.group)}
+              </div>
+              <div class="table-scroll-full">
+                <table class="data-table" style="margin:0;">
+                  <thead>
+                    <tr>
+                      <th>Parameter</th>
+                      <th>Value</th>
+                      <th>Unit</th>
+                      <th>Required By Clause(s)</th>
+                    </tr>
+                  </thead>
+                  <tbody>${rows}</tbody>
+                </table>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    };
 
     return `
       <div style="max-width:1160px;margin:0 auto;display:flex;flex-direction:column;gap:16px;">
@@ -584,22 +663,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                 </div>`
               : ""
           }
-          <div class="table-scroll-full">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Parameter</th>
-                  <th>Value</th>
-                  <th>Unit</th>
-                  <th>Notes / Requirement</th>
-                  <th>Location</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${renderParamTableRows(visibleManualInputs)}
-              </tbody>
-            </table>
-          </div>
+          ${renderGroupedInputsHtml()}
         </div>
 
         <div class="card compact-banner">
@@ -728,6 +792,20 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
           btn.disabled = false;
         }
       });
+    });
+
+    root.querySelector("#nc-meta-occupancy")?.addEventListener("change", async (e) => {
+      const newOcc = e.target.value;
+      if (parsed) parsed.suggested_occupancy = newOcc;
+      try {
+        const res = await apiFetch("/api/checks/preview-inputs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ occupancy_group: newOcc, parameters: collectParamsPayload() }),
+        });
+        groupedInputs = Array.isArray(res.grouped_inputs) ? res.grouped_inputs : [];
+        render();
+      } catch (_) {}
     });
 
     root.querySelectorAll(".nc-pack-chk").forEach((chk) => {

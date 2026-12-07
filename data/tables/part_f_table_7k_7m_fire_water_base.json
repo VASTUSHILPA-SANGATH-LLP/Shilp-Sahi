@@ -1,0 +1,238 @@
+{
+  "table_id": "part_f_table_7k_7m",
+  "table_number": "Table 7K & Table 7M",
+  "title": "Base Calculations for Combined Protection System (7K) and Hose Stream Protection System (7M)",
+  "part": "PART F FIRE AND LIFE SAFETY",
+  "source_clauses": [
+    "5.1.1(a)",
+    "5.1.2.1",
+    "D-6.1"
+  ],
+  "pages": [
+    2820,
+    2821
+  ],
+  "page_images": [
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2820.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2821.png"
+  ],
+  "verified": false,
+  "units": {
+    "hose_flow_lpm": "lpm",
+    "duration_min": "min",
+    "pump_lpm": "lpm"
+  },
+  "columns": [
+    "table",
+    "level",
+    "hazard",
+    "sprinkler_density_mm_min",
+    "sprinkler_area_m2",
+    "hose_flow_lpm",
+    "hose_streams",
+    "pump_capacity",
+    "duration_min_range"
+  ],
+  "rows": [
+    {
+      "table": "7K",
+      "level": "CL-1",
+      "hazard": "Extra Low Hazard -1",
+      "sprinkler_density_mm_min": 2.25,
+      "sprinkler_area_m2": 84,
+      "hose_flow_lpm": 50,
+      "hose_streams": 2,
+      "pump_capacity": "379 lpm x 1",
+      "duration_min_range": [
+        30,
+        60
+      ]
+    },
+    {
+      "table": "7K",
+      "level": "CL-2",
+      "hazard": "Extra Low Hazard -2",
+      "sprinkler_density_mm_min": 4.1,
+      "sprinkler_area_m2": 140,
+      "hose_flow_lpm": 170,
+      "hose_streams": 2,
+      "pump_capacity": "946 lpm x 1",
+      "duration_min_range": [
+        30,
+        60
+      ]
+    },
+    {
+      "table": "7K",
+      "level": "CL-3",
+      "hazard": "Low Hazard",
+      "sprinkler_density_mm_min": 6.1,
+      "sprinkler_area_m2": 230,
+      "hose_flow_lpm": 285,
+      "hose_streams": 3,
+      "pump_capacity": "1892 lpm x 1",
+      "duration_min_range": [
+        30,
+        60
+      ]
+    },
+    {
+      "table": "7K",
+      "level": "CL-4",
+      "hazard": "Moderate Hazard -1",
+      "sprinkler_density_mm_min": 8.1,
+      "sprinkler_area_m2": 230,
+      "hose_flow_lpm": 285,
+      "hose_streams": 3,
+      "pump_capacity": "2500 lpm x 1",
+      "duration_min_range": [
+        60,
+        120
+      ]
+    },
+    {
+      "table": "7K",
+      "level": "CL-5",
+      "hazard": "Moderate Hazard -2",
+      "sprinkler_density_mm_min": 12.2,
+      "sprinkler_area_m2": 230,
+      "hose_flow_lpm": 475,
+      "hose_streams": 3,
+      "pump_capacity": "3785 lpm x 1",
+      "duration_min_range": [
+        60,
+        120
+      ]
+    },
+    {
+      "table": "7K",
+      "level": "CL-6",
+      "hazard": "Extra Hazard -1",
+      "sprinkler_density_mm_min": 16.3,
+      "sprinkler_area_m2": 230,
+      "hose_flow_lpm": 475,
+      "hose_streams": 3,
+      "pump_capacity": "4731 lpm x 1",
+      "duration_min_range": [
+        60,
+        120
+      ]
+    },
+    {
+      "table": "7K",
+      "level": "CL-7",
+      "hazard": "Extra Hazard -2",
+      "sprinkler_density_mm_min": 18.3,
+      "sprinkler_area_m2": 280,
+      "hose_flow_lpm": 670,
+      "hose_streams": 4,
+      "pump_capacity": "7570 lpm x 1",
+      "duration_min_range": [
+        60,
+        120
+      ]
+    },
+    {
+      "table": "7K",
+      "level": "CL-8",
+      "hazard": "High Hazard",
+      "sprinkler_density_mm_min": 24.5,
+      "sprinkler_area_m2": 280,
+      "hose_flow_lpm": 1050,
+      "hose_streams": 4,
+      "pump_capacity": "4731 lpm x 2",
+      "duration_min_range": [
+        60,
+        120
+      ]
+    },
+    {
+      "table": "7M",
+      "level": "HL-1",
+      "hazard": "Extra Light -1",
+      "sprinkler_density_mm_min": null,
+      "sprinkler_area_m2": null,
+      "hose_flow_lpm": 50,
+      "hose_streams": 4,
+      "pump_capacity": "379 lpm x 1",
+      "duration_min_range": [
+        30,
+        60
+      ]
+    },
+    {
+      "table": "7M",
+      "level": "HL-2",
+      "hazard": "Extra Light -2",
+      "sprinkler_density_mm_min": null,
+      "sprinkler_area_m2": null,
+      "hose_flow_lpm": 170,
+      "hose_streams": 4,
+      "pump_capacity": "946 lpm x 1",
+      "duration_min_range": [
+        30,
+        60
+      ]
+    },
+    {
+      "table": "7M",
+      "level": "HL-3",
+      "hazard": "Low Hazard",
+      "sprinkler_density_mm_min": null,
+      "sprinkler_area_m2": null,
+      "hose_flow_lpm": 270,
+      "hose_streams": 4,
+      "pump_capacity": "1514 lpm x 1",
+      "duration_min_range": [
+        30,
+        60
+      ]
+    },
+    {
+      "table": "7M",
+      "level": "HL-4",
+      "hazard": "Moderate -1",
+      "sprinkler_density_mm_min": null,
+      "sprinkler_area_m2": null,
+      "hose_flow_lpm": 475,
+      "hose_streams": 4,
+      "pump_capacity": "2839 lpm x 1",
+      "duration_min_range": [
+        60,
+        120
+      ]
+    },
+    {
+      "table": "7M",
+      "level": "HL-5",
+      "hazard": "Moderate -2",
+      "sprinkler_density_mm_min": null,
+      "sprinkler_area_m2": null,
+      "hose_flow_lpm": 670,
+      "hose_streams": 5,
+      "pump_capacity": "4731 lpm x 1",
+      "duration_min_range": [
+        60,
+        120
+      ]
+    },
+    {
+      "table": "7M",
+      "level": "HL-6",
+      "hazard": "Extra Hazard",
+      "sprinkler_density_mm_min": null,
+      "sprinkler_area_m2": null,
+      "hose_flow_lpm": 670,
+      "hose_streams": 6,
+      "pump_capacity": "5677 lpm x 1",
+      "duration_min_range": [
+        60,
+        120
+      ]
+    }
+  ],
+  "notes": [
+    "Note 2: Duration of firefighting may be decided from 30 min to 120 min based on hazard.",
+    "Note 3: Required quantity of water = Total flow (lpm) * duration (min)."
+  ]
+}

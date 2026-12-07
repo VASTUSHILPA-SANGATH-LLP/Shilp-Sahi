@@ -1,0 +1,88 @@
+{
+  "table_id": "part_d_sec5a_lift_traffic",
+  "table_number": "Tables 1, 2, 3, 4, 5",
+  "title": "Office/Commercial/Hotel Lift Traffic Criteria (Occupancy Area, Quantity of Service, Interval, Waiting Time, Nominal Travel Time)",
+  "part": "PART D BUILDING SERVICES SECTION 5A LIFTS",
+  "source_clauses": [
+    "4.2.2.3",
+    "4.2.3",
+    "4.2.4",
+    "4.2.8"
+  ],
+  "pages": [
+    2226,
+    2227,
+    2229
+  ],
+  "page_images": [
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2226.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2227.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2229.png"
+  ],
+  "verified": false,
+  "units": {
+    "handling_capacity_pct": "% of population per 5 min",
+    "interval_s": "s",
+    "waiting_time_s": "s",
+    "nominal_travel_time_s": "s"
+  },
+  "columns": [
+    "table",
+    "category",
+    "metric",
+    "value"
+  ],
+  "rows": [
+    {
+      "table": "Table 1",
+      "category": "Premium Office",
+      "metric": "open_plan_m2_per_person / cellular_m2_per_person",
+      "value": "10 / 12 m2"
+    },
+    {
+      "table": "Table 1",
+      "category": "Regular Office",
+      "metric": "open_plan_m2_per_person / cellular_m2_per_person",
+      "value": "8 / 10 m2"
+    },
+    {
+      "table": "Table 1",
+      "category": "Low end Office",
+      "metric": "open_plan_m2_per_person / cellular_m2_per_person",
+      "value": "5 / 8 m2"
+    },
+    {
+      "table": "Table 2",
+      "category": "Multi tenancy Office",
+      "metric": "quantity_of_service_5min_pct",
+      "value": "10 to 15 %"
+    },
+    {
+      "table": "Table 2",
+      "category": "Single tenancy Office",
+      "metric": "quantity_of_service_5min_pct",
+      "value": "15 to 25 %"
+    },
+    {
+      "table": "Table 3",
+      "category": "Excellent / Good / Fair / Poor / Unsatisfactory",
+      "metric": "interval_s",
+      "value": "<25 / 30-35 / 35-40 / 40-45 / >=45 s"
+    },
+    {
+      "table": "Table 4",
+      "category": "Premium / Regular Office",
+      "metric": "avg_waiting_time_s",
+      "value": "<25 s / 25-35 s"
+    },
+    {
+      "table": "Table 5",
+      "category": "Excellent / Good / Satisfactory",
+      "metric": "nominal_travel_time_s",
+      "value": "15-25 / >25-35 / >35-45 s"
+    }
+  ],
+  "notes": [
+    "Clause 4.2.6: Number of lifts is determined from RTT / handling capacity / interval, not a fixed floor-count table."
+  ]
+}

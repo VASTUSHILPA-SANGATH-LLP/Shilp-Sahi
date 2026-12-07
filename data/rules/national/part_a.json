@@ -1,0 +1,13 @@
+{
+  "version": "2026.1",
+  "part": "PART A INTRODUCTION",
+  "code": "NBCS 2026 (SP 7)",
+  "coverage_summary": {
+    "auto_model": 0,
+    "architect_input": 0,
+    "unmeasurable_geometry": 0,
+    "not_checkable_process_or_material": 26,
+    "note": "Part A (Annex A, p. 51-54) covers qualifications and registration of building professionals (architects, engineers, peer reviewers). No building geometry or layout thresholds."
+  },
+  "rules": []
+}

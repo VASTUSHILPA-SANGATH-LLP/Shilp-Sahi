@@ -260,7 +260,7 @@ def test_rules_and_settings_api_endpoints(tmp_path: Path, monkeypatch):
         assert seed_resp.status_code == 200
         assert seed_resp.json()["created"] >= 35
 
-        create_resp = client.post(
+        bad_create = client.post(
             "/api/rules",
             json={
                 "rule_id": "API_FAR",
@@ -272,18 +272,23 @@ def test_rules_and_settings_api_endpoints(tmp_path: Path, monkeypatch):
                 "unit": "ratio",
             },
         )
-        assert create_resp.status_code == 201
-        assert create_resp.json()["status"] == "DRAFT"
+        assert bad_create.status_code == 400
 
-        bad_approve = client.post("/api/rules/API_FAR/approve", json={"approved_by": "arch"})
-        assert bad_approve.status_code == 400
-
-        ok_approve = client.post(
-            "/api/rules/API_FAR/approve",
-            json={"approved_by": "senior_arch", "threshold": 2.4},
+        create_resp = client.post(
+            "/api/rules",
+            json={
+                "rule_id": "API_FAR",
+                "title": "Max FAR",
+                "source": {"type": "LOCAL_RULES", "clause_id": "GDCR-1"},
+                "target": {"entity_type": "building"},
+                "parameter": "far_achieved",
+                "operator": "<=",
+                "threshold": 2.4,
+                "unit": "ratio",
+            },
         )
-        assert ok_approve.status_code == 200
-        assert ok_approve.json()["status"] == "APPROVED"
+        assert create_resp.status_code == 201
+        assert create_resp.json()["threshold"] == 2.4
 
         put_settings = client.put(
             "/api/settings",

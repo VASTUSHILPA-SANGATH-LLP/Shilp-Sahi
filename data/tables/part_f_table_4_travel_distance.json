@@ -1,0 +1,128 @@
+{
+  "table_id": "part_f_table_4",
+  "table_number": "Table 4",
+  "title": "Travel Distance (Based on Occupancy and Construction Type)",
+  "part": "PART F FIRE AND LIFE SAFETY",
+  "source_clauses": [
+    "4.4.2.1",
+    "4.4.2.2(a)",
+    "4.4.2.4.2(a)",
+    "6.8.1.1"
+  ],
+  "pages": [
+    2775,
+    2776
+  ],
+  "page_images": [
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2775.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2776.png"
+  ],
+  "verified": false,
+  "units": {
+    "type_1_2_unsprinklered_m": "m",
+    "type_1_2_sprinklered_m": "m",
+    "type_3_4_m": "m"
+  },
+  "columns": [
+    "sl_no",
+    "occupancy_group",
+    "occupancy_label",
+    "type_1_2_unsprinklered_m",
+    "type_1_2_sprinklered_m",
+    "type_3_4_m"
+  ],
+  "rows": [
+    {
+      "sl_no": "i)",
+      "occupancy_group": "A",
+      "occupancy_label": "Residential (Group A)",
+      "type_1_2_unsprinklered_m": 30.0,
+      "type_1_2_sprinklered_m": 60.0,
+      "type_3_4_m": 22.5
+    },
+    {
+      "sl_no": "ii)",
+      "occupancy_group": "B",
+      "occupancy_label": "Educational (Group B)",
+      "type_1_2_unsprinklered_m": 30.0,
+      "type_1_2_sprinklered_m": 45.0,
+      "type_3_4_m": 22.5
+    },
+    {
+      "sl_no": "iii)",
+      "occupancy_group": "C",
+      "occupancy_label": "Institutional (Group C)",
+      "type_1_2_unsprinklered_m": 30.0,
+      "type_1_2_sprinklered_m": 45.0,
+      "type_3_4_m": 22.5
+    },
+    {
+      "sl_no": "iv)",
+      "occupancy_group": "D",
+      "occupancy_label": "Assembly (Group D)",
+      "type_1_2_unsprinklered_m": 30.0,
+      "type_1_2_sprinklered_m": 45.0,
+      "type_3_4_m": 30.0
+    },
+    {
+      "sl_no": "v)(a)",
+      "occupancy_group": "E",
+      "occupancy_label": "Business (including admin area of Datacentre)",
+      "type_1_2_unsprinklered_m": 30.0,
+      "type_1_2_sprinklered_m": 60.0,
+      "type_3_4_m": 30.0
+    },
+    {
+      "sl_no": "v)(b)",
+      "occupancy_group": "E_DC",
+      "occupancy_label": "Datacentre building",
+      "type_1_2_unsprinklered_m": null,
+      "type_1_2_sprinklered_m": 60.0,
+      "type_3_4_m": null
+    },
+    {
+      "sl_no": "vi)",
+      "occupancy_group": "F",
+      "occupancy_label": "Mercantile (Group F)",
+      "type_1_2_unsprinklered_m": 30.0,
+      "type_1_2_sprinklered_m": 45.0,
+      "type_3_4_m": 30.0
+    },
+    {
+      "sl_no": "vii)(a)",
+      "occupancy_group": "G1_G2",
+      "occupancy_label": "Industrial G-1, G-2",
+      "type_1_2_unsprinklered_m": 45.0,
+      "type_1_2_sprinklered_m": 60.0,
+      "type_3_4_m": null
+    },
+    {
+      "sl_no": "vii)(b)",
+      "occupancy_group": "G3",
+      "occupancy_label": "Industrial G-3",
+      "type_1_2_unsprinklered_m": 22.5,
+      "type_1_2_sprinklered_m": 45.0,
+      "type_3_4_m": null
+    },
+    {
+      "sl_no": "viii)",
+      "occupancy_group": "H",
+      "occupancy_label": "Storage (Group H)",
+      "type_1_2_unsprinklered_m": 30.0,
+      "type_1_2_sprinklered_m": 90.0,
+      "type_3_4_m": null
+    },
+    {
+      "sl_no": "ix)",
+      "occupancy_group": "J",
+      "occupancy_label": "Hazardous (Group J)",
+      "type_1_2_unsprinklered_m": 22.5,
+      "type_1_2_sprinklered_m": 30.0,
+      "type_3_4_m": null
+    }
+  ],
+  "notes": [
+    "Note 1: Common path of travel should not exceed 50% of the above distances.",
+    "Note 3: For G, H, J, Construction of Type 3 or Type 4 is not permitted."
+  ]
+}

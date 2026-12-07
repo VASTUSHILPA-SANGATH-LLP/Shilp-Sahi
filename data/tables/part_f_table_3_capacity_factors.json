@@ -1,0 +1,99 @@
+{
+  "table_id": "part_f_table_3",
+  "table_number": "Table 3",
+  "title": "Capacity Factors",
+  "part": "PART F FIRE AND LIFE SAFETY",
+  "source_clauses": [
+    "4.4.2.1",
+    "4.4.2.3(c)",
+    "4.4.2.4.1(b)",
+    "4.4.2.4.2(a)",
+    "4.4.2.4.3.5(a)"
+  ],
+  "pages": [
+    2774
+  ],
+  "page_images": [
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2774.png"
+  ],
+  "verified": false,
+  "units": {
+    "stairways_mm_per_person": "mm/person",
+    "level_and_ramps_mm_per_person": "mm/person"
+  },
+  "columns": [
+    "sl_no",
+    "occupancy_group",
+    "occupancy_label",
+    "stairways_mm_per_person",
+    "level_and_ramps_mm_per_person"
+  ],
+  "rows": [
+    {
+      "sl_no": "i)",
+      "occupancy_group": "A",
+      "occupancy_label": "Residential (Group A)",
+      "stairways_mm_per_person": 10.0,
+      "level_and_ramps_mm_per_person": 6.5
+    },
+    {
+      "sl_no": "ii)",
+      "occupancy_group": "B",
+      "occupancy_label": "Educational (Group B)",
+      "stairways_mm_per_person": 10.0,
+      "level_and_ramps_mm_per_person": 6.5
+    },
+    {
+      "sl_no": "iii)",
+      "occupancy_group": "C",
+      "occupancy_label": "Institutional (Group C)",
+      "stairways_mm_per_person": 15.0,
+      "level_and_ramps_mm_per_person": 13.0
+    },
+    {
+      "sl_no": "iv)",
+      "occupancy_group": "D",
+      "occupancy_label": "Assembly (Group D)",
+      "stairways_mm_per_person": 10.0,
+      "level_and_ramps_mm_per_person": 6.5
+    },
+    {
+      "sl_no": "v)",
+      "occupancy_group": "E",
+      "occupancy_label": "Business (Group E)",
+      "stairways_mm_per_person": 10.0,
+      "level_and_ramps_mm_per_person": 6.5
+    },
+    {
+      "sl_no": "vi)",
+      "occupancy_group": "F",
+      "occupancy_label": "Mercantile (Group F)",
+      "stairways_mm_per_person": 10.0,
+      "level_and_ramps_mm_per_person": 6.5
+    },
+    {
+      "sl_no": "vii)",
+      "occupancy_group": "G",
+      "occupancy_label": "Industrial (Group G)",
+      "stairways_mm_per_person": 10.0,
+      "level_and_ramps_mm_per_person": 6.5
+    },
+    {
+      "sl_no": "viii)",
+      "occupancy_group": "H",
+      "occupancy_label": "Storage (Group H)",
+      "stairways_mm_per_person": 10.0,
+      "level_and_ramps_mm_per_person": 6.5
+    },
+    {
+      "sl_no": "ix)",
+      "occupancy_group": "J",
+      "occupancy_label": "Hazardous (Group J)",
+      "stairways_mm_per_person": 18.0,
+      "level_and_ramps_mm_per_person": 10.0
+    }
+  ],
+  "notes": [
+    "Clause 4.4.2.4.1(b): Minimum exit doorway width is 1000 mm (2000 mm for Assembly); height >= 2000 mm."
+  ]
+}

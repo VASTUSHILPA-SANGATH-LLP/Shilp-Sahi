@@ -1,0 +1,119 @@
+{
+  "version": "2026.1",
+  "part": "PART C STRUCTURAL DESIGN",
+  "code": "NBCS 2026 (SP 7)",
+  "coverage_summary": {
+    "auto_model": 4,
+    "architect_input": 1,
+    "unmeasurable_geometry": 12,
+    "not_checkable_process_or_material": 3890,
+    "note": "Part C covers structural loads, geotechnical, timber, masonry, concrete, steel, prefab, and glazing calculations; 5 geometric architectural checks extracted."
+  },
+  "rules": [
+    {
+      "id": "NBC_C4_10_2_5_2_PARAPET_THICKNESS",
+      "part": "PART C",
+      "section": "Section 4 Masonry",
+      "clause": "10.2.5.2",
+      "page": 751,
+      "title": "Masonry parapet wall minimum thickness (>= 200 mm)",
+      "severity": "Major",
+      "data_source": "model",
+      "input_group": "Structural Geometry",
+      "applies_when": {
+        "has_parapet_walls": true
+      },
+      "parameter": "parapet_min_thickness_m",
+      "comparator": ">=",
+      "threshold": 0.2,
+      "unit": "m",
+      "fix_message": "Increase masonry parapet wall thickness to at least 0.20 m (200 mm) per Part C Sec 4 cl. 10.2.5.2.",
+      "missing_data_message": "Provide masonry parapet wall thickness (m).",
+      "source_text_snippet": "Parapet walls shall be at least 200 mm thick and height shall not exceed 3 times the thickness."
+    },
+    {
+      "id": "NBC_C4_10_2_5_2_PARAPET_SLENDERNESS",
+      "part": "PART C",
+      "section": "Section 4 Masonry",
+      "clause": "10.2.5.2",
+      "page": 751,
+      "title": "Masonry parapet height-to-thickness ratio (<= 3.0)",
+      "severity": "Major",
+      "data_source": "model",
+      "input_group": "Structural Geometry",
+      "applies_when": {
+        "has_parapet_walls": true
+      },
+      "parameter": "parapet_max_slenderness",
+      "comparator": "<=",
+      "threshold": 3.0,
+      "unit": "ratio",
+      "fix_message": "Reduce masonry parapet height or thicken parapet wall so height does not exceed 3 times thickness.",
+      "missing_data_message": "Provide masonry parapet height-to-thickness ratio.",
+      "source_text_snippet": "Parapet walls shall be at least 200 mm thick and height shall not exceed 3 times the thickness."
+    },
+    {
+      "id": "NBC_C4_9_1_5_2_PARAPET_MAX_HEIGHT",
+      "part": "PART C",
+      "section": "Section 4 Masonry",
+      "clause": "9.1.5.2",
+      "page": 732,
+      "title": "Masonry parapet maximum height with top tie-beam (<= 1.20 m)",
+      "severity": "Major",
+      "data_source": "model",
+      "input_group": "Structural Geometry",
+      "applies_when": {
+        "has_parapet_walls": true
+      },
+      "parameter": "parapet_max_height_m",
+      "comparator": "<=",
+      "threshold": 1.2,
+      "unit": "m",
+      "fix_message": "Limit masonry parapet wall height to 1.20 m (or use engineered RC/metal railing above masonry).",
+      "missing_data_message": "Provide masonry parapet maximum height (m).",
+      "source_text_snippet": "When a parapet is not confined by tie-beams, its height shall not be more than 3 times its thickness. For parapet walls with top tie-beams, the height shall not be more than 1.2 m."
+    },
+    {
+      "id": "NBC_C6A_10_11_3_1_BLOCK_LENGTH_EXPANSION",
+      "part": "PART C",
+      "section": "Section 6A Steel",
+      "clause": "10.11.3.1",
+      "page": 884,
+      "title": "Maximum continuous covered building block length without expansion joint (<= 180 m)",
+      "severity": "Minor",
+      "data_source": "model",
+      "input_group": "Structural Geometry",
+      "applies_when": {
+        "max_storeys": 3
+      },
+      "parameter": "building_max_length_m",
+      "comparator": "<=",
+      "threshold": 180.0,
+      "unit": "m",
+      "fix_message": "Provide structural expansion joints so continuous covered block length does not exceed 180 m.",
+      "missing_data_message": "Provide maximum continuous building block length (m).",
+      "source_text_snippet": "If one bay of longitudinal bracing is provided at the centre of the building or building section, the length of the building section may be restricted to 180 m in case of covered buildings."
+    },
+    {
+      "id": "NBC_C8_7_1_3_LOW_GLAZING_SAFETY_GLASS",
+      "part": "PART C",
+      "section": "Section 8 Glass and Glazing",
+      "clause": "7.1.3",
+      "page": 1426,
+      "title": "Safety glass (toughened/laminated) for glazing within 1.5 m above floor level",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Structural Geometry",
+      "applies_when": {
+        "has_low_glazing": true
+      },
+      "parameter": "low_glazing_safety_glass",
+      "comparator": "==",
+      "threshold": 1,
+      "unit": "bool",
+      "fix_message": "Specify toughened (tempered) or laminated safety glass for all window/glazing panels within 1.5 m of floor level.",
+      "missing_data_message": "Confirm whether glazing below 1.5 m sill height uses toughened/laminated safety glass (low_glazing_safety_glass: 1=Yes, 0=No).",
+      "source_text_snippet": "Where any glazing is within 1.5 m above the floor level of a building, it is considered likely to be subjected to human impact and hence, shall comply with the human impact safety requirements of this Section (toughened or laminated safety glass)."
+    }
+  ]
+}

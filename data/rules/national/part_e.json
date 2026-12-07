@@ -1,0 +1,355 @@
+{
+  "version": "2026.1",
+  "part": "PART E PLUMBING SERVICES (INCLUDING SOLID WASTE MANAGEMENT)",
+  "code": "NBCS 2026 (SP 7)",
+  "coverage_summary": {
+    "auto_model": 9,
+    "architect_input": 5,
+    "unmeasurable_geometry": 15,
+    "not_checkable_process_or_material": 968,
+    "note": "Covers potable water supply, Table 1 domestic water storage (UGT+OHT), residential & Table 1-15 non-residential sanitary fixtures (WCs, urinals, wash basins, drinking fountains, cleaner's sinks), and >5-storey refuse chutes."
+  },
+  "rules": [
+    {
+      "id": "NBC_E1_3_1_1_POTABLE_WATER_MIN",
+      "part": "PART E",
+      "section": "Section 1 Water Supply",
+      "clause": "3.1.1",
+      "page": 2517,
+      "title": "Potable drinking water provision for occupied premises",
+      "severity": "Major",
+      "data_source": "model",
+      "input_group": "Sanitary & Services",
+      "applies_when": {},
+      "parameter": "drinking_water_count",
+      "comparator": ">=",
+      "threshold": 1,
+      "unit": "count",
+      "fix_message": "Provide at least 1 potable drinking water outlet/dispenser (not inside toilet rooms per Part E Sec 2 cl. 4.2.5.1(c)).",
+      "missing_data_message": "Model a drinking water point in Archicad or enter drinking_water_count.",
+      "source_text_snippet": "All premises intended for human habitation, occupancy, or use shall be provided with supply of potable water."
+    },
+    {
+      "id": "NBC_E1_4_4_10_DOMESTIC_WATER_STORAGE",
+      "part": "PART E",
+      "section": "Section 1 Water Supply",
+      "clause": "4.1.2 & 4.4.10",
+      "page": 2522,
+      "title": "Domestic water storage capacity (UGT + OHT = 2 days demand per Table 1)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Sanitary & Services",
+      "applies_when": {
+        "occupancies_not": [
+          "Residential"
+        ]
+      },
+      "parameter": "domestic_water_tank_litres",
+      "comparator": ">=",
+      "table_lookup": {
+        "table_file": "part_e_sec1_table_1_water_demand.json",
+        "mode": "domestic_water_2day_litres"
+      },
+      "unit": "litres",
+      "fix_message": "Size combined UGT (1.5 days) + OHT (0.5 day) domestic water tanks to hold at least 2.0 days of Table 1 water demand.",
+      "missing_data_message": "Enter combined domestic water tank capacity in litres (domestic_water_tank_litres) and population/built-up area.",
+      "source_text_snippet": "Minimum requirements for water supply for buildings other than residences shall be in accordance with Table 1... the capacity of UGT and OHT may be taken as one and a half days and half a day demand."
+    },
+    {
+      "id": "NBC_E2_4_2_2_RES_WC_MIN",
+      "part": "PART E",
+      "section": "Section 2 Drainage and Sanitation",
+      "clause": "4.2.2",
+      "page": 2590,
+      "title": "Residential dwelling minimum water closet (WC) provision (>= 1)",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Sanitary & Services",
+      "applies_when": {
+        "occupancies": [
+          "Residential"
+        ]
+      },
+      "parameter": "wc_count",
+      "comparator": ">=",
+      "threshold": 1,
+      "unit": "count",
+      "fix_message": "Provide at least 1 water closet (WC) in the residential dwelling.",
+      "missing_data_message": "Place WC object(s) in Archicad or enter wc_count.",
+      "source_text_snippet": "Each dwelling unit on premises... shall have at least one water closet, one kitchen wash place or a sink, and one bathing place or shower."
+    },
+    {
+      "id": "NBC_E2_4_2_2_RES_KITCHEN_SINK_MIN",
+      "part": "PART E",
+      "section": "Section 2 Drainage and Sanitation",
+      "clause": "4.2.2",
+      "page": 2590,
+      "title": "Residential dwelling minimum kitchen sink / wash place (>= 1)",
+      "severity": "Major",
+      "data_source": "model",
+      "input_group": "Sanitary & Services",
+      "applies_when": {
+        "occupancies": [
+          "Residential"
+        ]
+      },
+      "parameter": "kitchen_sink_count",
+      "comparator": ">=",
+      "threshold": 1,
+      "unit": "count",
+      "fix_message": "Provide at least 1 kitchen sink or wash place with tap and floor trap.",
+      "missing_data_message": "Place a Kitchen Sink object in Archicad or enter kitchen_sink_count.",
+      "source_text_snippet": "Each dwelling unit on premises... shall have at least one water closet, one kitchen wash place or a sink, and one bathing place or shower."
+    },
+    {
+      "id": "NBC_E2_4_2_2_RES_BATH_SHOWER_MIN",
+      "part": "PART E",
+      "section": "Section 2 Drainage and Sanitation",
+      "clause": "4.2.2",
+      "page": 2590,
+      "title": "Residential dwelling minimum bathing place / shower (>= 1)",
+      "severity": "Major",
+      "data_source": "model",
+      "input_group": "Sanitary & Services",
+      "applies_when": {
+        "occupancies": [
+          "Residential"
+        ]
+      },
+      "parameter": "bath_shower_count",
+      "comparator": ">=",
+      "threshold": 1,
+      "unit": "count",
+      "fix_message": "Provide at least 1 bathroom shower or bathtub in the dwelling.",
+      "missing_data_message": "Place a Shower/Bathtub object in Archicad or enter bath_shower_count.",
+      "source_text_snippet": "Each dwelling unit on premises... shall have at least one water closet, one kitchen wash place or a sink, and one bathing place or shower."
+    },
+    {
+      "id": "NBC_E2_4_2_3_RES_WASH_BASIN_MIN",
+      "part": "PART E",
+      "section": "Section 2 Drainage and Sanitation",
+      "clause": "4.2.3 & 3.1.5",
+      "page": 2590,
+      "title": "Minimum wash basin / lavatory cleaning fixture (>= 1)",
+      "severity": "Major",
+      "data_source": "model",
+      "input_group": "Sanitary & Services",
+      "applies_when": {},
+      "parameter": "wash_basin_count",
+      "comparator": ">=",
+      "threshold": 1,
+      "unit": "count",
+      "fix_message": "Provide at least 1 wash basin / cleaning fixture.",
+      "missing_data_message": "Place Wash Basin object(s) in Archicad or enter wash_basin_count.",
+      "source_text_snippet": "All other structures for human occupancy... shall have adequate sanitary facilities, but in no case less than one water closet and one other fixture for cleaning purposes."
+    },
+    {
+      "id": "NBC_E2_4_2_5_1_NONRES_WC_POPULATION",
+      "part": "PART E",
+      "section": "Section 2 Drainage and Sanitation",
+      "clause": "4.2.5.1",
+      "page": 2590,
+      "title": "Non-residential WC count by population (Part E Sec 2 Tables 1-15)",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "Sanitary & Services",
+      "applies_when": {
+        "occupancies": [
+          "Educational",
+          "Institutional",
+          "Assembly",
+          "Business",
+          "Mercantile"
+        ]
+      },
+      "parameter": "wc_count",
+      "comparator": ">=",
+      "table_lookup": {
+        "table_file": "part_e_sec2_sanitary_fixtures.json",
+        "mode": "sanitary_wc_count"
+      },
+      "unit": "count",
+      "fix_message": "Add Male and Female WCs to satisfy Part E Sec 2 Table 1-15 fixture ratios for the building population.",
+      "missing_data_message": "Provide wc_count (from BIM) and Male/Female population (or built-up area for Table 2 estimate).",
+      "source_text_snippet": "The requirements for fitments for drainage and sanitation in the case of buildings other than residences shall be in accordance with Table 1 to Table 17."
+    },
+    {
+      "id": "NBC_E2_4_2_5_1_NONRES_URINAL_POPULATION",
+      "part": "PART E",
+      "section": "Section 2 Drainage and Sanitation",
+      "clause": "4.2.5.1",
+      "page": 2590,
+      "title": "Non-residential Male Urinal count by population (Part E Sec 2 Tables 1-15)",
+      "severity": "Major",
+      "data_source": "model",
+      "input_group": "Sanitary & Services",
+      "applies_when": {
+        "occupancies": [
+          "Educational",
+          "Institutional",
+          "Assembly",
+          "Business",
+          "Mercantile"
+        ],
+        "min_male_pop_for_urinal": true
+      },
+      "parameter": "urinal_count",
+      "comparator": ">=",
+      "table_lookup": {
+        "table_file": "part_e_sec2_sanitary_fixtures.json",
+        "mode": "sanitary_urinal_count"
+      },
+      "unit": "count",
+      "fix_message": "Add Urinals to meet Part E Sec 2 Table 1-15 Male population fixture requirements.",
+      "missing_data_message": "Provide urinal_count (from BIM) and Male population.",
+      "source_text_snippet": "The requirements for fitments for drainage and sanitation in the case of buildings other than residences shall be in accordance with Table 1 to Table 17."
+    },
+    {
+      "id": "NBC_E2_4_2_5_1_NONRES_BASIN_POPULATION",
+      "part": "PART E",
+      "section": "Section 2 Drainage and Sanitation",
+      "clause": "4.2.5.1",
+      "page": 2590,
+      "title": "Non-residential Wash Basin count by population (Part E Sec 2 Tables 1-15)",
+      "severity": "Major",
+      "data_source": "model",
+      "input_group": "Sanitary & Services",
+      "applies_when": {
+        "occupancies": [
+          "Educational",
+          "Institutional",
+          "Assembly",
+          "Business",
+          "Mercantile"
+        ]
+      },
+      "parameter": "wash_basin_count",
+      "comparator": ">=",
+      "table_lookup": {
+        "table_file": "part_e_sec2_sanitary_fixtures.json",
+        "mode": "sanitary_wash_basin_count"
+      },
+      "unit": "count",
+      "fix_message": "Add Wash Basins to meet Part E Sec 2 Table 1-15 population fixture requirements.",
+      "missing_data_message": "Provide wash_basin_count (from BIM) and Male/Female population.",
+      "source_text_snippet": "The requirements for fitments for drainage and sanitation in the case of buildings other than residences shall be in accordance with Table 1 to Table 17."
+    },
+    {
+      "id": "NBC_E2_4_2_5_1_CLEANERS_SINK_PER_FLOOR",
+      "part": "PART E",
+      "section": "Section 2 Drainage and Sanitation",
+      "clause": "4.2.5.1",
+      "page": 2591,
+      "title": "Cleaner's sink provision (1 per floor for non-residential buildings)",
+      "severity": "Minor",
+      "data_source": "model",
+      "input_group": "Sanitary & Services",
+      "applies_when": {
+        "occupancies": [
+          "Educational",
+          "Institutional",
+          "Assembly",
+          "Business",
+          "Mercantile"
+        ]
+      },
+      "parameter": "cleaners_sink_count",
+      "comparator": ">=",
+      "table_lookup": {
+        "table_file": "part_e_sec2_sanitary_fixtures.json",
+        "mode": "sanitary_cleaners_sink_count"
+      },
+      "unit": "count",
+      "fix_message": "Provide at least 1 Cleaner's Sink per floor in non-residential buildings.",
+      "missing_data_message": "Place Cleaner's Sink object(s) in BIM or enter cleaners_sink_count.",
+      "source_text_snippet": "Table 1 / Table 4 / Table 13 (Clause 4.2.5.1): Cleaner's sink — 1 per floor."
+    },
+    {
+      "id": "NBC_E3_4_3_1_REFUSE_CHUTE_OVER_5_STOREYS",
+      "part": "PART E",
+      "section": "Section 3 Solid Waste Management",
+      "clause": "4.3.1 & 4.4",
+      "page": 2693,
+      "title": "Refuse chute or waste dumb-waiter system for buildings > 5 storeys",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Sanitary & Services",
+      "applies_when": {
+        "min_storeys_gt": 5
+      },
+      "parameter": "refuse_chute_present",
+      "comparator": "==",
+      "threshold": 1,
+      "unit": "bool",
+      "fix_message": "Provide a refuse chute system (with ground/basement collection room) or dedicated waste dumb-waiter for buildings exceeding 5 storeys.",
+      "missing_data_message": "Confirm whether a refuse chute or waste collection dumb-waiter is provided (refuse_chute_present: 1=Yes, 0=No).",
+      "source_text_snippet": "Refuse chute system is a convenient and safe mode of transportation and collection of domestic solid wastes from buildings exceeding 5 storeys from floors at different heights."
+    },
+    {
+      "id": "NBC_E1_4_4_8_OHT_CLEARANCE_ABOVE_FIXTURE",
+      "part": "PART E",
+      "section": "Section 1 Water Supply",
+      "clause": "4.4.8",
+      "page": 2527,
+      "title": "Overhead water tank outlet elevation above highest top-floor fixture (>= 2.0 m)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Sanitary & Services",
+      "applies_when": {
+        "has_oht": true
+      },
+      "parameter": "oht_head_above_fixture_m",
+      "comparator": ">=",
+      "threshold": 2.0,
+      "unit": "m",
+      "fix_message": "Raise overhead tank staging so tank outlet is >= 2.0 m above the highest top-floor plumbing fixture.",
+      "missing_data_message": "Enter overhead tank outlet height above highest top-floor fixture in m (oht_head_above_fixture_m).",
+      "source_text_snippet": "In case of overhead tanks, bottom of the tanks shall be placed clear off the terrace slab such that the elevation difference between the outlet pipe of the tank and the highest fixture at the top floor of the building is minimum 2 m."
+    },
+    {
+      "id": "NBC_E1_4_4_7_UGT_OVERFLOW_HEIGHT",
+      "part": "PART E",
+      "section": "Section 1 Water Supply",
+      "clause": "4.4.7",
+      "page": 2527,
+      "title": "Underground water tank overflow pipe height above external ground (>= 0.60 m)",
+      "severity": "Minor",
+      "data_source": "input",
+      "input_group": "Sanitary & Services",
+      "applies_when": {
+        "has_ugt": true
+      },
+      "parameter": "ugt_overflow_height_m",
+      "comparator": ">=",
+      "threshold": 0.6,
+      "unit": "m",
+      "fix_message": "Terminate UGT overflow warning pipe >= 600 mm above external ground level with mosquito-proof grating.",
+      "missing_data_message": "Enter UGT overflow pipe height above external ground in m (ugt_overflow_height_m).",
+      "source_text_snippet": "The overflow of the tank should be well above (preferably 600 mm) the external surface level and terminate as a warning pipe with a mosquito proof grating."
+    },
+    {
+      "id": "NBC_E3_4_3_2_REFUSE_CHUTE_EXHAUST_ACPH",
+      "part": "PART E",
+      "section": "Section 3 Solid Waste Management",
+      "clause": "4.3.2(b)",
+      "page": 2694,
+      "title": "Refuse chute mechanical exhaust ventilation rate (25 to 35 ACPH)",
+      "severity": "Minor",
+      "data_source": "input",
+      "input_group": "Sanitary & Services",
+      "applies_when": {
+        "min_storeys_gt": 5
+      },
+      "parameter": "refuse_chute_exhaust_acph",
+      "comparator": "between",
+      "threshold": [
+        25.0,
+        35.0
+      ],
+      "unit": "ACPH",
+      "fix_message": "Design refuse chute exhaust system to deliver 25 to 35 air changes per hour (ACPH).",
+      "missing_data_message": "Enter refuse chute exhaust air changes per hour (refuse_chute_exhaust_acph).",
+      "source_text_snippet": "Chute system shall have the following features: b) Exhaust system with 25 to 35 air changes per hour."
+    }
+  ]
+}

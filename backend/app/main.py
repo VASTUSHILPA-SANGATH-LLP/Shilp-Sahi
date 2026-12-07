@@ -17,6 +17,7 @@ from .api.source import router as source_router
 from .config import DATA_DIR, FRONTEND_DIR, FRONTEND_STATIC_DIR, ensure_dirs, find_default_pdf
 from .db.database import init_db, db_session
 from .logging_config import logger
+from .rules.national_registry import load_all_national_rules
 from .rules.seed_rules import seed_guideline_packs_and_rules
 
 
@@ -81,10 +82,8 @@ def health_check():
             FROM ingest_meta WHERE id = 1
             """
         ).fetchone()
-        rule_count = conn.execute("SELECT COUNT(*) AS cnt FROM rules").fetchone()["cnt"]
-        approved_count = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM rules WHERE status = 'APPROVED'"
-        ).fetchone()["cnt"]
+        rule_count = len(load_all_national_rules())
+        approved_count = rule_count
     pdf_path = find_default_pdf()
     return {
         "status": "ok",

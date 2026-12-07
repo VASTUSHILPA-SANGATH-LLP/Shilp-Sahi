@@ -1,0 +1,270 @@
+{
+  "version": "2026.1",
+  "part": "PART D BUILDING SERVICES",
+  "code": "NBCS 2026 (SP 7)",
+  "coverage_summary": {
+    "auto_model": 2,
+    "architect_input": 10,
+    "unmeasurable_geometry": 18,
+    "not_checkable_process_or_material": 3045,
+    "note": "Covers Fireman's Lifts (>15 m and >60 m), Lift Well enclosures, and Escalator clearances/widths. Daylight Sky Component and Natural Ventilation use climate/wind contour nomograms."
+  },
+  "rules": [
+    {
+      "id": "NBC_D5A_7_1_1_FIREMAN_LIFT_COUNT",
+      "part": "PART D",
+      "section": "Section 5A Lifts",
+      "clause": "7.1.1(k)(1)",
+      "page": 2294,
+      "title": "Minimum fireman's lift provision for buildings > 15 m height",
+      "severity": "Critical",
+      "data_source": "model",
+      "input_group": "High-Rise & Lifts",
+      "applies_when": {
+        "min_height_gt_m": 15.0
+      },
+      "parameter": "firemans_lift_count",
+      "comparator": ">=",
+      "threshold": 1,
+      "unit": "count",
+      "fix_message": "Provide at least 1 dedicated Fireman's Lift per building (or per wing/lift bank) for buildings > 15 m high.",
+      "missing_data_message": "Enter number of Fireman's Lifts provided (firemans_lift_count).",
+      "source_text_snippet": "Following requirements... are applicable to all lifts provided in buildings having height more than 15 m... 1) There shall be at least one fireman's lift per building."
+    },
+    {
+      "id": "NBC_D5A_7_1_1_FIREMAN_LIFT_AREA_15_60",
+      "part": "PART D",
+      "section": "Section 5A Lifts",
+      "clause": "7.1.1(k)(iv)",
+      "page": 2295,
+      "title": "Fireman's lift minimum car floor area (>= 1.43 sqm for 15-60 m height)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "High-Rise & Lifts",
+      "applies_when": {
+        "min_height_gt_m": 15.0,
+        "max_height_m": 60.0
+      },
+      "parameter": "firemans_lift_area_sqm",
+      "comparator": ">=",
+      "threshold": 1.43,
+      "unit": "sqm",
+      "fix_message": "Increase Fireman's Lift car internal floor area to at least 1.43 sqm (>= 544 kg / 8 persons).",
+      "missing_data_message": "Enter Fireman's Lift car internal floor area in sqm (firemans_lift_area_sqm).",
+      "source_text_snippet": "iv) The fireman's lift shall have a floor area of minimum 1.43 m2. It shall have load capacity of not less than 544 kg (8 persons lift)."
+    },
+    {
+      "id": "NBC_D5A_7_1_2_FIREMAN_LIFT_AREA_OVER_60",
+      "part": "PART D",
+      "section": "Section 5A Lifts",
+      "clause": "7.1.2(a)(1)",
+      "page": 2296,
+      "title": "Fireman's lift minimum car floor area (>= 2.35 sqm for > 60 m height)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "High-Rise & Lifts",
+      "applies_when": {
+        "min_height_gt_m": 60.0
+      },
+      "parameter": "firemans_lift_area_sqm",
+      "comparator": ">=",
+      "threshold": 2.35,
+      "unit": "sqm",
+      "fix_message": "Increase Fireman's Lift car floor area to at least 2.35 sqm (>= 1000 kg capacity) for buildings > 60 m.",
+      "missing_data_message": "Enter Fireman's Lift car internal floor area in sqm (firemans_lift_area_sqm).",
+      "source_text_snippet": "Buildings of Height 60 m and Above: 1) The fireman's lift shall have loading capacity of not less than 1 000 kg and floor area not less than 2.35 m2."
+    },
+    {
+      "id": "NBC_D5A_7_1_1_FIREMAN_LIFT_DOOR_WIDTH",
+      "part": "PART D",
+      "section": "Section 5A Lifts",
+      "clause": "7.1.1(k)(v)",
+      "page": 2295,
+      "title": "Fireman's lift minimum power-operated door clear width (>= 0.80 m)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "High-Rise & Lifts",
+      "applies_when": {
+        "min_height_gt_m": 15.0
+      },
+      "parameter": "firemans_lift_door_width_m",
+      "comparator": ">=",
+      "threshold": 0.8,
+      "unit": "m",
+      "fix_message": "Provide power-operated automatic landing/car doors of at least 0.80 m clear width on the Fireman's Lift.",
+      "missing_data_message": "Enter Fireman's Lift clear door width in m (firemans_lift_door_width_m).",
+      "source_text_snippet": "v) The fireman's lift shall be provided with power operated (automatic) doors of minimum 0.8 m width."
+    },
+    {
+      "id": "NBC_D5A_7_1_1_LIFT_WELL_FIRE_RATING",
+      "part": "PART D",
+      "section": "Section 5A Lifts",
+      "clause": "7.1.1(c)",
+      "page": 2294,
+      "title": "Lift well enclosure minimum fire resistance rating (>= 120 min)",
+      "severity": "Critical",
+      "data_source": "input",
+      "input_group": "High-Rise & Lifts",
+      "applies_when": {
+        "min_height_gt_m": 15.0
+      },
+      "parameter": "lift_well_fire_rating_min",
+      "comparator": ">=",
+      "threshold": 120,
+      "unit": "min",
+      "fix_message": "Enclose lift well walls with minimum 2 h (120 min) fire-resistant construction and >= 0.2 m2 top vent per lift.",
+      "missing_data_message": "Enter lift well enclosure fire rating in minutes (lift_well_fire_rating_min).",
+      "source_text_snippet": "c) Walls of the lift well enclosure for a lift or group of lifts shall have a fire rating of 2 h. The lift well shall have a vent at the top, of area not less than 0.2 m2 per lift."
+    },
+    {
+      "id": "NBC_D5B_6_1_1_ESCALATOR_HEADROOM",
+      "part": "PART D",
+      "section": "Section 5B Escalators and Moving Walks",
+      "clause": "6.1.1",
+      "page": 2378,
+      "title": "Escalator / moving walk minimum clear height above steps (>= 2.30 m)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Building Services",
+      "applies_when": {
+        "has_escalator": true
+      },
+      "parameter": "escalator_clear_height_m",
+      "comparator": ">=",
+      "threshold": 2.3,
+      "unit": "m",
+      "fix_message": "Provide at least 2.30 m clear vertical headroom above escalator steps/moving walk belt up to end of newel.",
+      "missing_data_message": "Enter clear vertical height above escalator steps in m (escalator_clear_height_m).",
+      "source_text_snippet": "The clear height above the steps of the escalator or pallets or belt of the moving walk at all points shall not be less than 2.30 m (see X4 in Fig. 5 and Fig. 7)."
+    },
+    {
+      "id": "NBC_D5B_8_3_ESCALATOR_STEP_WIDTH",
+      "part": "PART D",
+      "section": "Section 5B Escalators and Moving Walks",
+      "clause": "8.3",
+      "page": 2390,
+      "title": "Escalator nominal step width range (0.58 m to 1.10 m)",
+      "severity": "Minor",
+      "data_source": "input",
+      "input_group": "Building Services",
+      "applies_when": {
+        "has_escalator": true
+      },
+      "parameter": "escalator_step_width_m",
+      "comparator": "between",
+      "threshold": [
+        0.58,
+        1.1
+      ],
+      "unit": "m",
+      "fix_message": "Keep escalator nominal step width between 0.58 m and 1.10 m.",
+      "missing_data_message": "Enter escalator nominal step width in m (escalator_step_width_m).",
+      "source_text_snippet": "For escalators and moving walks, the nominal width shall not be less than 0.58 m and not exceed 1.10 m."
+    },
+    {
+      "id": "NBC_D1_4_2_8_4_DAYLIGHT_ROOM_DEPTH",
+      "part": "PART D",
+      "section": "Section 1 Lighting and Natural Ventilation",
+      "clause": "4.2.8.4",
+      "page": 1573,
+      "title": "Unilateral daylighting room depth-to-window-head-height ratio (<= 2.5)",
+      "severity": "Minor",
+      "data_source": "input",
+      "input_group": "Daylighting & Ventilation",
+      "applies_when": {
+        "has_rooms": true
+      },
+      "parameter": "unilateral_daylight_depth_ratio",
+      "comparator": "<=",
+      "threshold": 2.5,
+      "unit": "ratio",
+      "fix_message": "Keep room depth <= 2.5 times floor-to-window-head height for unilateral lighting, or add light shelves / dual-side windows.",
+      "missing_data_message": "Enter max room-depth to window-head-height ratio for unilaterally lit rooms (unilateral_daylight_depth_ratio).",
+      "source_text_snippet": "Unilateral lighting from side openings will, in general, be unsatisfactory if the effective width of the room is more than 2 to 2.5 times the distance from the floor to the top of the opening."
+    },
+    {
+      "id": "NBC_D1_4_2_8_5_WIDE_ROOM_DUAL_OPENINGS",
+      "part": "PART D",
+      "section": "Section 1 Lighting and Natural Ventilation",
+      "clause": "4.2.8.5",
+      "page": 1573,
+      "title": "Rooms >= 7.0 m wide provided with daylight openings on two opposite sides",
+      "severity": "Minor",
+      "data_source": "input",
+      "input_group": "Daylighting & Ventilation",
+      "applies_when": {
+        "has_wide_room_7m": true
+      },
+      "parameter": "wide_room_dual_side_openings",
+      "comparator": "==",
+      "threshold": 1,
+      "unit": "bool",
+      "fix_message": "Provide daylight openings on two opposite sides (or clerestory + side openings) for rooms 7.0 m or wider.",
+      "missing_data_message": "Confirm whether rooms >= 7.0 m wide have openings on two opposite sides (wide_room_dual_side_openings: 1=Yes, 0=No).",
+      "source_text_snippet": "Openings on two opposite sides will give greater uniformity of internal daylight illumination, especially when the room is 7 m or more across."
+    },
+    {
+      "id": "NBC_D5A_5_2_LIFT_LOBBY_MIN_DEPTH_RATIO",
+      "part": "PART D",
+      "section": "Section 5A Lifts",
+      "clause": "5.2",
+      "page": 2237,
+      "title": "Dual-line lift lobby depth (>= 1.5x lift car depth)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "High-Rise & Lifts",
+      "applies_when": {
+        "min_height_gt_m": 15.0
+      },
+      "parameter": "lift_lobby_depth_ratio",
+      "comparator": ">=",
+      "threshold": 1.5,
+      "unit": "ratio",
+      "fix_message": "Ensure lift lobby depth is >= 1.5x car depth (1.5x to 2.5x for opposite-line banks; half for single-line).",
+      "missing_data_message": "Enter lift lobby depth to car-depth ratio (lift_lobby_depth_ratio).",
+      "source_text_snippet": "In a dual line arrangement (lifts opposite to each other) the lobby should be between 1.5 times and 2.5 times the depth of one car."
+    },
+    {
+      "id": "NBC_D5A_5_6_1_MAX_LIFTS_STRAIGHT_LINE",
+      "part": "PART D",
+      "section": "Section 5A Lifts",
+      "clause": "5.6.1",
+      "page": 2238,
+      "title": "Maximum passenger lifts in a single straight line without destination control (<= 4)",
+      "severity": "Minor",
+      "data_source": "model",
+      "input_group": "High-Rise & Lifts",
+      "applies_when": {
+        "min_height_gt_m": 15.0
+      },
+      "parameter": "lift_count",
+      "comparator": "<=",
+      "threshold": 4,
+      "unit": "count",
+      "fix_message": "Limit straight-line lift banks to <= 4 lifts (or use alcove/opposite-line grouping or destination control).",
+      "missing_data_message": "Enter number of lifts in bank (lift_count).",
+      "source_text_snippet": "It is preferable not to have all the lifts out in straight line and, if possible, not more than four lifts should be arranged in this manner."
+    },
+    {
+      "id": "NBC_D5C_8_5_3_MECH_PARKING_VENT_AREA",
+      "part": "PART D",
+      "section": "Section 5C Power-Driven Parking Systems",
+      "clause": "8.5.3",
+      "page": 2456,
+      "title": "Automatic parking permanent ventilation cross-section (>= 0.15 sqm per space)",
+      "severity": "Major",
+      "data_source": "input",
+      "input_group": "Parking & Basement",
+      "applies_when": {
+        "has_mech_parking": true
+      },
+      "parameter": "mech_parking_vent_sqm_per_space",
+      "comparator": ">=",
+      "threshold": 0.15,
+      "unit": "sqm/space",
+      "fix_message": "Provide permanent ventilation openings/shafts >= 0.15 sqm free cross-section per automated parking space.",
+      "missing_data_message": "Enter permanent ventilation free area per automated parking space in sqm (mech_parking_vent_sqm_per_space).",
+      "source_text_snippet": "Permanent ventilation openings or ventilation shafts, with a total free cross-section of at least 0.15 m2 per parking space, shall be provided up to a height of 2 m."
+    }
+  ]
+}

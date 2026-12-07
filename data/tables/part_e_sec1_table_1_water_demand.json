@@ -1,0 +1,189 @@
+{
+  "table_id": "part_e_sec1_table_1",
+  "table_number": "Table 1",
+  "title": "Water Requirements for Buildings Other than Residences",
+  "part": "PART E PLUMBING SERVICES SECTION 1 WATER SUPPLY",
+  "source_clauses": [
+    "4.1.2",
+    "4.1.3"
+  ],
+  "pages": [
+    2522,
+    2523
+  ],
+  "page_images": [
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2522.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2523.png"
+  ],
+  "verified": false,
+  "units": {
+    "domestic_l_per_day": "litre/day",
+    "flushing_l_per_day": "litre/day",
+    "total_l_per_day": "litre/day"
+  },
+  "columns": [
+    "sl_no",
+    "building_type",
+    "basis",
+    "domestic_l_per_day",
+    "flushing_l_per_day",
+    "total_l_per_day"
+  ],
+  "rows": [
+    {
+      "sl_no": "i)",
+      "building_type": "Factories with bathrooms",
+      "basis": "per head",
+      "domestic_l_per_day": 30,
+      "flushing_l_per_day": 15,
+      "total_l_per_day": 45
+    },
+    {
+      "sl_no": "ii)",
+      "building_type": "Factories without bathrooms",
+      "basis": "per head",
+      "domestic_l_per_day": 20,
+      "flushing_l_per_day": 10,
+      "total_l_per_day": 30
+    },
+    {
+      "sl_no": "iii)(a)",
+      "building_type": "Hospital (<= 100 beds)",
+      "basis": "per bed",
+      "domestic_l_per_day": 230,
+      "flushing_l_per_day": 110,
+      "total_l_per_day": 340
+    },
+    {
+      "sl_no": "iii)(b)",
+      "building_type": "Hospital (> 100 beds)",
+      "basis": "per bed",
+      "domestic_l_per_day": 300,
+      "flushing_l_per_day": 150,
+      "total_l_per_day": 450
+    },
+    {
+      "sl_no": "iii)(c)",
+      "building_type": "Hospital OPD",
+      "basis": "per bed",
+      "domestic_l_per_day": 10,
+      "flushing_l_per_day": 5,
+      "total_l_per_day": 15
+    },
+    {
+      "sl_no": "iv)",
+      "building_type": "Nurses' homes and medical quarters",
+      "basis": "per head",
+      "domestic_l_per_day": 90,
+      "flushing_l_per_day": 45,
+      "total_l_per_day": 135
+    },
+    {
+      "sl_no": "v)",
+      "building_type": "Hostels",
+      "basis": "per head",
+      "domestic_l_per_day": 90,
+      "flushing_l_per_day": 45,
+      "total_l_per_day": 135
+    },
+    {
+      "sl_no": "vi)",
+      "building_type": "Hotel (up to 3 star, without bathtub)",
+      "basis": "per head",
+      "domestic_l_per_day": 120,
+      "flushing_l_per_day": 60,
+      "total_l_per_day": 180
+    },
+    {
+      "sl_no": "vii)",
+      "building_type": "Hotel (4 star and above, without bathtub)",
+      "basis": "per head",
+      "domestic_l_per_day": 260,
+      "flushing_l_per_day": 60,
+      "total_l_per_day": 320
+    },
+    {
+      "sl_no": "viii)",
+      "building_type": "Hotel with bathtub",
+      "basis": "per head",
+      "domestic_l_per_day": 320,
+      "flushing_l_per_day": 60,
+      "total_l_per_day": 380
+    },
+    {
+      "sl_no": "ix)",
+      "building_type": "Banquet area",
+      "basis": "per head",
+      "domestic_l_per_day": 30,
+      "flushing_l_per_day": 15,
+      "total_l_per_day": 45
+    },
+    {
+      "sl_no": "xii)",
+      "building_type": "Offices (including canteen)",
+      "basis": "per head",
+      "domestic_l_per_day": 25,
+      "flushing_l_per_day": 20,
+      "total_l_per_day": 45
+    },
+    {
+      "sl_no": "xiii)(a)",
+      "building_type": "Restaurants",
+      "basis": "per seat",
+      "domestic_l_per_day": 55,
+      "flushing_l_per_day": 15,
+      "total_l_per_day": 70
+    },
+    {
+      "sl_no": "xiii)(b)",
+      "building_type": "Food court",
+      "basis": "per seat",
+      "domestic_l_per_day": 25,
+      "flushing_l_per_day": 10,
+      "total_l_per_day": 35
+    },
+    {
+      "sl_no": "xv)",
+      "building_type": "Cinemas, concert halls, theatres, multiplex",
+      "basis": "per seat",
+      "domestic_l_per_day": 5,
+      "flushing_l_per_day": 10,
+      "total_l_per_day": 15
+    },
+    {
+      "sl_no": "xvi)(a)",
+      "building_type": "Schools/Educational (without boarding)",
+      "basis": "per head",
+      "domestic_l_per_day": 25,
+      "flushing_l_per_day": 20,
+      "total_l_per_day": 45
+    },
+    {
+      "sl_no": "xvi)(b)",
+      "building_type": "Schools/Educational (with boarding)",
+      "basis": "per head",
+      "domestic_l_per_day": 90,
+      "flushing_l_per_day": 45,
+      "total_l_per_day": 135
+    },
+    {
+      "sl_no": "xvii)(a)",
+      "building_type": "Shopping and retail (mall) - Staff",
+      "basis": "per head",
+      "domestic_l_per_day": 25,
+      "flushing_l_per_day": 20,
+      "total_l_per_day": 45
+    },
+    {
+      "sl_no": "xvii)(b)",
+      "building_type": "Shopping and retail (mall) - Visitors",
+      "basis": "per head",
+      "domestic_l_per_day": 5,
+      "flushing_l_per_day": 10,
+      "total_l_per_day": 15
+    }
+  ],
+  "notes": [
+    "Note 1: Visitors: 15 L/head/day. Clause 4.4.10: UGT = 1.5 days demand, OHT = 0.5 day demand for intermittent supply."
+  ]
+}

@@ -8,6 +8,8 @@ import sqlite3
 from typing import Any
 import uuid
 
+from .national_registry import evaluate_national_rules
+
 
 def _format_required_text(operator: str, t_min: float | None, t_max: float | None, unit: str) -> str:
     if operator == "between" and t_min is not None and t_max is not None:
@@ -124,27 +126,9 @@ def evaluate_drawing_run(
     extracted_params: dict[str, Any],
     sheet_type: str | None = None,
 ) -> dict[str, Any]:
-    """Evaluate all APPROVED rules in selected_packs deterministically against extracted_params."""
+    """Evaluate all active rules in selected_packs deterministically (no Draft/Approved gate)."""
     if not selected_packs:
         selected_packs = ["national_nbc_2026"]
-
-    placeholders = ",".join("?" for _ in selected_packs)
-    sql = f"""
-        SELECT r.*, p.name AS pack_name
-        FROM rules r
-        JOIN guideline_packs p ON p.id = r.pack_id
-        WHERE r.pack_id IN ({placeholders}) AND r.status = 'APPROVED'
-        ORDER BY p.is_default DESC, r.pack_id ASC, r.rule_code ASC
-    """
-    rule_rows = conn.execute(sql, selected_packs).fetchall()
-
-    # Check if building_height_m is available for height applicability bounds
-    bh_entry = _as_param_dict(extracted_params.get("building_height_m"))
-    bh_raw = bh_entry.get("value")
-    try:
-        building_height_m = float(bh_raw) if bh_raw is not None and bh_raw != "" else None
-    except (TypeError, ValueError):
-        building_height_m = None
 
     findings: list[dict[str, Any]] = []
     issue_seq = 0
@@ -155,6 +139,51 @@ def evaluate_drawing_run(
         "INSUFFICIENT_DATA": 0,
         "NOT_APPLICABLE": 0,
     }
+    building_profile: dict[str, Any] = {}
+    coverage_summary: dict[str, Any] = {}
+
+    if "national_nbc_2026" in selected_packs:
+        nat_res = evaluate_national_rules(
+            run_id=run_id,
+            occupancy_group=occupancy_group,
+            extracted_params=extracted_params,
+        )
+        findings.extend(nat_res["findings"])
+        for k, v in nat_res["summary_counts"].items():
+            counts[k] = counts.get(k, 0) + v
+        issue_seq = nat_res["issues_flagged"]
+        building_profile = nat_res["building_profile"]
+        coverage_summary = nat_res["coverage_summary"]
+
+    other_packs = [p for p in selected_packs if p != "national_nbc_2026"]
+    if not other_packs:
+        return {
+            "findings": findings,
+            "summary_counts": counts,
+            "total_rules_evaluated": len(findings),
+            "issues_flagged": issue_seq,
+            "building_profile": building_profile,
+            "coverage_summary": coverage_summary,
+        }
+
+    placeholders = ",".join("?" for _ in other_packs)
+    sql = f"""
+        SELECT r.*, p.name AS pack_name
+        FROM rules r
+        JOIN guideline_packs p ON p.id = r.pack_id
+        WHERE r.pack_id IN ({placeholders})
+          AND (r.threshold_min IS NOT NULL OR (r.threshold_json IS NOT NULL AND r.threshold_json != 'null'))
+        ORDER BY p.is_default DESC, r.pack_id ASC, r.rule_code ASC
+    """
+    rule_rows = conn.execute(sql, other_packs).fetchall()
+
+    # Check if building_height_m is available for height applicability bounds
+    bh_entry = _as_param_dict(extracted_params.get("building_height_m"))
+    bh_raw = bh_entry.get("value")
+    try:
+        building_height_m = float(bh_raw) if bh_raw is not None and bh_raw != "" else None
+    except (TypeError, ValueError):
+        building_height_m = None
 
     occ_norm = (occupancy_group or "Residential").strip().lower()
 
@@ -391,4 +420,6 @@ def evaluate_drawing_run(
         "summary_counts": counts,
         "total_rules_evaluated": len(findings),
         "issues_flagged": issue_seq,
+        "building_profile": building_profile,
+        "coverage_summary": coverage_summary,
     }

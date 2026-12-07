@@ -22,6 +22,7 @@ from ..parsers.models import FindingReviewRequest, ProjectFacts
 from ..parsers.pdf_parser import inspect_pdf_drawing, parse_pdf_drawing
 from ..parsers.units import ParserError
 from ..rules.evaluator import evaluate_drawing_run
+from ..rules.national_registry import build_building_profile, get_grouped_architect_inputs
 from ..rules.store import list_rules
 
 router = APIRouter(prefix="/api/checks", tags=["checks"])
@@ -164,12 +165,29 @@ async def extract_bim_endpoint(payload: dict[str, Any] = Body(default_factory=di
     }
     (staging_dir / "staging_meta.json").write_text(json.dumps(meta_to_save), encoding="utf-8")
 
+    mparams = parsed.get("master_parameters") or parsed.get("parameters") or {}
+    occ = parsed.get("suggested_occupancy") or "Residential"
+    b_profile = build_building_profile(occ, mparams).to_dict()
+    grouped_inputs = get_grouped_architect_inputs(occ, mparams)
+
     return {
         "staging_id": staging_id,
         "pdf_filename": None,
         "dwg_filename": None,
         "selected_packs": packs,
+        "building_profile": b_profile,
+        "grouped_inputs": grouped_inputs,
         **parsed,
+    }
+
+
+@router.post("/preview-inputs")
+async def preview_grouped_inputs(payload: dict[str, Any] = Body(default_factory=dict)):
+    occ = str(payload.get("occupancy_group") or "Residential")
+    params = payload.get("parameters") or {}
+    return {
+        "building_profile": build_building_profile(occ, params).to_dict(),
+        "grouped_inputs": get_grouped_architect_inputs(occ, params),
     }
 
 
@@ -435,7 +453,11 @@ def _run_phase4_staged_check(payload: dict[str, Any]) -> dict[str, Any]:
                     }
                 ),
                 json.dumps(parameters),
-                json.dumps({"summary": eval_res["summary_counts"]}),
+                json.dumps({
+                    "summary": eval_res["summary_counts"],
+                    "building_profile": eval_res.get("building_profile") or {},
+                    "coverage_summary": eval_res.get("coverage_summary") or {},
+                }),
                 created_at,
                 sheet_title,
                 drawing_no,
@@ -493,6 +515,8 @@ def _run_phase4_staged_check(payload: dict[str, Any]) -> dict[str, Any]:
         "summary_counts": eval_res["summary_counts"],
         "total_rules_evaluated": eval_res["total_rules_evaluated"],
         "issues_flagged": eval_res["issues_flagged"],
+        "building_profile": eval_res.get("building_profile") or {},
+        "coverage_summary": eval_res.get("coverage_summary") or {},
         "findings": eval_res["findings"],
         "created_at": created_at,
     }
@@ -566,6 +590,8 @@ def get_check_run(run_id: str):
         "attributes": json.loads(run_row["project_attrs_json"] or "{}"),
         "summary": meta.get("summary", meta),
         "summary_counts": counts,
+        "building_profile": meta.get("building_profile") or {},
+        "coverage_summary": meta.get("coverage_summary") or {},
         "rule_coverage": meta.get("rule_coverage", []),
         "warnings": meta.get("warnings", []),
         "duration_ms": run_row["duration_ms"],

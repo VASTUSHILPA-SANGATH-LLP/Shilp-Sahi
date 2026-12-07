@@ -1,0 +1,111 @@
+{
+  "table_id": "part_e_sec2_sanitary",
+  "table_number": "Tables 1, 4, 6, 10, 13, 14, 15",
+  "title": "Sanitary Fixture Requirements for Buildings Other than Residences",
+  "part": "PART E PLUMBING SERVICES SECTION 2 DRAINAGE AND SANITATION",
+  "source_clauses": ["4.2.5.1"],
+  "pages": [2591, 2594, 2596, 2600, 2603, 2604, 2605],
+  "page_images": [
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2591.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2594.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2596.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2600.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2603.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2604.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2605.png"
+  ],
+  "verified": false,
+  "units": {"persons_per_fixture": "persons/fixture", "floors_per_sink": "floors/sink"},
+  "columns": [
+    "occupancy_group",
+    "table_ref",
+    "page",
+    "male_persons_per_wc",
+    "female_persons_per_wc",
+    "male_persons_per_urinal",
+    "persons_per_wash_basin",
+    "persons_per_drinking_fountain",
+    "cleaners_sink_per_floor"
+  ],
+  "rows": [
+    {
+      "occupancy_group": "Business",
+      "table_ref": "Table 1 (Office Buildings)",
+      "page": 2591,
+      "male_persons_per_wc": 25,
+      "female_persons_per_wc": 15,
+      "male_persons_per_urinal": 20,
+      "male_urinal_exempt_up_to": 6,
+      "persons_per_wash_basin": 25,
+      "persons_per_drinking_fountain": 100,
+      "cleaners_sink_per_floor": 1
+    },
+    {
+      "occupancy_group": "Educational",
+      "table_ref": "Table 13 (Schools, Colleges and Educational Institutions - Non-Residential)",
+      "page": 2603,
+      "male_persons_per_wc": 40,
+      "female_persons_per_wc": 25,
+      "male_persons_per_urinal": 20,
+      "male_urinal_exempt_up_to": 0,
+      "male_persons_per_wash_basin": 60,
+      "female_persons_per_wash_basin": 40,
+      "persons_per_wash_basin": 50,
+      "persons_per_drinking_fountain": 50,
+      "cleaners_sink_per_floor": 1
+    },
+    {
+      "occupancy_group": "Institutional",
+      "table_ref": "Table 6 (Hospitals with Indoor Patient Wards)",
+      "page": 2596,
+      "male_persons_per_wc": 5,
+      "female_persons_per_wc": 5,
+      "male_persons_per_urinal": 15,
+      "male_urinal_exempt_up_to": 0,
+      "persons_per_wash_basin": 15,
+      "persons_per_drinking_fountain": 100,
+      "cleaners_sink_per_floor": 1
+    },
+    {
+      "occupancy_group": "Assembly",
+      "table_ref": "Table 4 (Cinema, Multiplex, Concerts, Convention Halls, Theatres)",
+      "page": 2594,
+      "male_persons_per_wc": 100,
+      "female_persons_per_wc": 25,
+      "male_persons_per_urinal": 25,
+      "male_urinal_exempt_up_to": 0,
+      "persons_per_wash_basin": 200,
+      "persons_per_drinking_fountain": 100,
+      "cleaners_sink_per_floor": 1
+    },
+    {
+      "occupancy_group": "Mercantile",
+      "table_ref": "Table 15 Note 1 & Table 1 (Market / Commercial)",
+      "page": 2605,
+      "male_persons_per_wc": 25,
+      "female_persons_per_wc": 15,
+      "male_persons_per_urinal": 20,
+      "male_urinal_exempt_up_to": 6,
+      "persons_per_wash_basin": 25,
+      "persons_per_drinking_fountain": 100,
+      "cleaners_sink_per_floor": 1
+    },
+    {
+      "occupancy_group": "Residential_Hostel",
+      "table_ref": "Table 14 (Hostels)",
+      "page": 2604,
+      "male_persons_per_wc": 8,
+      "female_persons_per_wc": 6,
+      "male_persons_per_urinal": 25,
+      "male_urinal_exempt_up_to": 0,
+      "male_persons_per_wash_basin": 8,
+      "female_persons_per_wash_basin": 6,
+      "persons_per_wash_basin": 8,
+      "persons_per_drinking_fountain": 50,
+      "cleaners_sink_per_floor": 1
+    }
+  ],
+  "notes": [
+    "Where male/female split is not known, Note 3 (Table 1/4/13) states male population may be assumed as half and female population as half."
+  ]
+}

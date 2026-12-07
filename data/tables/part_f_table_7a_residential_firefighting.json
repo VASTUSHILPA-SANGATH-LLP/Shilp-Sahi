@@ -1,0 +1,193 @@
+{
+  "table_id": "part_f_table_7a",
+  "table_number": "Table 7A",
+  "title": "Requirements for Firefighting Installations - For Residential Buildings",
+  "part": "PART F FIRE AND LIFE SAFETY",
+  "source_clauses": [
+    "4.9(a)",
+    "4.9(c)",
+    "4.9(e)",
+    "5.1.1(a)",
+    "5.1.2.1",
+    "5.1.3(a)",
+    "D-6.1"
+  ],
+  "pages": [
+    2791,
+    2792,
+    2793,
+    2794
+  ],
+  "page_images": [
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2791.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2792.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2793.png",
+    "D:\\Sangath Intenship\\Project 1\\nbc-checker\\data\\tables\\pages\\p_2794.png"
+  ],
+  "verified": false,
+  "units": {
+    "R": "Required",
+    "NR": "Not Required"
+  },
+  "columns": [
+    "subdivision",
+    "condition",
+    "protection_level",
+    "fire_extinguisher",
+    "hose_reel",
+    "down_comer",
+    "wet_riser",
+    "yard_hydrant",
+    "sprinkler",
+    "fire_alarm",
+    "pa_voice"
+  ],
+  "rows": [
+    {
+      "subdivision": "A-I Lodging/Rooming",
+      "condition": "Height < 24 m, floor area 501-1000 m2 (or >= 24 m)",
+      "protection_level": "HL-1",
+      "fire_extinguisher": "R",
+      "hose_reel": "R",
+      "down_comer": "NR",
+      "wet_riser": "NR",
+      "yard_hydrant": "NR",
+      "sprinkler": "NR",
+      "fire_alarm": "R",
+      "pa_voice": "NR"
+    },
+    {
+      "subdivision": "A-I Lodging/Rooming",
+      "condition": "Floor area >= 1001 m2",
+      "protection_level": "HL-2",
+      "fire_extinguisher": "R",
+      "hose_reel": "R",
+      "down_comer": "R",
+      "wet_riser": "NR",
+      "yard_hydrant": "NR",
+      "sprinkler": "NR",
+      "fire_alarm": "R",
+      "pa_voice": "R"
+    },
+    {
+      "subdivision": "A-II Dormitories",
+      "condition": "Floor area 501-1000 m2",
+      "protection_level": "HL-1",
+      "fire_extinguisher": "R",
+      "hose_reel": "R",
+      "down_comer": "NR",
+      "wet_riser": "NR",
+      "yard_hydrant": "NR",
+      "sprinkler": "NR",
+      "fire_alarm": "NR",
+      "pa_voice": "NR"
+    },
+    {
+      "subdivision": "A-II Dormitories",
+      "condition": "Floor area >= 1001 m2",
+      "protection_level": "HL-2",
+      "fire_extinguisher": "R",
+      "hose_reel": "R",
+      "down_comer": "R",
+      "wet_riser": "NR",
+      "yard_hydrant": "NR",
+      "sprinkler": "NR",
+      "fire_alarm": "R",
+      "pa_voice": "NR"
+    },
+    {
+      "subdivision": "A-III Apartments",
+      "condition": "Height 24-60 m, or < 24 m with 501-1000 m2",
+      "protection_level": "HL-2",
+      "fire_extinguisher": "R",
+      "hose_reel": "R",
+      "down_comer": "R",
+      "wet_riser": "NR",
+      "yard_hydrant": "NR",
+      "sprinkler": "NR",
+      "fire_alarm": "NR",
+      "pa_voice": "NR"
+    },
+    {
+      "subdivision": "A-III Apartments",
+      "condition": "Height 24-60 m, or < 24 m with >= 1001 m2",
+      "protection_level": "HL-3",
+      "fire_extinguisher": "R",
+      "hose_reel": "R",
+      "down_comer": "NR",
+      "wet_riser": "R",
+      "yard_hydrant": "R",
+      "sprinkler": "NR",
+      "fire_alarm": "R",
+      "pa_voice": "R"
+    },
+    {
+      "subdivision": "A-III Apartments",
+      "condition": "Height > 60 m",
+      "protection_level": "CL-4",
+      "fire_extinguisher": "R",
+      "hose_reel": "R",
+      "down_comer": "NR",
+      "wet_riser": "R",
+      "yard_hydrant": "R",
+      "sprinkler": "R",
+      "fire_alarm": "R",
+      "pa_voice": "R"
+    },
+    {
+      "subdivision": "A-IV Hotels",
+      "condition": "Height <= 24 m, floor area 501-1000 m2",
+      "protection_level": "HL-3",
+      "fire_extinguisher": "R",
+      "hose_reel": "R",
+      "down_comer": "R",
+      "wet_riser": "NR",
+      "yard_hydrant": "NR",
+      "sprinkler": "NR",
+      "fire_alarm": "R",
+      "pa_voice": "NR"
+    },
+    {
+      "subdivision": "A-IV Hotels",
+      "condition": "Height <= 24 m, floor area >= 1001 m2",
+      "protection_level": "CL-3",
+      "fire_extinguisher": "R",
+      "hose_reel": "R",
+      "down_comer": "NR",
+      "wet_riser": "R",
+      "yard_hydrant": "NR",
+      "sprinkler": "R",
+      "fire_alarm": "R",
+      "pa_voice": "R"
+    },
+    {
+      "subdivision": "A-IV Hotels",
+      "condition": "Height 24-60 m OR 3/4 Star Hotels",
+      "protection_level": "CL-4",
+      "fire_extinguisher": "R",
+      "hose_reel": "R",
+      "down_comer": "NR",
+      "wet_riser": "R",
+      "yard_hydrant": "R",
+      "sprinkler": "R",
+      "fire_alarm": "R",
+      "pa_voice": "R"
+    },
+    {
+      "subdivision": "A-V 5-Star Hotels",
+      "condition": "Height <= 60 m",
+      "protection_level": "CL-5",
+      "fire_extinguisher": "R",
+      "hose_reel": "R",
+      "down_comer": "NR",
+      "wet_riser": "R",
+      "yard_hydrant": "R",
+      "sprinkler": "R",
+      "fire_alarm": "R",
+      "pa_voice": "R"
+    }
+  ],
+  "notes": [
+    "Up to 500 m2 area and up to 24 m height (both conditions met): self-certification acceptable."
+  ]
+}
