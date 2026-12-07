@@ -1659,6 +1659,159 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
 
     suggested_occupancy, occ_reason = _suggest_occupancy(objects, zones, zone_name_candidates)
 
+    # 1. Exit passageway clear height (floor-to-floor minus typical structural slab thickness)
+    slab_thicks = [
+        round(b.zMax - b.zMin, 3)
+        for b in valid_slab_boxes
+        if 0.08 <= (b.zMax - b.zMin) <= 0.45
+    ]
+    typical_slab_t = sorted(slab_thicks)[len(slab_thicks) // 2] if slab_thicks else 0.20
+    exit_passage_clear_h = round(floor_to_floor_height_m - typical_slab_t, 3) if floor_to_floor_height_m else None
+
+    # 2. Basement independent fire exits (stairs reaching basement + exterior basement doors)
+    basement_exit_items: list[dict[str, Any]] = []
+    if basement_stories:
+        for idx_st, s in enumerate(stairs):
+            sb = stair_boxes_map.get(s["guid"])
+            if sb is not None and sb.zMin < ground_z - 0.5:
+                basement_exit_items.append({
+                    "guid": str(s.get("guid") or ""),
+                    "eid": _elem_id(s) or f"Stair {idx_st + 1}",
+                    "story": _elem_story_name(s) or _story_for_z(sb.zMin, non_template_stories),
+                    "val": 1,
+                    "unit": "count",
+                    "detail": "Basement Escape Stair",
+                })
+        for idx_d, d in enumerate(doors):
+            db = door_boxes_map.get(d["guid"])
+            pos = str(next((d.get(p) for p in pos_prop_names if d.get(p)), "") or "").lower()
+            if db is not None and db.zMin < ground_z - 0.5 and "exterior" in pos:
+                basement_exit_items.append({
+                    "guid": str(d.get("guid") or ""),
+                    "eid": _elem_id(d) or f"Door {idx_d + 1}",
+                    "story": _elem_story_name(d) or _story_for_z(db.zMin, non_template_stories),
+                    "val": 1,
+                    "unit": "count",
+                    "detail": "Basement Exterior Exit Door",
+                })
+    basement_exit_count_val = len(basement_exit_items) if basement_stories else None
+
+    # 3. Unilateral daylighting ratio (room depth / window head height above story floor)
+    daylight_items: list[dict[str, Any]] = []
+    for area_val, zname, z, zb in habitable_zones:
+        if zb is None:
+            continue
+        z_story = _elem_story_name(z) or _story_for_z(zb.zMin, non_template_stories)
+        st_lvl = next((s["level"] for s in non_template_stories if s["name"] == z_story), zb.zMin)
+        touching_wins = []
+        for w in windows:
+            wb = window_boxes_map.get(w["guid"])
+            if wb is None or not _in_cluster(wb):
+                continue
+            if wb.zMax < zb.zMin - 0.3 or wb.zMin > zb.zMax + 0.5:
+                continue
+            if wb.xMax >= zb.xMin - 0.6 and wb.xMin <= zb.xMax + 0.6 and wb.yMax >= zb.yMin - 0.6 and wb.yMin <= zb.yMax + 0.6:
+                touching_wins.append(wb)
+        if not touching_wins:
+            continue
+        dx = abs(zb.xMax - zb.xMin)
+        dy = abs(zb.yMax - zb.yMin)
+        if dx < 1.0 or dy < 1.0:
+            continue
+        head_h = max(round(wb.zMax - st_lvl, 3) for wb in touching_wins)
+        if head_h < 1.2:
+            continue
+        # Estimate depth perpendicular to the dominant window wall
+        wx_span = max(wb.xMax for wb in touching_wins) - min(wb.xMin for wb in touching_wins)
+        wy_span = max(wb.yMax for wb in touching_wins) - min(wb.yMin for wb in touching_wins)
+        depth_m = dy if wx_span >= wy_span else dx
+        ratio = round(depth_m / head_h, 2)
+        if 0.3 <= ratio <= 12.0:
+            daylight_items.append({
+                "guid": str(z.get("guid") or ""),
+                "eid": zname,
+                "story": z_story,
+                "val": ratio,
+                "unit": "ratio",
+                "detail": f"Depth {round(depth_m, 2)}m / Window head {head_h}m",
+            })
+    daylight_items.sort(key=lambda x: x["val"], reverse=True)
+
+    # 4. Travel distance estimate (max Manhattan 2D distance from zone corners to nearest exit/stair on same story)
+    travel_items: list[dict[str, Any]] = []
+    bsmt_parking_dist_items: list[dict[str, Any]] = []
+    gf_targets = [
+        ((float(b["xMin"]) + float(b["xMax"])) / 2.0, (float(b["yMin"]) + float(b["yMax"])) / 2.0)
+        for b in gf_exit_boxes
+        if all(k in b for k in ("xMin", "xMax", "yMin", "yMax"))
+    ]
+    stair_boxes_list = [
+        (sb, _elem_id(s) or "Stair")
+        for s in stairs
+        for sb in [stair_boxes_map.get(s["guid"])]
+        if sb is not None
+    ]
+    for area_val, zname, z, zb in habitable_zones:
+        if zb is None:
+            continue
+        z_story = _elem_story_name(z) or _story_for_z(zb.zMin, non_template_stories)
+        z_mid = (zb.zMin + zb.zMax) / 2.0
+        story_targets: list[tuple[float, float]] = []
+        if abs(zb.zMin - ground_z) <= 0.8 and gf_targets:
+            story_targets.extend(gf_targets)
+        for sb, _ in stair_boxes_list:
+            if sb.zMin - 0.5 <= z_mid <= sb.zMax + 0.5:
+                story_targets.append(((sb.xMin + sb.xMax) / 2.0, (sb.yMin + sb.yMax) / 2.0))
+        if not story_targets:
+            continue
+        corners = [(zb.xMin, zb.yMin), (zb.xMin, zb.yMax), (zb.xMax, zb.yMin), (zb.xMax, zb.yMax)]
+        max_corner_dist = max(
+            min(abs(cx - tx) + abs(cy - ty) for tx, ty in story_targets)
+            for cx, cy in corners
+        )
+        dist_m = round(max_corner_dist, 2)
+        item = {
+            "guid": str(z.get("guid") or ""),
+            "eid": zname,
+            "story": z_story,
+            "val": dist_m,
+            "unit": "m",
+            "detail": "Manhattan distance from farthest room corner to nearest exit/stair",
+        }
+        travel_items.append(item)
+        if zb.zMin < ground_z - 0.5:
+            bsmt_parking_dist_items.append(item)
+    travel_items.sort(key=lambda x: x["val"], reverse=True)
+    bsmt_parking_dist_items.sort(key=lambda x: x["val"], reverse=True)
+
+    # 5. Basement natural smoke ventilation area (%) from basement windows / basement floor area
+    bsmt_vent_pct_val: float | None = None
+    bsmt_win_area = 0.0
+    bsmt_win_count = 0
+    for w in windows:
+        wb = window_boxes_map.get(w["guid"])
+        if wb is None or not _in_cluster(wb) or wb.zMin >= ground_z - 0.5:
+            continue
+        ww = _norm_len_m(w.get("General_Width"))
+        wh = _norm_len_m(w.get("General_Height")) or round(max(0.0, wb.zMax - wb.zMin), 3)
+        if ww and wh and ww > 0 and wh > 0:
+            bsmt_win_area += ww * wh
+            bsmt_win_count += 1
+    if basement_stories and bsmt_win_count > 0:
+        bsmt_slab_area = sum(
+            (b.xMax - b.xMin) * (b.yMax - b.yMin)
+            for b in major_slabs
+            if b.zMin < ground_z - 0.5
+        )
+        bsmt_zone_area = sum(
+            area_val
+            for area_val, _, _, zb in habitable_zones
+            if zb is not None and zb.zMin < ground_z - 0.5
+        )
+        bsmt_floor_area = bsmt_zone_area if bsmt_zone_area > 10.0 else bsmt_slab_area
+        if bsmt_floor_area > 10.0:
+            bsmt_vent_pct_val = round((bsmt_win_area / bsmt_floor_area) * 100.0, 2)
+
     # Build extracted values: (value, location_label, how_found, fault_box_dict)
     extracted_values: dict[str, tuple[float | int | None, str, str, dict[str, Any] | None]] = {
         "staircase_width_m": (
@@ -1942,6 +2095,48 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             f"{len(escalator_items)} Escalator(s)" if escalator_items else "0 Escalators in BIM",
             "Detected Escalator/Moving Walk objects in BIM",
             _box_from_items(escalator_items, "Escalator"),
+        ),
+        "max_compartment_area_sqm": (
+            max_floor_area_val,
+            "Largest unsubdivided floor plate" if max_floor_area_val else "",
+            "Fallback to max_floor_area_sqm (no fire-wall compartment subdivision modeled)" if max_floor_area_val else "Requires floor Slabs/Zones",
+            None,
+        ),
+        "exit_passage_clear_height_m": (
+            exit_passage_clear_h,
+            f"Floor-to-floor ({floor_to_floor_height_m}m) - slab ({typical_slab_t}m)" if exit_passage_clear_h else "",
+            f"floor_to_floor_height_m - median slab thickness ({typical_slab_t}m)" if exit_passage_clear_h else "Requires story span height",
+            None,
+        ),
+        "basement_exit_count": (
+            basement_exit_count_val,
+            f"{basement_exit_count_val} basement exit(s)" if basement_exit_count_val is not None else "",
+            "Count of Stairs reaching basement + exterior basement Doors" if basement_exit_count_val is not None else "No basement in model",
+            _box_from_items(basement_exit_items, "Basement Exit"),
+        ),
+        "unilateral_daylight_depth_ratio": (
+            daylight_items[0]["val"] if daylight_items else None,
+            f"{daylight_items[0]['eid']} · Story: {daylight_items[0]['story']}" if daylight_items else "",
+            f"max(Room depth / Window head height) across {len(daylight_items)} daylit Zone(s)" if daylight_items else "Requires habitable Zones overlapping Windows",
+            _box_from_items(daylight_items, "Daylit Room"),
+        ),
+        "max_travel_distance_m": (
+            travel_items[0]["val"] if travel_items else None,
+            f"{travel_items[0]['eid']} · Story: {travel_items[0]['story']}" if travel_items else "",
+            f"max(Manhattan distance from Zone corner to nearest exit/stair) across {len(travel_items)} Zone(s)" if travel_items else "Requires Zones and exit/stair coordinates",
+            _box_from_items(travel_items, "Travel Distance"),
+        ),
+        "parking_max_stair_dist_m": (
+            bsmt_parking_dist_items[0]["val"] if bsmt_parking_dist_items else None,
+            f"{bsmt_parking_dist_items[0]['eid']} · Story: {bsmt_parking_dist_items[0]['story']}" if bsmt_parking_dist_items else "",
+            f"max(Manhattan distance from basement Zone to nearest basement stair) across {len(bsmt_parking_dist_items)} basement Zone(s)" if bsmt_parking_dist_items else "Requires basement Zones and basement stairs",
+            _box_from_items(bsmt_parking_dist_items, "Basement Stair Distance"),
+        ),
+        "basement_vent_area_pct": (
+            bsmt_vent_pct_val,
+            f"{bsmt_win_count} basement window(s)" if bsmt_vent_pct_val is not None else "",
+            f"sum(basement window area) / basement floor area * 100 ({round(bsmt_win_area, 2)} sqm)" if bsmt_vent_pct_val is not None else "No basement windows modeled (enter mechanical ACPH or vent %)",
+            None,
         ),
     }
 

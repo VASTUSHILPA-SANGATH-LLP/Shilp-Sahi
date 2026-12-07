@@ -100,9 +100,8 @@ def test_parts_a_and_b_have_zero_geometry_rules_and_all_parts_load():
     assert len(_all_rules()) == 86
 
 
-@pytest.mark.parametrize("rule", _all_rules(), ids=lambda r: r["id"])
-def test_every_rule_pass_fail_missing_and_not_applicable(rule):
-    """Every rule must handle Pass, Fail, Missing input (never Pass when missing), and Not applicable."""
+def _check_single_rule(rule):
+    """Verify Pass, Fail, Missing input (never Pass when missing), and Not applicable for one rule."""
     occ = "Residential"
     if "occupancies" in (rule.get("applies_when") or {}):
         occ = rule["applies_when"]["occupancies"][0]
@@ -232,8 +231,14 @@ def test_every_rule_pass_fail_missing_and_not_applicable(rule):
 
         res_na = evaluate_national_rules("TEST-NA", na_occ, na_params)
         f_na = next(f for f in res_na["findings"] if f["rule_id"] == rule["id"])
-        assert f_na["status"] == "NOT_APPLICABLE"
-        assert "Not applicable" in (f_na["remediation_note"] or f_na["location_label"])
+        assert f_na["status"] == "NOT_APPLICABLE", rule["id"]
+        assert "Not applicable" in (f_na["remediation_note"] or f_na["location_label"]), rule["id"]
+
+
+def test_all_national_rules_pass_fail_missing_and_not_applicable():
+    """Every one of the 86 national rules must handle Pass, Fail, Missing input, and Not applicable."""
+    for rule in _all_rules():
+        _check_single_rule(rule)
 
 
 def test_table_based_threshold_reads_from_json_file_and_flags_unverified(tmp_path):
