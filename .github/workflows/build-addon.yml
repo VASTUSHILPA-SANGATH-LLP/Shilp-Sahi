@@ -61,12 +61,22 @@ jobs:
           cargo test --release
           cargo build --release
 
-      - name: Download Archicad ${{ matrix.ac_version }} DevKit
+      - name: Download Archicad ${{ matrix.ac_version }} DevKit (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $url = "https://github.com/GRAPHISOFT/archicad-api-devkit/releases/download/${{ matrix.devkit_tag }}/${{ matrix.devkit_asset }}"
           Invoke-WebRequest -Uri $url -OutFile devkit.zip
           Expand-Archive -Path devkit.zip -DestinationPath "${{ github.workspace }}/devkit" -Force
+
+      - name: Download Archicad ${{ matrix.ac_version }} DevKit (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          url="https://github.com/GRAPHISOFT/archicad-api-devkit/releases/download/${{ matrix.devkit_tag }}/${{ matrix.devkit_asset }}"
+          curl -sSL "$url" -o devkit.zip
+          unzip -q -o devkit.zip -d "${{ github.workspace }}/devkit"
+          find "${{ github.workspace }}/devkit" -name ".DS_Store" -delete
 
       - name: Configure & Build Add-On (AC${{ matrix.ac_version }})
         shell: pwsh
