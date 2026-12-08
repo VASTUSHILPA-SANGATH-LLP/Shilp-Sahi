@@ -8,6 +8,7 @@ venv/
 
 # Runtime data & logs
 data/*.db
+!data/nbc_checker.db
 data/*.db-wal
 data/*.db-shm
 data/*.pid
