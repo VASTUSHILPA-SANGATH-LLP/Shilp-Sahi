@@ -1,0 +1,22 @@
+[package]
+name = "shilp_sahi_core"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust compliance engine, SQLite store, PDFium source viewer, and report exporter for Shilp Sahi Archicad Add-On"
+
+[lib]
+name = "shilp_sahi_core"
+crate-type = ["staticlib", "rlib"]
+
+[features]
+default = []
+# Enable in CI / online environments once crates.io is reachable:
+# full = ["dep:pdfium-render", "dep:rust_xlsxwriter"]
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1.10", features = ["v4"] }

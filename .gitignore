@@ -24,3 +24,8 @@ logs/*.log
 # Large PDFs (never commit BIS-licensed PDFs)
 *.pdf
 !samples/*.pdf
+
+# Archicad Add-On & Rust build outputs
+build/
+core/target/
+installer/target/
