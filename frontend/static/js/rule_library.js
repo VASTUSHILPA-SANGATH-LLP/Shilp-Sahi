@@ -127,9 +127,9 @@ export function createRuleLibraryView(onRulesChanged, onOpenClause) {
                           </div>
                         </div>
                         <div class="b t-sm">${escapeHtml(r.title)}</div>
-                        <div class="row between wrap gap-1 t-xs muted">
-                          <span class="mono">${escapeHtml(r.parameter)}</span>
-                          <span class="row wrap gap-1">
+                        <div class="row between gap-2 t-xs muted" style="flex-wrap:nowrap;align-items:baseline;">
+                          <span class="mono" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(r.parameter)}</span>
+                          <span class="row gap-1" style="flex-shrink:0;white-space:nowrap;">
                             <span>${formatRuleThreshold(r)}</span>
                             ${isUnverified ? `<span class="badge badge-warn">Unverified table</span>` : ""}
                           </span>

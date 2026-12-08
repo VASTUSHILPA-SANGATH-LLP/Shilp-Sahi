@@ -1,4 +1,20 @@
 export async function apiFetch(path, options = {}) {
+  if (typeof window !== "undefined" && window.shilpSahi && typeof window.shilpSahi.invoke === "function") {
+    const method = (options.method || "GET").toUpperCase();
+    const body = typeof options.body === "string"
+      ? options.body
+      : options.body != null
+        ? JSON.stringify(options.body)
+        : "";
+    const rawResp = await window.shilpSahi.invoke(JSON.stringify({ method, path, body }));
+    const parsed = typeof rawResp === "string" ? JSON.parse(rawResp) : rawResp;
+    if (!parsed || (parsed.status && parsed.status >= 400)) {
+      const detail = parsed?.body?.detail || parsed?.body?.error || `Request failed (${parsed?.status || 500})`;
+      throw new Error(detail);
+    }
+    return parsed.body ?? parsed;
+  }
+
   const resp = await fetch(path, options);
   const contentType = resp.headers.get("content-type") || "";
   let data = null;
@@ -25,6 +41,7 @@ export async function apiFetch(path, options = {}) {
 }
 
 export function showToast(message, isError = false) {
+  if (!isError) return;
   const container = document.getElementById("toast-container");
   if (!container) return;
   const el = document.createElement("div");

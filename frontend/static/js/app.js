@@ -108,6 +108,39 @@ async function refreshHealth() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  const sidebarEl = document.getElementById("sidebar");
+  const toggleBtn = document.getElementById("sidebar-toggle");
+  const SIDEBAR_KEY = "shilp_sahi_sidebar_collapsed";
+  const applySidebarState = (collapsed) => {
+    if (!sidebarEl || !toggleBtn) return;
+    sidebarEl.classList.toggle("is-collapsed", collapsed);
+    toggleBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  };
+  if (sidebarEl && toggleBtn) {
+    applySidebarState(localStorage.getItem(SIDEBAR_KEY) === "1");
+    toggleBtn.addEventListener("click", () => {
+      const next = !sidebarEl.classList.contains("is-collapsed");
+      localStorage.setItem(SIDEBAR_KEY, next ? "1" : "0");
+      applySidebarState(next);
+    });
+  }
+
+  document.addEventListener("click", (e) => {
+    const link = e.target?.closest?.('a[href*="/api/reports/"][href$="/excel"], a[href*="/api/reports/"][href$="/pdf"]');
+    if (!link) return;
+    const orig = link.dataset.origLabel || link.textContent.trim();
+    link.dataset.origLabel = orig;
+    if (link._dlTimer1) clearTimeout(link._dlTimer1);
+    if (link._dlTimer2) clearTimeout(link._dlTimer2);
+    link.textContent = "Downloading...";
+    link._dlTimer1 = setTimeout(() => {
+      link.textContent = "Downloaded";
+      link._dlTimer2 = setTimeout(() => {
+        link.textContent = orig;
+      }, 2500);
+    }, 350);
+  });
+
   const openClauseInSource = async (pageNum, clauseId) => {
     await sourceViewer.openTarget(pageNum, clauseId);
     state.activeView = "source";

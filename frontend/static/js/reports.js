@@ -121,6 +121,21 @@ export function createReportsView(onOpenRunResults) {
       </div>
     `;
 
+    root.querySelectorAll("a[href^='/api/reports/']").forEach((lnk) => {
+      lnk.addEventListener("click", async (e) => {
+        if (!window.shilpSahi) return;
+        e.preventDefault();
+        const href = lnk.getAttribute("href") || "";
+        const m = href.match(/^\/api\/reports\/([^/]+)\/(excel|pdf)$/);
+        if (!m) return;
+        try {
+          const res = await apiFetch(`/api/reports/${encodeURIComponent(m[1])}/save-${m[2]}`, { method: "POST" });
+          showToast(`Saved: ${res.path || res.filename}`, false);
+        } catch (err) {
+          showToast(err.message || "Export failed", true);
+        }
+      });
+    });
     root.querySelector("#rep-refresh")?.addEventListener("click", () => loadRuns(root));
     root.querySelector("#rep-clear-all")?.addEventListener("click", () => {
       repState.confirmClear = true;

@@ -154,17 +154,7 @@ export function createSourceViewer(onRulesChanged) {
     }
 
     if (!meta) {
-      return `
-        <div class="card compact-banner">
-          <div class="ingest-row">
-            <div>
-              <h2 class="card-title">NBC 2026 PDF Not Indexed Yet</h2>
-              <p class="card-desc">Run one-time indexing into SQLite FTS5 for sub-200 ms clause search and page rendering.</p>
-            </div>
-            <button type="button" class="btn btn-primary" id="btn-ingest-start">Index NBC PDF Now</button>
-          </div>
-        </div>
-      `;
+      return "";
     }
 
     return `
@@ -172,13 +162,12 @@ export function createSourceViewer(onRulesChanged) {
         <div class="ingest-row">
           <div class="meta-inline">
             <span class="badge badge-pass">Indexed</span>
-            <span>${meta.page_count.toLocaleString()} pages</span>
-            <span>${meta.clause_count.toLocaleString()} clauses</span>
+            <span>${(meta.page_count ?? 0).toLocaleString()} pages</span>
+            <span>${(meta.clause_count ?? 0).toLocaleString()} clauses</span>
             <span>${(meta.table_region_count ?? 0).toLocaleString()} tables</span>
             <span>${(meta.figure_region_count ?? 0).toLocaleString()} figures</span>
-            <span class="muted">(${meta.duration_sec}s)</span>
           </div>
-          <button type="button" class="btn btn-sm" id="btn-ingest-force">Re-index PDF</button>
+          ${window.shilpSahi ? "" : `<button type="button" class="btn btn-sm" id="btn-ingest-force">Re-index PDF</button>`}
         </div>
       </div>
     `;

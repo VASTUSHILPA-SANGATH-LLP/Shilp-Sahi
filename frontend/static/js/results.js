@@ -2,6 +2,15 @@ import { apiFetch, showToast } from "./api.js?v=7";
 import { ICONS } from "./icons.js?v=7";
 import { formatStatus, MISSING_REASON_LABELS, statusBadgeClass } from "./labels.js?v=6";
 
+function statusTextClass(status) {
+  const s = String(status || "").toUpperCase();
+  if (s === "PASS") return "c-ok";
+  if (s === "FAIL") return "c-fail";
+  if (s === "REVIEW_REQUIRED") return "c-warn";
+  if (s === "INSUFFICIENT_DATA") return "c-info";
+  return "c-neutral";
+}
+
 function statusDotClass(status) {
   const s = String(status || "").toUpperCase();
   if (s === "PASS") return "dot-ok";
@@ -197,10 +206,16 @@ export function createResultsView(onOpenSource = null) {
 
   function render(root) {
     const prevListScroll = root.querySelector(".results-list")?.scrollTop || 0;
-    const prevDiagScroll = root.querySelector(".res-diag-scroll")?.scrollTop || 0;
-    const prevRightScroll = root.querySelector(".pane-right")?.scrollTop || 0;
+    const prevDiagEl = root.querySelector(".res-diag-scroll");
+    const prevDiagScroll = prevDiagEl?.scrollTop || 0;
+    const prevDiagScrollLeft = prevDiagEl?.scrollLeft || 0;
+    const prevRightEl = root.querySelector(".pane-right");
+    const prevRightScroll = prevRightEl?.scrollTop || 0;
+    const prevRightScrollLeft = prevRightEl?.scrollLeft || 0;
     const mainEl = document.querySelector(".app-main");
     const prevMainScroll = mainEl?.scrollTop || 0;
+    const prevMainScrollLeft = mainEl?.scrollLeft || 0;
+    const prevWinX = window.scrollX;
     const prevWinY = window.scrollY;
     if (rState.loading && !rState.runDetail) {
       root.innerHTML = `<div class="card"><div class="empty-state">Loading compliance check results...</div></div>`;
@@ -325,7 +340,7 @@ export function createResultsView(onOpenSource = null) {
                 <h2 class="card-title">Rules for this building (${allFindings.length})</h2>
               </div>
               <div class="table-scroll-full">
-                <table class="data-table" style="font-size:12.5px;">
+                <table class="data-table rules-table" style="font-size:12.5px;">
                   <thead>
                     <tr>
                       <th>Clause</th>
@@ -405,7 +420,7 @@ export function createResultsView(onOpenSource = null) {
                         <button type="button" class="clause-item ${active} ${isNotExp ? "is-dim" : ""}" data-finding-id="${escapeHtml(f.id)}" title="${escapeHtml(f.rule_title)}">
                           <div class="row gap-1">
                             <span class="status-dot ${statusDotClass(f.status)}"></span>
-                            ${f.issue_code ? `<span class="b t-xs c-fail nowrap">${escapeHtml(f.issue_code)}</span>` : ""}
+                            ${f.issue_code ? `<span class="b t-xs ${statusTextClass(f.status)} nowrap">${escapeHtml(f.issue_code)}</span>` : ""}
                             <span class="clause-item-title truncate grow">${escapeHtml(f.rule_title)}</span>
                           </div>
                           <div class="clause-item-path truncate">
@@ -433,7 +448,7 @@ export function createResultsView(onOpenSource = null) {
                 <div class="pane-header">
                   <div>
                     <div class="clause-badges">
-                      ${sel.issue_code ? `<span class="badge badge-fail">${escapeHtml(sel.issue_code)}</span>` : ""}
+                      ${sel.issue_code ? `<span class="badge ${statusBadgeClass(sel.status)}">${escapeHtml(sel.issue_code)}</span>` : ""}
                       <h2 class="card-title" style="margin:0;">${escapeHtml(sel.rule_title)}</h2>
                     </div>
                   </div>
@@ -456,12 +471,10 @@ export function createResultsView(onOpenSource = null) {
                             if (!isBimRun || !tgt.guids.length) return "";
                             const isAllSelected = tgt.guids.every((g) => rState.selectedAcGuids.has(g));
                             const btnLabel = isAllSelected
-                              ? (tgt.guids.length > 1 ? `Deselect (${tgt.guids.length})` : "Deselect")
-                              : tgt.hasFailing && tgt.guids.length > 1
-                              ? `Select All Failing (${tgt.guids.length})`
+                              ? "Deselect"
                               : tgt.guids.length > 1
-                              ? `Select All (${tgt.guids.length})`
-                              : "Select in Archicad";
+                              ? `Select (${tgt.guids.length})`
+                              : "Select";
                             return `<div style="margin-top:8px;">
                               <button type="button" class="btn btn-sm ${isAllSelected ? "btn-primary" : ""}" id="res-highlight-ac" data-selected="${isAllSelected ? "1" : "0"}" data-guids="${escapeHtml(JSON.stringify(tgt.guids))}" data-guid="${escapeHtml(tgt.guid)}" data-eid="${escapeHtml(tgt.elementId)}">${escapeHtml(btnLabel)}</button>
                             </div>`;
@@ -503,7 +516,7 @@ export function createResultsView(onOpenSource = null) {
                         <div class="field-label" style="margin:0;">Element-by-Element Diagnostics (${allItems.length})</div>
                         ${summaryBadge}
                       </div>
-                      <button type="button" class="chip-btn row gap-1" id="res-diag-toggle">${rState.diagExpanded ? `Collapse ${ICONS.chevronUp}` : `Expand ${ICONS.chevronDown}`}</button>
+                      <button type="button" class="inspect-toggle row gap-1" id="res-diag-toggle" aria-expanded="${rState.diagExpanded ? "true" : "false"}">${rState.diagExpanded ? `Collapse ${ICONS.chevronUp}` : `Expand ${ICONS.chevronDown}`}</button>
                     </div>
                     ${
                       rState.diagExpanded
@@ -517,15 +530,15 @@ export function createResultsView(onOpenSource = null) {
                                   </div>`
                                 : ""
                             }
-                            <div class="res-diag-scroll" style="max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;">
-                              <table class="data-table" style="margin:0;font-size:12px;">
+                            <div class="res-diag-scroll" style="max-height:260px;overflow:auto;border:1px solid var(--border);border-radius:6px;">
+                              <table class="data-table res-diag-table" style="margin:0;">
                                 <thead>
                                   <tr>
-                                    <th>Element ID</th>
+                                    <th>ID</th>
                                     <th>Story</th>
                                     <th>Measured</th>
                                     ${showStatusCol ? `<th>Status</th>` : ""}
-                                    <th style="width:92px;">Archicad</th>
+                                    <th>Archicad</th>
                                   </tr>
                                 </thead>
                                 <tbody>
@@ -556,7 +569,7 @@ export function createResultsView(onOpenSource = null) {
                                           it.guid
                                             ? (() => {
                                                 const rowSel = rState.selectedAcGuids.has(it.guid);
-                                                return `<button type="button" class="btn btn-sm ${rowSel ? "btn-primary" : ""} res-select-one" data-selected="${rowSel ? "1" : "0"}" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}" style="padding:2px 8px;font-size:11px;">${rowSel ? "Deselect" : "Select"}</button>`;
+                                                return `<button type="button" class="btn btn-sm ${rowSel ? "btn-primary" : ""} res-select-one" data-selected="${rowSel ? "1" : "0"}" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}">${rowSel ? "Deselect" : "Select"}</button>`;
                                               })()
                                             : `<span class="muted" style="font-size:11px;">—</span>`
                                         }</td>
@@ -620,6 +633,21 @@ export function createResultsView(onOpenSource = null) {
       }
     `;
 
+    root.querySelectorAll("a[href^='/api/reports/']").forEach((lnk) => {
+      lnk.addEventListener("click", async (e) => {
+        if (!window.shilpSahi) return;
+        e.preventDefault();
+        const href = lnk.getAttribute("href") || "";
+        const m = href.match(/^\/api\/reports\/([^/]+)\/(excel|pdf)$/);
+        if (!m) return;
+        try {
+          const res = await apiFetch(`/api/reports/${encodeURIComponent(m[1])}/save-${m[2]}`, { method: "POST" });
+          showToast(`Saved: ${res.path || res.filename}`, false);
+        } catch (err) {
+          showToast(err.message || "Export failed", true);
+        }
+      });
+    });
     root.querySelector("#res-mode-findings")?.addEventListener("click", () => {
       rState.viewMode = "findings";
       render(root);
@@ -762,19 +790,10 @@ export function createResultsView(onOpenSource = null) {
         });
         if (res.highlighted) {
           rState.selectedAcGuids = new Set(res.guids || guids || (guid ? [guid] : []));
-        } else if ((res.element_id || elementId) && navigator.clipboard?.writeText) {
-          try {
-            await navigator.clipboard.writeText(res.element_id || elementId);
-          } catch {}
         }
-        showToast(res.message || (res.highlighted ? "Selected in Archicad." : "Copied element ID."), !res.highlighted && res.method === "not_found");
+        showToast(res.message || (res.highlighted ? "Selected in Archicad." : "No matching elements found."), !res.highlighted);
         render(root);
       } catch (err) {
-        if (elementId && navigator.clipboard?.writeText) {
-          try {
-            await navigator.clipboard.writeText(elementId);
-          } catch {}
-        }
         showToast(err.message || "Could not update Archicad selection.", true);
         btn.disabled = false;
         btn.textContent = origText;
@@ -810,12 +829,21 @@ export function createResultsView(onOpenSource = null) {
     if (listEl && prevListScroll > 0) listEl.scrollTop = prevListScroll;
     const diagEl = root.querySelector(".res-diag-scroll");
     const sameFinding = sel?.id && sel.id === rState.lastRenderedFindingId;
-    if (diagEl && sameFinding && prevDiagScroll > 0) diagEl.scrollTop = prevDiagScroll;
+    if (diagEl && sameFinding) {
+      if (prevDiagScroll > 0) diagEl.scrollTop = prevDiagScroll;
+      if (prevDiagScrollLeft > 0) diagEl.scrollLeft = prevDiagScrollLeft;
+    }
     const rightEl = root.querySelector(".pane-right");
-    if (rightEl && sameFinding && prevRightScroll > 0) rightEl.scrollTop = prevRightScroll;
+    if (rightEl && sameFinding) {
+      if (prevRightScroll > 0) rightEl.scrollTop = prevRightScroll;
+      if (prevRightScrollLeft > 0) rightEl.scrollLeft = prevRightScrollLeft;
+    }
     rState.lastRenderedFindingId = sel?.id || null;
-    if (mainEl && prevMainScroll > 0) mainEl.scrollTop = prevMainScroll;
-    if (prevWinY > 0) window.scrollTo(0, prevWinY);
+    if (mainEl) {
+      if (prevMainScroll > 0) mainEl.scrollTop = prevMainScroll;
+      if (prevMainScrollLeft > 0) mainEl.scrollLeft = prevMainScrollLeft;
+    }
+    if (prevWinX > 0 || prevWinY > 0) window.scrollTo(prevWinX, prevWinY);
   }
 
   return {

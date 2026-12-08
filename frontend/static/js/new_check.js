@@ -298,7 +298,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
 
           <div style="display:flex;gap:12px;align-items:center;">
             <button type="button" id="nc-extract-bim" class="btn btn-primary" ${loading ? "disabled" : ""}>
-              ${loading ? "Connecting to Archicad..." : "Extract from Live Archicad Model"}
+              ${loading ? "Extracting..." : "Extract BIM"}
             </button>
           </div>
         </div>
@@ -343,21 +343,21 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
         const items = Array.isArray(param.items) ? param.items : [];
         const isOpen = expandedParams.has(param.name);
         const toggleBtn = items.length
-          ? `<button type="button" class="chip-btn nc-toggle-items" data-param="${escapeHtml(param.name)}" style="margin-top:4px;font-size:11px;">${isOpen ? "Hide" : "Inspect"} ${items.length} element${items.length === 1 ? "" : "s"} ${isOpen ? "▴" : "▾"}</button>`
+          ? `<button type="button" class="inspect-toggle nc-toggle-items" data-param="${escapeHtml(param.name)}" aria-expanded="${isOpen ? "true" : "false"}" style="margin-top:4px;">${isOpen ? "Hide" : "Inspect"} ${items.length} element${items.length === 1 ? "" : "s"} ${isOpen ? "▴" : "▾"}</button>`
           : "";
         const subTable =
           isOpen && items.length
             ? `<tr class="nc-items-row">
                 <td colspan="5">
                   <div class="nc-items-scroll list-card" data-scroll-param="${escapeHtml(param.name)}">
-                    <table class="data-table">
+                    <table class="data-table nc-items-table">
                       <thead>
                         <tr>
-                          <th>Element ID</th>
+                          <th>ID</th>
                           <th>Story</th>
                           <th>Measured</th>
                           <th>Detail</th>
-                          <th style="width:90px;">Action</th>
+                          <th>Action</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -374,7 +374,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                                 hasTarget && it.guid
                                   ? (() => {
                                       const rowSel = selectedAcGuids.has(it.guid);
-                                      return `<button type="button" class="btn btn-sm ${rowSel ? "btn-primary" : ""} nc-select-el" data-selected="${rowSel ? "1" : "0"}" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}" style="padding:2px 8px;font-size:11px;">${rowSel ? "Deselect" : "Select"}</button>`;
+                                      return `<button type="button" class="btn btn-sm ${rowSel ? "btn-primary" : ""} nc-select-el" data-selected="${rowSel ? "1" : "0"}" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}">${rowSel ? "Deselect" : "Select"}</button>`;
                                     })()
                                   : `<span class="muted" style="font-size:11px;">—</span>`
                               }</td>
@@ -394,19 +394,12 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
             : param.extraction_mode === "text"
             ? "p-text"
             : "p-bim";
-        const dotClass =
-          !hasVal || param.source === "Not in BIM"
-            ? "dot-fail"
-            : param.extraction_mode === "text"
-            ? "dot-warn"
-            : "dot-ok";
         return `
           <tr class="nc-param-row" data-param="${escapeHtml(param.name)}">
             <td>
               <div class="row wrap gap-1">
-                <span class="status-dot ${dotClass}"></span>
                 <span class="${nameClass}">${escapeHtml(param.label)}</span>
-                ${canRemove ? `<button type="button" class="chip-btn nc-remove-manual" data-param="${escapeHtml(param.name)}">Remove</button>` : ""}
+                ${canRemove ? `<button type="button" class="remove-link nc-remove-manual" data-param="${escapeHtml(param.name)}">Remove</button>` : ""}
               </div>
               <div class="path-code">${escapeHtml(param.name)}</div>
               ${toggleBtn}
@@ -419,7 +412,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                 placeholder="not set"
               />
             </td>
-            <td class="muted">${escapeHtml(param.unit)}</td>
+            <td class="muted col-unit">${escapeHtml(param.unit)}</td>
             <td style="font-size:12px;color:var(--ink-muted);">${escapeHtml(param.how_found || "—")}</td>
             <td style="font-size:12px;">${escapeHtml(param.location_label || "—")}</td>
           </tr>
@@ -516,14 +509,14 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                   <td>
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                       <span class="${pm.value !== "" ? "p-bim" : "p-missing"}">${escapeHtml(pm.label || f.label)}</span>
-                      ${canRemove ? `<button type="button" class="chip-btn nc-remove-manual" data-param="${escapeHtml(pm.name)}" style="font-size:10.5px;padding:1px 6px;">Remove</button>` : ""}
+                      ${canRemove ? `<button type="button" class="remove-link nc-remove-manual" data-param="${escapeHtml(pm.name)}">Remove</button>` : ""}
                     </div>
                     <div class="path-code">${escapeHtml(pm.name)}</div>
                   </td>
                   <td>
                     <input type="text" class="input nc-param-val" value="${escapeHtml(pm.value)}" placeholder="not provided" style="width:120px;" />
                   </td>
-                  <td class="muted">${escapeHtml(pm.unit || f.unit || "")}</td>
+                  <td class="muted col-unit">${escapeHtml(pm.unit || f.unit || "")}</td>
                   <td style="font-size:12px;color:var(--ink-muted);">${escapeHtml(clauseStr || pm.how_found || "—")}</td>
                 </tr>
               `;
@@ -535,12 +528,12 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                 ${escapeHtml(sec.group)}
               </div>
               <div class="table-scroll-full">
-                <table class="data-table" style="margin:0;">
+                <table class="data-table nc-param-table" style="margin:0;">
                   <thead>
                     <tr>
                       <th>Parameter</th>
                       <th>Value</th>
-                      <th>Unit</th>
+                      <th class="col-unit">Unit</th>
                       <th>Required By Clause(s)</th>
                     </tr>
                   </thead>
@@ -619,12 +612,12 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
             Values extracted directly from live Archicad elements, showing how each value was computed and the limiting element ID / story / coordinates.
           </p>
           <div class="table-scroll-full">
-            <table class="data-table">
+            <table class="data-table nc-param-table nc-param-table--bim">
               <thead>
                 <tr>
                   <th>Parameter</th>
                   <th>Value</th>
-                  <th>Unit</th>
+                  <th class="col-unit">Unit</th>
                   <th>How It Was Found</th>
                   <th>Element ID / Story / Location</th>
                 </tr>
@@ -641,12 +634,12 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
             <div>
               <h3 class="card-title" style="margin-bottom:4px;">Architect &amp; Site Inputs (Essential Manual Inputs)</h3>
               <p class="card-desc" style="margin:0;">
-                Only key unmodeled inputs are shown by default. Use <strong>+ Add Manual Parameter</strong> to search and add any other Internal Layout or External Masterplan checklist item.
+                Only key unmodeled inputs are shown by default. Use <strong>+ Add</strong> to search and add any other Internal Layout or External Masterplan checklist item.
               </p>
             </div>
             ${
               hiddenManualPool.length
-                ? `<button type="button" class="btn btn-sm" id="nc-toggle-manual-picker" style="white-space:nowrap;">${showManualPicker ? "Close List" : `+ Add Manual Parameter (${hiddenManualPool.length})`}</button>`
+                ? `<button type="button" class="btn btn-sm" id="nc-toggle-manual-picker" style="flex-shrink:0;">${showManualPicker ? "Close" : `+ Add (${hiddenManualPool.length})`}</button>`
                 : ""
             }
           </div>
@@ -678,7 +671,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                 Back
               </button>
               <button type="button" id="nc-run-check" class="btn btn-primary" ${running ? "disabled" : ""}>
-                ${running ? "Running Compliance Check..." : "Run Compliance Check"}
+                ${running ? "Running..." : "Run Check"}
               </button>
             </div>
           </div>
@@ -823,22 +816,39 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
 
   function render() {
     if (!root) return;
+    const prevWinX = window.scrollX;
     const prevWinY = window.scrollY;
     const mainEl = document.querySelector(".app-main");
     const prevMainScroll = mainEl?.scrollTop || 0;
+    const prevMainScrollLeft = mainEl?.scrollLeft || 0;
     const itemScrolls = {};
     root.querySelectorAll(".nc-items-scroll").forEach((el) => {
       const k = el.getAttribute("data-scroll-param");
-      if (k && el.scrollTop > 0) itemScrolls[k] = el.scrollTop;
+      if (k && (el.scrollTop > 0 || el.scrollLeft > 0)) {
+        itemScrolls[k] = { top: el.scrollTop, left: el.scrollLeft };
+      }
+    });
+    const tableScrolls = [];
+    root.querySelectorAll(".table-scroll-full").forEach((el, idx) => {
+      if (el.scrollLeft > 0) tableScrolls[idx] = el.scrollLeft;
     });
     root.innerHTML = step === 1 ? renderStep1() : renderStep2();
     bindEvents();
     root.querySelectorAll(".nc-items-scroll").forEach((el) => {
       const k = el.getAttribute("data-scroll-param");
-      if (k && itemScrolls[k]) el.scrollTop = itemScrolls[k];
+      if (k && itemScrolls[k]) {
+        el.scrollTop = itemScrolls[k].top;
+        el.scrollLeft = itemScrolls[k].left;
+      }
     });
-    if (mainEl && prevMainScroll > 0) mainEl.scrollTop = prevMainScroll;
-    if (prevWinY > 0) window.scrollTo(0, prevWinY);
+    root.querySelectorAll(".table-scroll-full").forEach((el, idx) => {
+      if (tableScrolls[idx]) el.scrollLeft = tableScrolls[idx];
+    });
+    if (mainEl) {
+      if (prevMainScroll > 0) mainEl.scrollTop = prevMainScroll;
+      if (prevMainScrollLeft > 0) mainEl.scrollLeft = prevMainScrollLeft;
+    }
+    if (prevWinX > 0 || prevWinY > 0) window.scrollTo(prevWinX, prevWinY);
   }
 
   return {

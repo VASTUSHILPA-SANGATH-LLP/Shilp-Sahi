@@ -8,13 +8,6 @@ function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
-function fileBasename(fullPath) {
-  const clean = String(fullPath || "").trim();
-  if (!clean) return "Not configured";
-  const parts = clean.split(/[\\/]/);
-  return parts[parts.length - 1] || clean;
-}
-
 export function createSettingsView(getHealthFn, onRefreshHealth) {
   const sState = {
     settings: null,
@@ -38,26 +31,13 @@ export function createSettingsView(getHealthFn, onRefreshHealth) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      await onRefreshHealth?.();
       showToast(successMsg);
     } catch (err) {
       showToast(err.message, true);
     } finally {
       sState.saving = false;
       render(root);
-    }
-  }
-
-  async function triggerReindex() {
-    try {
-      await apiFetch("/api/ingest/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ force: true }),
-      });
-      showToast("Re-indexing NBC 2026 PDF in background...");
-      onRefreshHealth?.();
-    } catch (err) {
-      showToast(err.message, true);
     }
   }
 
@@ -69,7 +49,7 @@ export function createSettingsView(getHealthFn, onRefreshHealth) {
 
     const st = sState.settings;
     const health = getHealthFn?.();
-    const activePdfPath = st.source_pdf_path || health?.pdf_path || "";
+    const activePdf = st.source_pdf_path || health?.pdf_path || "";
 
     root.innerHTML = `
       <div class="col gap-2">
@@ -92,42 +72,40 @@ export function createSettingsView(getHealthFn, onRefreshHealth) {
         </div>
 
         <div class="card">
-          <h2 class="section-title">Reference document &amp; system status</h2>
+          <h2 class="section-title">NBC 2026 Reference PDF</h2>
+          <p class="card-desc mb-2">Paste the local file path or URL to <code>sp7_2026_nbc.pdf</code> so Source Viewer renders PDF pages directly inside Archicad.</p>
+          <div class="field mb-2">
+            <span class="field-label">PDF file path or link</span>
+            <input type="text" id="set-pdf-path" class="input w-full" placeholder="e.g. D:\\Docs\\sp7_2026_nbc.pdf or https://..." value="${escapeHtml(activePdf)}" />
+          </div>
+          <div class="row between wrap gap-2">
+            <div class="row gap-1">
+              <span class="badge ${health?.pdf_found ? "badge-pass" : "badge-warn"}">${health?.pdf_found ? "PDF Connected" : "PDF Not Found"}</span>
+              <span class="t-xs muted truncate">${escapeHtml(health?.pdf_path || "No active PDF resolved")}</span>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-save-pdf-path" ${sState.saving ? "disabled" : ""}>Save PDF link</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 class="section-title">Add-on status</h2>
           <div class="kv-list">
             <div class="kv-row">
-              <span class="kv-key">Reference standard</span>
-              <span class="kv-val truncate" title="${escapeHtml(activePdfPath)}">${escapeHtml(fileBasename(activePdfPath))}</span>
+              <span class="kv-key">Host environment</span>
+              <span class="kv-val">${escapeHtml(health?.archicad_version || "Archicad Native Add-On")}</span>
             </div>
             <div class="kv-row">
-              <span class="kv-key">PDF index status</span>
+              <span class="kv-key">Clause database</span>
               <span class="kv-val row gap-1">
-                <span class="badge ${health?.ingested ? "badge-pass" : "badge-warn"}">${health?.ingested ? "Indexed" : "Pending"}</span>
-                ${health?.ingest_meta ? `<span class="t-xs muted">${health.ingest_meta.clause_count.toLocaleString()} clauses (${health.ingest_meta.page_count} pp)</span>` : ""}
+                <span class="badge ${health?.ingested ? "badge-pass" : "badge-neutral"}">${health?.ingested ? "Loaded" : "Empty"}</span>
+                ${health?.ingest_meta ? `<span class="t-xs muted">${(health.ingest_meta.clause_count || 0).toLocaleString()} SP 7 clauses</span>` : ""}
               </span>
             </div>
             <div class="kv-row">
               <span class="kv-key">Rule library</span>
               <span class="kv-val">${health?.rules_total ?? 0} active rules</span>
             </div>
-            <div class="kv-row">
-              <span class="kv-key">Application version</span>
-              <span class="kv-val">v${escapeHtml(health?.version || "0.1.0")} (Offline)</span>
-            </div>
           </div>
-
-          <div class="form-actions">
-            <button type="button" class="btn" id="btn-settings-reindex" ${health?.pdf_found ? "" : "disabled"}>Re-index reference PDF</button>
-          </div>
-
-          <details class="advanced-box">
-            <summary>Source file path override</summary>
-            <div class="field mt-2">
-              <span class="field-label">Custom SP 7 PDF path</span>
-              <input type="text" id="set-pdf-path" class="input" placeholder="Leave blank for auto-detected SP 7 PDF" value="${escapeHtml(st.source_pdf_path)}" />
-            </div>
-            <p class="path-code mt-1 mb-1">Detected: ${escapeHtml(health?.pdf_path || "None")}</p>
-            <button type="button" class="btn btn-sm" id="btn-save-pdf-path">Update source path</button>
-          </details>
         </div>
       </div>
     `;
@@ -143,12 +121,12 @@ export function createSettingsView(getHealthFn, onRefreshHealth) {
       );
     });
 
-    root.querySelector("#btn-settings-reindex")?.addEventListener("click", triggerReindex);
-
     root.querySelector("#btn-save-pdf-path")?.addEventListener("click", () => {
       savePartial(
-        { source_pdf_path: root.querySelector("#set-pdf-path").value },
-        "Source PDF path updated.",
+        {
+          source_pdf_path: root.querySelector("#set-pdf-path").value,
+        },
+        "Reference PDF link updated.",
         root
       );
     });
