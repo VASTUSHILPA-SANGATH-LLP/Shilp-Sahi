@@ -1,5 +1,15 @@
-import { apiFetch, showToast } from "./api.js?v=6";
+import { apiFetch, showToast } from "./api.js?v=7";
+import { ICONS } from "./icons.js?v=7";
 import { formatStatus, MISSING_REASON_LABELS, statusBadgeClass } from "./labels.js?v=6";
+
+function statusDotClass(status) {
+  const s = String(status || "").toUpperCase();
+  if (s === "PASS") return "dot-ok";
+  if (s === "FAIL") return "dot-fail";
+  if (s === "REVIEW_REQUIRED") return "dot-warn";
+  if (s === "INSUFFICIENT_DATA") return "dot-info";
+  return "dot-neutral";
+}
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -231,11 +241,11 @@ export function createResultsView(onOpenSource = null) {
     const hasDownloadPdf = hasWorkingPdf || isBimRun;
 
     root.innerHTML = `
-      <div class="card compact-banner">
-        <div class="ingest-row">
-          <div class="page-nav" style="flex:1;">
-            <label class="field-label" for="res-run-select">Run:</label>
-            <select id="res-run-select" class="input flex-1" style="max-width:420px;">
+      <div class="card compact-banner col gap-2">
+        <div class="row between wrap gap-2">
+          <div class="row gap-1 grow">
+            <label class="field-label nowrap" for="res-run-select">Run:</label>
+            <select id="res-run-select" class="input grow">
               ${rState.runs
                 .map(
                   (r) =>
@@ -244,40 +254,42 @@ export function createResultsView(onOpenSource = null) {
                 .join("")}
             </select>
           </div>
-          <div class="page-nav">
-            <button type="button" class="btn btn-sm ${rState.viewMode === "findings" ? "btn-primary" : ""}" id="res-mode-findings">Detailed Findings</button>
-            <button type="button" class="btn btn-sm ${rState.viewMode === "rules" ? "btn-primary" : ""}" id="res-mode-rules">Rules for this building (${allFindings.length})</button>
-            <a class="btn btn-sm" href="/api/reports/${encodeURIComponent(rState.selectedRunId)}/excel" target="_blank">Download Excel (.xlsx)</a>
+          <div class="row wrap gap-1">
+            <div class="seg" role="tablist" aria-label="Results view mode">
+              <button type="button" role="tab" aria-selected="${rState.viewMode === "findings"}" class="seg-btn ${rState.viewMode === "findings" ? "is-active" : ""}" id="res-mode-findings">Findings</button>
+              <button type="button" role="tab" aria-selected="${rState.viewMode === "rules"}" class="seg-btn ${rState.viewMode === "rules" ? "is-active" : ""}" id="res-mode-rules">Rules (${allFindings.length})</button>
+            </div>
+            <a class="btn btn-sm" href="/api/reports/${encodeURIComponent(rState.selectedRunId)}/excel" target="_blank" title="Download Excel workbook">Excel</a>
             ${
               hasDownloadPdf
-                ? `<a class="btn btn-primary btn-sm" href="/api/reports/${encodeURIComponent(rState.selectedRunId)}/pdf" target="_blank">Download Audit PDF (.pdf)</a>`
+                ? `<a class="btn btn-primary btn-sm" href="/api/reports/${encodeURIComponent(rState.selectedRunId)}/pdf" target="_blank" title="Download 1-page Audit PDF">Audit PDF</a>`
                 : ""
             }
           </div>
         </div>
       </div>
 
-      <div class="grid-5">
-        <div class="card kpi-card kpi-pass"><div class="stat-label">Meets rule</div><div class="stat-value" style="color:var(--ok-ink);">${c.PASS ?? c.pass ?? 0}</div></div>
-        <div class="card kpi-card kpi-fail"><div class="stat-label">Does not meet rule</div><div class="stat-value" style="color:var(--fail-ink);">${c.FAIL ?? c.fail ?? 0}</div></div>
-        <div class="card kpi-card kpi-warn"><div class="stat-label">Check manually</div><div class="stat-value" style="color:var(--warn-ink);">${c.REVIEW_REQUIRED ?? c.review_required ?? 0}</div></div>
-        <div class="card kpi-card kpi-info"><div class="stat-label">Missing data</div><div class="stat-value" style="color:var(--info-ink);">${c.INSUFFICIENT_DATA ?? c.insufficient_data ?? 0}</div></div>
-        <div class="card kpi-card kpi-neutral"><div class="stat-label">Not applicable</div><div class="stat-value" style="color:var(--neutral-ink);">${c.NOT_APPLICABLE ?? c.not_applicable ?? 0}</div></div>
+      <div class="kpi-strip">
+        <div class="kpi-item kpi-pass"><div class="stat-label">Pass</div><div class="stat-value c-ok">${c.PASS ?? c.pass ?? 0}</div></div>
+        <div class="kpi-item kpi-fail"><div class="stat-label">Fail</div><div class="stat-value c-fail">${c.FAIL ?? c.fail ?? 0}</div></div>
+        <div class="kpi-item kpi-warn"><div class="stat-label">Check</div><div class="stat-value c-warn">${c.REVIEW_REQUIRED ?? c.review_required ?? 0}</div></div>
+        <div class="kpi-item kpi-info"><div class="stat-label">Missing</div><div class="stat-value c-info">${c.INSUFFICIENT_DATA ?? c.insufficient_data ?? 0}</div></div>
+        <div class="kpi-item kpi-neutral"><div class="stat-label">N/A</div><div class="stat-value c-neutral">${c.NOT_APPLICABLE ?? c.not_applicable ?? 0}</div></div>
       </div>
 
       ${
         mrCounts.NOT_DRAWN + mrCounts.NEEDS_INPUT + mrCounts.COULD_NOT_READ + mrCounts.NEEDS_MEASURING + mrCounts.NOT_EXPECTED_ON_SHEET > 0
           ? `<div class="card compact-banner">
-              <div class="quick-jumps" style="gap:8px;flex-wrap:wrap;">
-                <span class="muted" style="font-size:12px;">Missing data breakdown:</span>
+              <div class="row wrap gap-1">
+                <span class="muted t-xs">Missing:</span>
                 <button type="button" class="chip-btn ${rState.missingReasonFilter === "ALL" ? "is-active" : ""}" data-mr-filter="ALL">All</button>
                 ${mrCounts.NOT_DRAWN > 0 ? `<button type="button" class="chip-btn ${rState.missingReasonFilter === "NOT_DRAWN" ? "is-active" : ""}" data-mr-filter="NOT_DRAWN">Not drawn (${mrCounts.NOT_DRAWN})</button>` : ""}
                 ${mrCounts.NEEDS_INPUT > 0 ? `<button type="button" class="chip-btn ${rState.missingReasonFilter === "NEEDS_INPUT" ? "is-active" : ""}" data-mr-filter="NEEDS_INPUT">Needs input (${mrCounts.NEEDS_INPUT})</button>` : ""}
-                ${mrCounts.COULD_NOT_READ > 0 ? `<button type="button" class="chip-btn ${rState.missingReasonFilter === "COULD_NOT_READ" ? "is-active" : ""}" data-mr-filter="COULD_NOT_READ">Could not read (${mrCounts.COULD_NOT_READ})</button>` : ""}
+                ${mrCounts.COULD_NOT_READ > 0 ? `<button type="button" class="chip-btn ${rState.missingReasonFilter === "COULD_NOT_READ" ? "is-active" : ""}" data-mr-filter="COULD_NOT_READ">Unreadable (${mrCounts.COULD_NOT_READ})</button>` : ""}
                 ${mrCounts.NEEDS_MEASURING > 0 ? `<button type="button" class="chip-btn ${rState.missingReasonFilter === "NEEDS_MEASURING" ? "is-active" : ""}" data-mr-filter="NEEDS_MEASURING">Needs measuring (${mrCounts.NEEDS_MEASURING})</button>` : ""}
                 ${
                   mrCounts.NOT_EXPECTED_ON_SHEET > 0
-                    ? `<button type="button" class="chip-btn" id="res-tog-not-expected" style="opacity:0.75;">${rState.showNotExpected ? "Hide" : "Show"} ${mrCounts.NOT_EXPECTED_ON_SHEET} not expected on sheet</button>`
+                    ? `<button type="button" class="chip-btn" id="res-tog-not-expected">${rState.showNotExpected ? "Hide" : "Show"} ${mrCounts.NOT_EXPECTED_ON_SHEET} not expected</button>`
                     : ""
                 }
               </div>
@@ -291,16 +303,16 @@ export function createResultsView(onOpenSource = null) {
         const checkedCnt = (c.PASS ?? 0) + (c.FAIL ?? 0);
         const applicableCnt = allFindings.length - (c.NOT_APPLICABLE ?? 0);
         return `
-          <div class="card compact-banner" style="font-size:12.5px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <div class="card compact-banner row between wrap gap-2 t-xs muted">
             <div>
-              <strong>Building Profile:</strong> ${escapeHtml(bp.occupancy)} (Group ${escapeHtml(bp.occupancy_code || "—")})
-              &middot; Height: <strong>${bp.height_m != null ? `${bp.height_m} m` : "—"}</strong>${bp.is_high_rise ? " (High-Rise)" : ""}
-              &middot; Storeys: <strong>${bp.storeys ?? "—"}</strong>
-              &middot; Basements: <strong>${bp.basement_count ?? 0}</strong>
-              &middot; Population: <strong>${bp.population ?? "not provided"}</strong>
+              <strong class="b">Profile:</strong> ${escapeHtml(bp.occupancy)} (Group ${escapeHtml(bp.occupancy_code || "—")})
+              · H: <strong>${bp.height_m != null ? `${bp.height_m} m` : "—"}</strong>${bp.is_high_rise ? " (High-rise)" : ""}
+              · Storeys: <strong>${bp.storeys ?? "—"}</strong>
+              · Basements: <strong>${bp.basement_count ?? 0}</strong>
+              · Pop: <strong>${bp.population ?? "—"}</strong>
             </div>
             <div>
-              <strong>Coverage:</strong> ${applicableCnt} applicable / ${allFindings.length} total &middot; ${checkedCnt} checked &middot; ${c.INSUFFICIENT_DATA ?? 0} need input
+              <strong>Coverage:</strong> ${applicableCnt}/${allFindings.length} applicable · ${checkedCnt} checked · ${c.INSUFFICIENT_DATA ?? 0} need input
             </div>
           </div>
         `;
@@ -342,7 +354,7 @@ export function createResultsView(onOpenSource = null) {
                         return `
                           <tr>
                             <td style="white-space:nowrap;">
-                              ${f.source_page ? `<a href="#" data-open-nbc-page="${f.source_page}" data-open-nbc-clause="${escapeHtml(f.clause_id || "")}">${escapeHtml(f.clause_id || f.rule_code || "—")} (p.${f.source_page})</a>` : escapeHtml(f.clause_id || "—")}
+                              ${f.source_page ? `<a href="#" class="clause-link" data-open-nbc-page="${f.source_page}" data-open-nbc-clause="${escapeHtml(f.clause_id || "")}" title="Open SP 7 page ${f.source_page}">${escapeHtml(f.clause_id || f.rule_code || "—")} · p.${f.source_page}</a>` : `<span class="t-xs muted">${escapeHtml(f.clause_id || "—")}</span>`}
                             </td>
                             <td style="font-weight:600;">${escapeHtml(f.rule_title)}</td>
                             <td>
@@ -370,12 +382,12 @@ export function createResultsView(onOpenSource = null) {
           : `<div class="split-pane">
         <div class="card pane-left">
           <div class="pane-header">
-            <h2 class="card-title">Findings (${list.length})</h2>
-            <select id="res-filter" class="input" style="height:30px;font-size:12px;">
+            <h2 class="section-title m-0">Findings (${list.length})</h2>
+            <select id="res-filter" class="input" aria-label="Filter findings">
               <option value="ALL" ${rState.filter === "ALL" ? "selected" : ""}>All</option>
-              <option value="ISSUES" ${rState.filter === "ISSUES" ? "selected" : ""}>Failures &amp; Reviews</option>
+              <option value="ISSUES" ${rState.filter === "ISSUES" ? "selected" : ""}>Failures &amp; reviews</option>
               <option value="PASSED" ${rState.filter === "PASSED" ? "selected" : ""}>Passed</option>
-              <option value="MISSING" ${rState.filter === "MISSING" ? "selected" : ""}>Insufficient / N/A</option>
+              <option value="MISSING" ${rState.filter === "MISSING" ? "selected" : ""}>Missing / N/A</option>
             </select>
           </div>
           <div class="results-list">
@@ -385,37 +397,29 @@ export function createResultsView(onOpenSource = null) {
                 : list
                     .map((f) => {
                       const active = sel?.id === f.id ? "is-selected" : "";
-                      const measuredStr = f.measured_value !== null && f.measured_value !== undefined ? `${f.measured_value} ${f.unit || ""}` : (f.found_value || "—");
+                      const measuredStr = f.measured_value !== null && f.measured_value !== undefined ? `${f.measured_value} ${f.unit || ""}`.trim() : (f.found_value || "—");
                       const isNotExp = f.missing_reason === "NOT_EXPECTED_ON_SHEET";
-                      const srcText = f.source_page ? `SP 7 ${f.clause_id || ""} (p. ${f.source_page})` : (f.pack_name || "Local rule");
+                      const reqShort = String(f.required_text || f.required_value || "—").replace("[table value, unverified]", "").trim();
+                      const locShort = f.location_label || f.evidence_location || "";
                       return `
-                        <div class="clause-item ${active}" style="${isNotExp ? "opacity:0.6;background:#f8fafc;" : ""}" data-finding-id="${escapeHtml(f.id)}">
-                          <div class="clause-item-top" style="flex-direction:column;align-items:stretch;gap:4px;">
-                            <div class="clause-badges" style="flex-wrap:nowrap;">
-                              ${f.issue_code ? `<span class="badge badge-fail">${escapeHtml(f.issue_code)}</span>` : ""}
-                              <span class="badge ${statusBadgeClass(f.status)}">${escapeHtml(formatStatus(f.status, f.missing_reason))}</span>
-                              <span class="badge badge-neutral">${escapeHtml(f.severity)}</span>
-                            </div>
-                            <div style="text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                              ${
-                                f.source_page
-                                  ? `<a href="#" class="badge badge-neutral" data-open-nbc-page="${f.source_page}" data-open-nbc-clause="${escapeHtml(f.clause_id || "")}">${escapeHtml(srcText)}</a>`
-                                  : `<span class="muted" style="font-size:11px;">${escapeHtml(srcText)}</span>`
-                              }
-                            </div>
+                        <button type="button" class="clause-item ${active} ${isNotExp ? "is-dim" : ""}" data-finding-id="${escapeHtml(f.id)}" title="${escapeHtml(f.rule_title)}">
+                          <div class="row gap-1">
+                            <span class="status-dot ${statusDotClass(f.status)}"></span>
+                            ${f.issue_code ? `<span class="b t-xs c-fail nowrap">${escapeHtml(f.issue_code)}</span>` : ""}
+                            <span class="clause-item-title truncate grow">${escapeHtml(f.rule_title)}</span>
                           </div>
-                          <div class="clause-item-title">${escapeHtml(f.rule_title)}</div>
-                          <div class="clause-item-path">Measured: <strong>${escapeHtml(measuredStr)}</strong> &middot; Required: ${escapeHtml(f.required_text || f.required_value || "")}</div>
-                          <div class="clause-item-snippet">${escapeHtml(f.location_label || f.evidence_location || "No sheet location")}</div>
-                        </div>
+                          <div class="clause-item-path truncate">
+                            <strong>${escapeHtml(measuredStr)}</strong> vs ${escapeHtml(reqShort)}${locShort ? ` · ${escapeHtml(locShort)}` : ""}
+                          </div>
+                        </button>
                       `;
                     })
                     .join("")
             }
             ${
               naHiddenCount > 0 && rState.filter === "ALL"
-                ? `<div style="padding:10px;text-align:center;">
-                    <button type="button" class="btn btn-sm res-toggle-na" style="width:100%;">${rState.showNotApplicable ? `Hide ${naHiddenCount} Not Applicable` : `Show More (${naHiddenCount} Not Applicable)`}</button>
+                ? `<div class="mt-1">
+                    <button type="button" class="btn btn-sm res-toggle-na w-full">${rState.showNotApplicable ? `Hide ${naHiddenCount} not applicable` : `Show ${naHiddenCount} not applicable`}</button>
                   </div>`
                 : ""
             }
@@ -499,7 +503,7 @@ export function createResultsView(onOpenSource = null) {
                         <div class="field-label" style="margin:0;">Element-by-Element Diagnostics (${allItems.length})</div>
                         ${summaryBadge}
                       </div>
-                      <button type="button" class="chip-btn" id="res-diag-toggle">${rState.diagExpanded ? "Collapse ▴" : "Expand ▾"}</button>
+                      <button type="button" class="chip-btn row gap-1" id="res-diag-toggle">${rState.diagExpanded ? `Collapse ${ICONS.chevronUp}` : `Expand ${ICONS.chevronDown}`}</button>
                     </div>
                     ${
                       rState.diagExpanded
@@ -596,11 +600,11 @@ export function createResultsView(onOpenSource = null) {
                       <button type="button" class="zoom-btn" id="res-page-next">Next</button>
                     </div>
                     <div class="zoom-controls">
-                      <button type="button" class="zoom-btn" id="res-zoom-out">-</button>
-                      <button type="button" class="zoom-btn ${rState.zoomMode === "fit" ? "is-active" : ""}" data-res-zoom="fit">Fit Width</button>
+                      <button type="button" class="zoom-btn" id="res-zoom-out" title="Zoom out" aria-label="Zoom out">${ICONS.minus}</button>
+                      <button type="button" class="zoom-btn ${rState.zoomMode === "fit" ? "is-active" : ""}" data-res-zoom="fit">Fit</button>
                       <button type="button" class="zoom-btn ${rState.zoomMode === 100 ? "is-active" : ""}" data-res-zoom="100">100%</button>
                       <button type="button" class="zoom-btn ${rState.zoomMode === 140 ? "is-active" : ""}" data-res-zoom="140">140%</button>
-                      <button type="button" class="zoom-btn" id="res-zoom-in">+</button>
+                      <button type="button" class="zoom-btn" id="res-zoom-in" title="Zoom in" aria-label="Zoom in">${ICONS.plus}</button>
                     </div>
                   </div>
                   <div class="pdf-image-wrap">
@@ -692,7 +696,8 @@ export function createResultsView(onOpenSource = null) {
             }
             showToast(res.message || `Deselected ${eid || guid}.`, !res.deselected);
           } else {
-            const res = await apiFetch("/api/checks/archicad/highlight", {
+            rState.selectedAcGuids.clear();
+        const res = await apiFetch("/api/checks/archicad/highlight", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ guid: guid || null, element_id: eid || null }),
@@ -749,6 +754,7 @@ export function createResultsView(onOpenSource = null) {
           render(root);
           return;
         }
+        rState.selectedAcGuids.clear();
         const res = await apiFetch("/api/checks/archicad/highlight", {
           method: "POST",
           headers: { "Content-Type": "application/json" },

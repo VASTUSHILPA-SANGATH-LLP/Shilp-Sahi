@@ -20,7 +20,7 @@ const PRIORITY_JUMPS = [
 
 const ZOOM_STEPS = ["fit", 100, 125, 140, 175];
 
-export function createSourceViewer(onRulesChanged, isAdminFn = () => false) {
+export function createSourceViewer(onRulesChanged) {
   const svState = {
     query: "",
     partFilter: "",
@@ -127,31 +127,6 @@ export function createSourceViewer(onRulesChanged, isAdminFn = () => false) {
     } finally {
       svState.loadingPage = false;
       renderFn();
-    }
-  }
-
-  async function createDraftFromClause(clause) {
-    try {
-      const res = await apiFetch("/api/source/create-rule-draft", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          clause_id: clause.id,
-          clause_no: clause.clause_no,
-          heading: clause.heading || "",
-          text: clause.text || "",
-          page_num: clause.page_num,
-          volume: clause.volume || "",
-          part: clause.part || "",
-          section: clause.section || "",
-          has_table: Boolean(clause.has_table),
-          has_figure: Boolean(clause.has_figure),
-        }),
-      });
-      showToast(res.message);
-      onRulesChanged?.();
-    } catch (err) {
-      showToast(err.message, true);
     }
   }
 
@@ -375,7 +350,7 @@ export function createSourceViewer(onRulesChanged, isAdminFn = () => false) {
                 <span class="badge badge-info">Clause ${escapeHtml(c.clause_no)}</span>
                 ${renderVisualBadges(c)}
               </div>
-              <span class="muted" style="font-size:11.5px;">p. ${c.page_num}</span>
+              <span class="muted t-xs">p. ${c.page_num}</span>
             </div>
             <div class="clause-item-title">${escapeHtml(c.heading || "Untitled clause")}</div>
             <div class="clause-item-path">${escapeHtml(c.section_path || c.part || "")}</div>
@@ -404,11 +379,11 @@ export function createSourceViewer(onRulesChanged, isAdminFn = () => false) {
     return `
       <div class="pane-header">
         <div class="clause-badges">
-          <h2 class="card-title" style="margin:0;">
+          <h2 class="section-title m-0">
             ${sel ? `Clause ${escapeHtml(sel.clause_no)} (p. ${svState.pageNum})` : `Page ${svState.pageNum}`}
           </h2>
           ${sel ? renderVisualBadges(sel) : ""}
-          ${sel?.heading ? `<span class="muted" style="font-size:12.5px;">${escapeHtml(truncateWords(sel.heading, 64))}</span>` : ""}
+          ${sel?.heading ? `<span class="muted t-xs">${escapeHtml(truncateWords(sel.heading, 64))}</span>` : ""}
         </div>
         <div class="page-nav">
           ${sel ? `<button type="button" class="btn btn-sm" id="btn-toggle-prose">${svState.showProse ? "Hide Prose" : "Show Prose"}</button>` : ""}

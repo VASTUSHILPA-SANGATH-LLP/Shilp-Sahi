@@ -12,10 +12,12 @@ export function createReportsView(onOpenRunResults) {
   const repState = {
     runs: [],
     loading: false,
+    confirmClear: false,
   };
 
   async function loadRuns(root) {
     repState.loading = true;
+    repState.confirmClear = false;
     render(root);
     try {
       const res = await apiFetch("/api/reports/runs");
@@ -39,10 +41,9 @@ export function createReportsView(onOpenRunResults) {
   }
 
   async function clearAllRuns(root) {
-    if (!window.confirm(`Delete all ${repState.runs.length} compliance run(s) from history?`)) return;
     try {
       const res = await apiFetch("/api/reports/runs", { method: "DELETE" });
-      showToast(`Cleared ${res.deleted_count ?? 0} run(s) from history.`);
+      showToast(`Cleared ${res.deleted_count ?? 0} run(s).`);
       await loadRuns(root);
     } catch (err) {
       showToast(err.message, true);
@@ -50,104 +51,92 @@ export function createReportsView(onOpenRunResults) {
   }
 
   function render(root) {
-    const prevWinY = window.scrollY;
-    const mainEl = document.querySelector(".app-main");
-    const prevMainScroll = mainEl?.scrollTop || 0;
-    const prevTblScroll = root.querySelector(".table-scroll-full")?.scrollTop || 0;
-
     root.innerHTML = `
       <div class="card compact-banner">
-        <div class="ingest-row">
-          <div>
-            <h2 class="card-title">Compliance Deliverables History</h2>
-            <p class="card-desc">Download synchronized Excel issue workbooks (.xlsx) and Compliance Audit PDFs (.pdf).</p>
+        <div class="row between wrap gap-2">
+          <div class="t-sm muted">
+            <strong>${repState.runs.length}</strong> saved compliance run(s)
           </div>
-          <div style="display:flex;gap:8px;">
-            ${repState.runs.length ? `<button type="button" class="btn btn-sm" id="rep-clear-all-btn">Clear History</button>` : ""}
-            <button type="button" class="btn btn-sm" id="rep-refresh-btn">Refresh</button>
+          <div class="row wrap gap-1">
+            ${
+              repState.confirmClear
+                ? `<span class="inline-confirm">
+                    Delete all ${repState.runs.length}?
+                    <button type="button" class="btn btn-sm btn-danger" id="rep-confirm-yes">Delete</button>
+                    <button type="button" class="btn btn-sm" id="rep-confirm-no">Cancel</button>
+                  </span>`
+                : `<button type="button" class="btn btn-sm btn-danger" id="rep-clear-all" ${repState.runs.length ? "" : "disabled"}>Clear all</button>`
+            }
+            <button type="button" class="btn btn-sm" id="rep-refresh">Refresh</button>
           </div>
         </div>
       </div>
 
-      <div class="card" style="padding:0;overflow:hidden;">
-        <div class="table-scroll-full">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Run &amp; Project</th>
-                <th>Drawing / Files</th>
-                <th>Guideline Packs</th>
-                <th style="width:190px">Summary Counts</th>
-                <th style="width:270px">Deliverables</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${
-                repState.loading
-                  ? `<tr><td colspan="5" class="empty-state">Loading completed runs...</td></tr>`
-                  : repState.runs.length === 0
-                  ? `<tr><td colspan="5" class="empty-state">No completed compliance runs yet. Run a check from <strong>New Check</strong> first.</td></tr>`
-                  : repState.runs
-                      .map((r) => {
-                        const c = r.summary_counts || {};
-                        const fail = c.FAIL ?? c.fail ?? 0;
-                        const rev = c.REVIEW_REQUIRED ?? c.review_required ?? 0;
-                        const pass = c.PASS ?? c.pass ?? 0;
-                        const files = [r.pdf_filename, r.dwg_filename].filter(Boolean).join(" + ") || r.file_name;
-                        return `
-                          <tr>
-                            <td>
-                              <div style="font-weight:600;">${escapeHtml(r.project_name)}</div>
-                              <div class="muted" style="font-size:11.5px;">${escapeHtml(r.run_id)} &middot; ${escapeHtml(r.created_at)}</div>
-                            </td>
-                            <td>
-                              <div>${escapeHtml(r.drawing_no || r.sheet_title || "—")}</div>
-                              <div class="muted" style="font-size:11.5px;">${escapeHtml(files)}</div>
-                            </td>
-                            <td style="font-size:12px;">${escapeHtml((r.selected_packs || []).join(", ") || "National - NBC 2026")}</td>
-                            <td>
-                              <div class="clause-badges">
-                                <span class="badge badge-pass">${pass} Pass</span>
-                                <span class="badge badge-fail">${fail} Fail</span>
-                                <span class="badge badge-warn">${rev} Review</span>
-                              </div>
-                            </td>
-                            <td>
-                              <div class="page-nav" style="flex-wrap:wrap;">
-                                <button type="button" class="btn btn-sm" data-open-run="${escapeHtml(r.run_id)}">Inspect</button>
-                                <a class="btn btn-sm" href="/api/reports/${encodeURIComponent(r.run_id)}/excel" target="_blank">Excel (.xlsx)</a>
-                                ${
-                                  r.has_pdf
-                                    ? `<a class="btn btn-primary btn-sm" href="/api/reports/${encodeURIComponent(r.run_id)}/pdf" target="_blank">Audit PDF</a>`
-                                    : ""
-                                }
-                                <button type="button" class="btn btn-sm" data-delete-run="${escapeHtml(r.run_id)}">Delete</button>
-                              </div>
-                            </td>
-                          </tr>
-                        `;
-                      })
-                      .join("")
-              }
-            </tbody>
-          </table>
-        </div>
+      <div class="card">
+        <h2 class="section-title">Compliance run history</h2>
+        ${
+          repState.loading
+            ? `<div class="empty-state">Loading report history...</div>`
+            : repState.runs.length === 0
+            ? `<div class="empty-state">No compliance runs yet. Open <strong>New check</strong> to extract from Archicad.</div>`
+            : `<div class="col gap-1 mt-2">
+                ${repState.runs
+                  .map((r) => {
+                    const c = r.summary_counts || {};
+                    const isBim = r.file_type === "archicad_bim";
+                    const hasPdf = Boolean(r.working_pdf_path) || isBim;
+                    return `
+                      <div class="list-card col gap-1">
+                        <div class="row between wrap gap-2">
+                          <div class="grow truncate">
+                            <span class="b t-sm" title="${escapeHtml(r.project_name)}">${escapeHtml(r.project_name)}</span>
+                            <span class="t-xs muted"> · ${escapeHtml(r.drawing_no || r.run_id)}</span>
+                          </div>
+                          <span class="t-xs muted nowrap">${escapeHtml(String(r.created_at || "").slice(0, 16).replace("T", " "))}</span>
+                        </div>
+                        <div class="row between wrap gap-2">
+                          <div class="row wrap gap-1">
+                            <span class="badge badge-pass">Pass ${c.PASS ?? 0}</span>
+                            <span class="badge badge-fail">Fail ${c.FAIL ?? 0}</span>
+                            <span class="badge badge-info">Missing ${c.INSUFFICIENT_DATA ?? 0}</span>
+                            <span class="badge badge-neutral">N/A ${c.NOT_APPLICABLE ?? 0}</span>
+                          </div>
+                          <div class="row wrap gap-1">
+                            <button type="button" class="btn btn-sm" data-open-run="${escapeHtml(r.run_id)}" title="Open findings in Results">Results</button>
+                            <a class="btn btn-sm" href="/api/reports/${encodeURIComponent(r.run_id)}/excel" target="_blank" title="Download Excel workbook">Excel</a>
+                            ${
+                              hasPdf
+                                ? `<a class="btn btn-sm btn-primary" href="/api/reports/${encodeURIComponent(r.run_id)}/pdf" target="_blank" title="Download 1-page Audit PDF">Audit PDF</a>`
+                                : ""
+                            }
+                            <button type="button" class="btn btn-sm btn-ghost" data-del-run="${escapeHtml(r.run_id)}" title="Delete run ${escapeHtml(r.run_id)}">Delete</button>
+                          </div>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join("")}
+              </div>`
+        }
       </div>
     `;
 
-    root.querySelector("#rep-refresh-btn")?.addEventListener("click", () => loadRuns(root));
-    root.querySelector("#rep-clear-all-btn")?.addEventListener("click", () => clearAllRuns(root));
+    root.querySelector("#rep-refresh")?.addEventListener("click", () => loadRuns(root));
+    root.querySelector("#rep-clear-all")?.addEventListener("click", () => {
+      repState.confirmClear = true;
+      render(root);
+    });
+    root.querySelector("#rep-confirm-no")?.addEventListener("click", () => {
+      repState.confirmClear = false;
+      render(root);
+    });
+    root.querySelector("#rep-confirm-yes")?.addEventListener("click", () => clearAllRuns(root));
     root.querySelectorAll("[data-open-run]").forEach((btn) => {
       btn.addEventListener("click", () => onOpenRunResults?.(btn.dataset.openRun));
     });
-    root.querySelectorAll("[data-delete-run]").forEach((btn) => {
-      btn.addEventListener("click", () => deleteRun(btn.dataset.deleteRun, root));
+    root.querySelectorAll("[data-del-run]").forEach((btn) => {
+      btn.addEventListener("click", () => deleteRun(btn.dataset.delRun, root));
     });
-
-    const tblEl = root.querySelector(".table-scroll-full");
-    if (tblEl && prevTblScroll > 0) tblEl.scrollTop = prevTblScroll;
-    if (mainEl && prevMainScroll > 0) mainEl.scrollTop = prevMainScroll;
-    if (prevWinY > 0) window.scrollTo(0, prevWinY);
   }
 
   return {

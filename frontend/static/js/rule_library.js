@@ -42,7 +42,7 @@ export function createRuleLibraryView(onRulesChanged, onOpenClause) {
       return `${r.threshold[0]} - ${r.threshold[1]} ${escapeHtml(r.unit || "")}`;
     }
     if (r.unit === "bool") {
-      return r.threshold === 1 ? "Yes (Required)" : "No";
+      return r.threshold === 1 ? "Yes (required)" : "No";
     }
     return `${escapeHtml(r.comparator)} ${escapeHtml(r.threshold)} ${escapeHtml(r.unit || "")}`;
   }
@@ -70,84 +70,76 @@ export function createRuleLibraryView(onRulesChanged, onOpenClause) {
     const tableVerifiedMap = new Map(state.tables.map((t) => [t.file, t.verified]));
 
     root.innerHTML = `
-      <div class="grid-4" style="margin-bottom:14px;">
-        <div class="card kpi-card"><div class="stat-label">Active National Rules</div><div class="stat-value">${totals.active_rules ?? allRules.length}</div></div>
-        <div class="card kpi-card kpi-pass"><div class="stat-label">Auto-Checkable (BIM)</div><div class="stat-value" style="color:var(--ok-ink);">${totals.auto_model ?? 0}</div></div>
-        <div class="card kpi-card kpi-info"><div class="stat-label">Architect Input</div><div class="stat-value" style="color:var(--info-ink);">${totals.architect_input ?? 0}</div></div>
-        <div class="card kpi-card kpi-neutral"><div class="stat-label">Unmeasurable / Process</div><div class="stat-value">${(totals.unmeasurable_geometry ?? 0) + (totals.not_checkable_process_or_material ?? 0)}</div></div>
+      <div class="kpi-strip">
+        <div class="kpi-item kpi-neutral"><div class="stat-label">Active rules</div><div class="stat-value">${totals.active_rules ?? allRules.length}</div></div>
+        <div class="kpi-item kpi-pass"><div class="stat-label">Auto (BIM)</div><div class="stat-value c-ok">${totals.auto_model ?? 0}</div></div>
+        <div class="kpi-item kpi-info"><div class="stat-label">Architect input</div><div class="stat-value c-info">${totals.architect_input ?? 0}</div></div>
+        <div class="kpi-item kpi-neutral"><div class="stat-label">Unmeasurable</div><div class="stat-value">${(totals.unmeasurable_geometry ?? 0) + (totals.not_checkable_process_or_material ?? 0)}</div></div>
       </div>
 
-      <div class="card" style="margin-bottom:14px;">
-        <h3 class="card-title" style="margin-bottom:8px;">SP 7 Table Data Files (${state.tables.length})</h3>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+      <details class="advanced-box m-0">
+        <summary>SP 7 table data files (${state.tables.length})</summary>
+        <div class="row wrap gap-1 mt-2">
           ${state.tables
             .map(
               (t) => `
-            <div class="badge ${t.verified ? "badge-pass" : "badge-warn"}" style="padding:4px 10px;font-size:12px;">
-              ${escapeHtml(t.table_number)}: ${escapeHtml(t.title)} (${t.rows_count} rows) &middot; ${t.verified ? "Verified" : "table value, unverified"}
-            </div>
+            <span class="badge ${t.verified ? "badge-pass" : "badge-warn"}" title="${escapeHtml(t.title)} (${t.rows_count} rows)">
+              ${escapeHtml(t.table_number)} (${t.rows_count} rows) · ${t.verified ? "Verified" : "Unverified"}
+            </span>
           `
             )
             .join("")}
         </div>
-      </div>
+      </details>
 
       <div class="card">
-        <div class="pane-header" style="flex-wrap:wrap;gap:10px;">
-          <h2 class="card-title">NBCS 2026 (SP 7) Rules (${allRules.length})</h2>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <select id="rl-part-filter" class="input" style="height:32px;font-size:12.5px;">
-              <option value="ALL" ${state.partFilter === "ALL" ? "selected" : ""}>All Parts (A-F)</option>
+        <div class="row between wrap gap-2 mb-2">
+          <h2 class="section-title m-0">NBCS 2026 rules (${allRules.length})</h2>
+          <div class="row wrap gap-1 grow">
+            <select id="rl-part-filter" class="input grow" aria-label="Filter by NBC Part">
+              <option value="ALL" ${state.partFilter === "ALL" ? "selected" : ""}>All parts (A-F)</option>
               ${state.parts
-                .map((p) => `<option value="${escapeHtml((p.rules?.[0]?.part) || p.part)}" ${state.partFilter === (p.rules?.[0]?.part || p.part) ? "selected" : ""}>${escapeHtml(p.part)} (${(p.rules || []).length})</option>`)
+                .map((p) => `<option value="${escapeHtml(p.rules?.[0]?.part || p.part)}" ${state.partFilter === (p.rules?.[0]?.part || p.part) ? "selected" : ""}>${escapeHtml(p.part)} (${(p.rules || []).length})</option>`)
                 .join("")}
             </select>
-            <input type="text" id="rl-search" class="input" value="${escapeHtml(state.search)}" placeholder="Search clause, rule, parameter..." style="height:32px;font-size:12.5px;min-width:220px;" />
+            <input type="text" id="rl-search" class="input grow" value="${escapeHtml(state.search)}" placeholder="Search clause, rule, parameter..." aria-label="Search rules" />
           </div>
         </div>
 
-        <div class="table-scroll-full">
-          <table class="data-table" style="font-size:12.5px;">
-            <thead>
-              <tr>
-                <th>Part / Clause</th>
-                <th>Rule</th>
-                <th>Parameter</th>
-                <th>Threshold</th>
-                <th>Source</th>
-                <th>Severity</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${
-                allRules.length === 0
-                  ? `<tr><td colspan="6" class="muted" style="text-align:center;padding:18px;">No rules match this filter (Part A and Part B contain no building geometry rules).</td></tr>`
-                  : allRules
-                      .map((r) => {
-                        const tf = r.table_lookup?.table_file;
-                        const isUnverified = tf && !tableVerifiedMap.get(tf);
-                        return `
-                          <tr>
-                            <td style="white-space:nowrap;">
-                              <strong>${escapeHtml(r.part)}</strong>
-                              <a href="#" class="rl-open-clause" data-page="${r.page}" data-clause="${escapeHtml(r.clause)}" style="margin-left:4px;">cl. ${escapeHtml(r.clause)} (p.${r.page})</a>
-                            </td>
-                            <td style="font-weight:600;">${escapeHtml(r.title)}</td>
-                            <td><span class="path-code">${escapeHtml(r.parameter)}</span></td>
-                            <td>
-                              ${formatRuleThreshold(r)}
-                              ${isUnverified ? `<span class="badge badge-warn" style="font-size:10px;padding:1px 5px;margin-left:4px;">table value, unverified</span>` : ""}
-                            </td>
-                            <td><span class="badge ${r.data_source === "model" ? "badge-pass" : "badge-info"}">${r.data_source === "model" ? "BIM Model" : "Architect Input"}</span></td>
-                            <td><span class="badge badge-neutral">${escapeHtml(r.severity)}</span></td>
-                          </tr>
-                        `;
-                      })
-                      .join("")
-              }
-            </tbody>
-          </table>
-        </div>
+        ${
+          allRules.length === 0
+            ? `<div class="empty-state">No rules match this filter (Parts A and B contain no building geometry rules).</div>`
+            : `<div class="col gap-1">
+                ${allRules
+                  .map((r) => {
+                    const tf = r.table_lookup?.table_file;
+                    const isUnverified = tf && !tableVerifiedMap.get(tf);
+                    return `
+                      <div class="list-card col gap-1">
+                        <div class="row between wrap gap-1">
+                          <div class="row wrap gap-1">
+                            <span class="b t-xs">${escapeHtml(r.part)}</span>
+                            <a href="#" class="rl-open-clause clause-link" data-page="${r.page}" data-clause="${escapeHtml(r.clause)}" title="Open SP 7 page ${r.page}">cl. ${escapeHtml(r.clause)} · p.${r.page}</a>
+                          </div>
+                          <div class="row wrap gap-1">
+                            <span class="badge ${r.data_source === "model" ? "badge-pass" : "badge-info"}">${r.data_source === "model" ? "BIM" : "Input"}</span>
+                            <span class="badge badge-neutral">${escapeHtml(r.severity)}</span>
+                          </div>
+                        </div>
+                        <div class="b t-sm">${escapeHtml(r.title)}</div>
+                        <div class="row between wrap gap-1 t-xs muted">
+                          <span class="mono">${escapeHtml(r.parameter)}</span>
+                          <span class="row wrap gap-1">
+                            <span>${formatRuleThreshold(r)}</span>
+                            ${isUnverified ? `<span class="badge badge-warn">Unverified table</span>` : ""}
+                          </span>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join("")}
+              </div>`
+        }
       </div>
     `;
 
@@ -156,8 +148,14 @@ export function createRuleLibraryView(onRulesChanged, onOpenClause) {
       render(root);
     });
     root.querySelector("#rl-search")?.addEventListener("input", (e) => {
+      const pos = e.target.selectionStart;
       state.search = e.target.value;
       render(root);
+      const inp = root.querySelector("#rl-search");
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(pos, pos);
+      }
     });
     root.querySelectorAll(".rl-open-clause").forEach((lnk) => {
       lnk.addEventListener("click", (e) => {
@@ -170,8 +168,8 @@ export function createRuleLibraryView(onRulesChanged, onOpenClause) {
   }
 
   return {
-    mount(container) {
-      loadAll(container);
+    mount(root) {
+      loadAll(root);
     },
   };
 }

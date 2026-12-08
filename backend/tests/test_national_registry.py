@@ -13,7 +13,15 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.ingest.archicad_bim import _build_gf_footprint_grid, _door_opens_outside_footprint
+from app.ingest.archicad_bim import (
+    _build_gf_footprint_grid,
+    _corridor_rect_min_width,
+    _door_opens_outside_footprint,
+    _group_overlapping_stairs,
+    _query_astar_dist,
+    _story_astar_distance_grid,
+)
+from app.rules.formulas_catalog import build_formulas_payload
 from app.rules.national_registry import (
     TABLES_DIR,
     TableStore,
@@ -285,3 +293,45 @@ def test_footprint_exit_door_detection_excludes_interior_and_courtyard_doors():
     grid = _build_gf_footprint_grid(walls, slabs)
     assert _door_opens_outside_footprint(B(4.5, 5.7, 0.0, 0.3), grid) is True
     assert _door_opens_outside_footprint(B(10.0, 10.3, 5.0, 6.2), grid) is False
+
+
+def test_bim_geometry_helpers_and_formulas_catalog():
+    B = lambda x0, x1, y0, y1: SimpleNamespace(xMin=x0, xMax=x1, yMin=y0, yMax=y1)
+
+    # 1. Overlapping stairs merge into 1 core; separate stair stays separate
+    stairs = [
+        {"guid": "s1", "General_ElementID": "STAIR-A"},
+        {"guid": "s2", "General_ElementID": "STAIR-A-2"},
+        {"guid": "s3", "General_ElementID": "STAIR-B"},
+    ]
+    s_boxes = {
+        "s1": B(0.0, 3.0, 0.0, 5.0),
+        "s2": B(0.1, 3.1, 0.1, 5.1),
+        "s3": B(20.0, 23.0, 0.0, 5.0),
+    }
+    cores = _group_overlapping_stairs(stairs, s_boxes)
+    assert len(cores) == 2
+
+    # 2. L-shaped corridor divided into rectangles yields ~1.5 m instead of 10 m outer bbox
+    corr_zb = B(0.0, 10.0, 0.0, 10.0)
+    inner_block_wall = B(1.5, 10.0, 1.5, 10.0)
+    assert _corridor_rect_min_width(corr_zb, [inner_block_wall]) <= 1.8
+
+    # 3. Wall-aware A* routes around interior wall through doorway
+    walls = [
+        B(0.0, 10.0, 0.0, 0.3),
+        B(0.0, 10.0, 9.7, 10.0),
+        B(0.0, 0.3, 0.0, 10.0),
+        B(9.7, 10.0, 0.0, 10.0),
+        B(5.0, 5.3, 0.0, 10.0),
+    ]
+    doors = [B(5.0, 5.3, 7.0, 8.0)]
+    zones = [B(0.0, 10.0, 0.0, 10.0)]
+    agrid = _story_astar_distance_grid(walls, doors, zones, [(9.0, 1.0)])
+    d_walk = _query_astar_dist(agrid, 1.0, 1.0)
+    assert d_walk is not None and d_walk > 12.0
+
+    # 4. Formulas catalog covers auto BIM formulas + all 86 rules
+    payload = build_formulas_payload()
+    assert payload["total_auto_formulas"] >= 20
+    assert payload["total_rules"] == 86

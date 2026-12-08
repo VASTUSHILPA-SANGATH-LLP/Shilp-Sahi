@@ -390,11 +390,12 @@ def _compute_parapet_height(
 def _build_gf_footprint_grid(
     gf_walls: list[Any],
     gf_slabs: list[Any],
+    gf_doors: list[Any] | None = None,
     cell_m: float = 0.25,
     pad_m: float = 2.0,
 ) -> dict[str, Any] | None:
-    """Build a 2D exterior mask from ground-floor wall and slab outlines via outer-border flood fill."""
-    boxes = [b for b in (gf_walls + gf_slabs) if b is not None]
+    """Build a 2D exterior mask from ground-floor wall, door, and slab outlines via outer-border flood fill."""
+    boxes = [b for b in (gf_walls + gf_slabs + (gf_doors or [])) if b is not None]
     if not boxes:
         return None
     x0 = min(b.xMin for b in boxes) - pad_m
@@ -406,7 +407,7 @@ def _build_gf_footprint_grid(
     if nx <= 2 or ny <= 2 or nx * ny > 1_500_000:
         return None
 
-    # 0 = open, 1 = occupied (wall or slab)
+    # 0 = open, 1 = occupied (wall, slab, or door seal)
     occ = bytearray(nx * ny)
 
     def _fill_box(b: Any, expand: float = 0.0) -> None:
@@ -425,6 +426,9 @@ def _build_gf_footprint_grid(
     for w in gf_walls:
         if w is not None:
             _fill_box(w, expand=0.10)
+    for d in (gf_doors or []):
+        if d is not None:
+            _fill_box(d, expand=0.05)
 
     # Flood-fill from outer border to mark cells strictly outside the building footprint
     ext = bytearray(nx * ny)
@@ -457,14 +461,13 @@ def _build_gf_footprint_grid(
 
 
 def _door_opens_outside_footprint(db: Any, grid: dict[str, Any] | None) -> bool:
-    """Return True if a point just beyond the door on its open (normal) side lies outside the footprint."""
+    """Return True only if one normal side of the door is inside the footprint and the opposite side is outside."""
     if db is None or grid is None:
         return False
     cx = (db.xMin + db.xMax) / 2.0
     cy = (db.yMin + db.yMax) / 2.0
     dx = db.xMax - db.xMin
     dy = db.yMax - db.yMin
-    # Probe perpendicular to the door's long axis (normal to the host wall)
     normals = [(0.0, 1.0), (0.0, -1.0)] if dx >= dy else [(1.0, 0.0), (-1.0, 0.0)]
     x0 = grid["x0"]
     y0 = grid["y0"]
@@ -473,9 +476,10 @@ def _door_opens_outside_footprint(db: Any, grid: dict[str, Any] | None) -> bool:
     cell_m = grid["cell_m"]
     ext = grid["ext"]
 
+    side_states: list[str] = []
     for nx_dir, ny_dir in normals:
-        # Check points just beyond the door leaf/wall thickness (0.75 m and 1.15 m)
         outside_hits = 0
+        inside_hits = 0
         for dist in (0.75, 1.15):
             px = cx + nx_dir * dist
             py = cy + ny_dir * dist
@@ -483,9 +487,213 @@ def _door_opens_outside_footprint(db: Any, grid: dict[str, Any] | None) -> bool:
             iy = int(math.floor((py - y0) / cell_m))
             if ix < 0 or ix >= nx or iy < 0 or iy >= ny or ext[iy * nx + ix]:
                 outside_hits += 1
-        if outside_hits >= 1:
+            else:
+                inside_hits += 1
+        side_states.append("out" if outside_hits > inside_hits else "in")
+    return set(side_states) == {"in", "out"}
+
+
+def _group_overlapping_stairs(
+    stairs: list[dict[str, Any]],
+    stair_boxes_map: dict[str, Any],
+) -> list[list[dict[str, Any]]]:
+    """Merge stacked/overlapping Stair elements into vertical staircase cores."""
+    n = len(stairs)
+    if n <= 1:
+        return [stairs] if stairs else []
+    visited = [False] * n
+    groups: list[list[dict[str, Any]]] = []
+
+    def _same_core(i: int, j: int) -> bool:
+        si, sj = stairs[i], stairs[j]
+        eidi = _elem_id(si).strip().lower()
+        eidj = _elem_id(sj).strip().lower()
+        if eidi and eidi == eidj and eidi != "stair":
             return True
-    return False
+        bi = stair_boxes_map.get(si["guid"])
+        bj = stair_boxes_map.get(sj["guid"])
+        if bi is None or bj is None:
+            return False
+        cxi, cyi = (bi.xMin + bi.xMax) / 2.0, (bi.yMin + bi.yMax) / 2.0
+        cxj, cyj = (bj.xMin + bj.xMax) / 2.0, (bj.yMin + bj.yMax) / 2.0
+        if math.hypot(cxi - cxj, cyi - cyj) <= 1.0:
+            return True
+        ix = max(0.0, min(bi.xMax, bj.xMax) - max(bi.xMin, bj.xMin))
+        iy = max(0.0, min(bi.yMax, bj.yMax) - max(bi.yMin, bj.yMin))
+        inter = ix * iy
+        if inter <= 0.0:
+            return False
+        area_i = max(1e-6, (bi.xMax - bi.xMin) * (bi.yMax - bi.yMin))
+        area_j = max(1e-6, (bj.xMax - bj.xMin) * (bj.yMax - bj.yMin))
+        return (inter / min(area_i, area_j)) >= 0.30
+
+    for i in range(n):
+        if visited[i]:
+            continue
+        comp = []
+        stack = [i]
+        visited[i] = True
+        while stack:
+            cur = stack.pop()
+            comp.append(stairs[cur])
+            for nxt in range(n):
+                if not visited[nxt] and _same_core(cur, nxt):
+                    visited[nxt] = True
+                    stack.append(nxt)
+        groups.append(comp)
+    return groups
+
+
+def _corridor_rect_min_width(zb: Any, story_walls: list[Any], cell_m: float = 0.20) -> float:
+    """Decompose a corridor zone into walkable horizontal/vertical rectangles and return its narrowest clear width."""
+    dx = abs(zb.xMax - zb.xMin)
+    dy = abs(zb.yMax - zb.yMin)
+    fallback = round(min(dx, dy), 3)
+    if not story_walls or dx < 0.6 or dy < 0.6:
+        return fallback
+    area = dx * dy
+    if area / (cell_m * cell_m) > 200_000:
+        cell_m = max(cell_m, math.sqrt(area / 200_000.0))
+    nx = max(2, int(math.ceil(dx / cell_m)))
+    ny = max(2, int(math.ceil(dy / cell_m)))
+    blocked = bytearray(nx * ny)
+    for wb in story_walls:
+        if wb is None or wb.xMax < zb.xMin or wb.xMin > zb.xMax or wb.yMax < zb.yMin or wb.yMin > zb.yMax:
+            continue
+        ix0 = max(0, int(math.floor((wb.xMin - 0.02 - zb.xMin) / cell_m)))
+        ix1 = min(nx - 1, int(math.ceil((wb.xMax + 0.02 - zb.xMin) / cell_m)))
+        iy0 = max(0, int(math.floor((wb.yMin - 0.02 - zb.yMin) / cell_m)))
+        iy1 = min(ny - 1, int(math.ceil((wb.yMax + 0.02 - zb.yMin) / cell_m)))
+        for iy in range(iy0, iy1 + 1):
+            off = iy * nx
+            for ix in range(ix0, ix1 + 1):
+                blocked[off + ix] = 1
+
+    # Measure contiguous walkable spans across rows (X) and columns (Y)
+    spans: list[float] = []
+    for iy in range(ny):
+        off = iy * nx
+        run = 0
+        for ix in range(nx):
+            if not blocked[off + ix]:
+                run += 1
+            else:
+                if run * cell_m >= 0.60:
+                    spans.append(round(run * cell_m, 3))
+                run = 0
+        if run * cell_m >= 0.60:
+            spans.append(round(run * cell_m, 3))
+    for ix in range(nx):
+        run = 0
+        for iy in range(ny):
+            if not blocked[iy * nx + ix]:
+                run += 1
+            else:
+                if run * cell_m >= 0.60:
+                    spans.append(round(run * cell_m, 3))
+                run = 0
+        if run * cell_m >= 0.60:
+            spans.append(round(run * cell_m, 3))
+
+    valid = [s for s in spans if 0.60 <= s <= 6.0]
+    if not valid:
+        return fallback
+    valid.sort()
+    # Use 10th percentile to ignore single-cell corner artifacts while capturing the true narrowest rectangle
+    return valid[max(0, int(len(valid) * 0.10))]
+
+
+def _story_astar_distance_grid(
+    story_walls: list[Any],
+    story_doors: list[Any],
+    story_zones: list[Any],
+    targets: list[tuple[float, float]],
+    cell_m: float = 0.35,
+) -> dict[str, Any] | None:
+    """Compute shortest wall-aware walking distance (Dijkstra/A* routing through doors) from exit targets."""
+    import heapq
+    boxes = [b for b in (story_walls + story_doors + story_zones) if b is not None]
+    if not boxes or not targets:
+        return None
+    x0 = min(min(b.xMin for b in boxes), min(tx for tx, _ in targets)) - 1.0
+    x1 = max(max(b.xMax for b in boxes), max(tx for tx, _ in targets)) + 1.0
+    y0 = min(min(b.yMin for b in boxes), min(ty for _, ty in targets)) - 1.0
+    y1 = max(max(b.yMax for b in boxes), max(ty for _, ty in targets)) + 1.0
+    area = (x1 - x0) * (y1 - y0)
+    if area / (cell_m * cell_m) > 250_000:
+        cell_m = max(cell_m, math.sqrt(area / 250_000.0))
+    nx = max(3, int(math.ceil((x1 - x0) / cell_m)) + 1)
+    ny = max(3, int(math.ceil((y1 - y0) / cell_m)) + 1)
+    blocked = bytearray(nx * ny)
+
+    def _mark(b: Any, val: int, expand: float) -> None:
+        ix0 = max(0, int(math.floor((b.xMin - expand - x0) / cell_m)))
+        ix1 = min(nx - 1, int(math.ceil((b.xMax + expand - x0) / cell_m)))
+        iy0 = max(0, int(math.floor((b.yMin - expand - y0) / cell_m)))
+        iy1 = min(ny - 1, int(math.ceil((b.yMax + expand - y0) / cell_m)))
+        for iy in range(iy0, iy1 + 1):
+            off = iy * nx
+            for ix in range(ix0, ix1 + 1):
+                blocked[off + ix] = val
+
+    for wb in story_walls:
+        if wb is not None:
+            _mark(wb, 1, 0.05)
+    for db in story_doors:
+        if db is not None:
+            _mark(db, 0, 0.25)
+
+    inf = 1e9
+    dist = [inf] * (nx * ny)
+    pq: list[tuple[float, int, int]] = []
+    for tx, ty in targets:
+        ix = max(0, min(nx - 1, int(round((tx - x0) / cell_m))))
+        iy = max(0, min(ny - 1, int(round((ty - y0) / cell_m))))
+        idx = iy * nx + ix
+        blocked[idx] = 0
+        if dist[idx] > 0.0:
+            dist[idx] = 0.0
+            heapq.heappush(pq, (0.0, ix, iy))
+
+    diag = 1.41421356 * cell_m
+    nbrs = (
+        (1, 0, cell_m), (-1, 0, cell_m), (0, 1, cell_m), (0, -1, cell_m),
+        (1, 1, diag), (1, -1, diag), (-1, 1, diag), (-1, -1, diag),
+    )
+    while pq:
+        d_cur, cx_i, cy_i = heapq.heappop(pq)
+        if d_cur > dist[cy_i * nx + cx_i]:
+            continue
+        for dx_i, dy_i, step_cost in nbrs:
+            nx_i = cx_i + dx_i
+            ny_i = cy_i + dy_i
+            if 0 <= nx_i < nx and 0 <= ny_i < ny:
+                nidx = ny_i * nx + nx_i
+                if blocked[nidx]:
+                    continue
+                nd = d_cur + step_cost
+                if nd < dist[nidx]:
+                    dist[nidx] = nd
+                    heapq.heappush(pq, (nd, nx_i, ny_i))
+
+    return {"x0": x0, "y0": y0, "nx": nx, "ny": ny, "cell_m": cell_m, "dist": dist, "inf": inf}
+
+
+def _query_astar_dist(grid: dict[str, Any] | None, px: float, py: float) -> float | None:
+    if grid is None:
+        return None
+    nx, ny, cell_m = grid["nx"], grid["ny"], grid["cell_m"]
+    ix = max(0, min(nx - 1, int(round((px - grid["x0"]) / cell_m))))
+    iy = max(0, min(ny - 1, int(round((py - grid["y0"]) / cell_m))))
+    best = grid["inf"]
+    for dx in (0, -1, 1, -2, 2):
+        for dy in (0, -1, 1, -2, 2):
+            jx, jy = ix + dx, iy + dy
+            if 0 <= jx < nx and 0 <= jy < ny:
+                val = grid["dist"][jy * nx + jx]
+                if val < best:
+                    best = val
+    return round(best, 2) if best < grid["inf"] * 0.5 else None
 
 
 def _suggest_occupancy(objects: list[dict[str, Any]], zones: list[dict[str, Any]], zone_name_candidates: list[str]) -> tuple[str, str]:
@@ -966,7 +1174,12 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             if slab_walls:
                 gf_tall_walls = slab_walls
 
-        gf_footprint_grid = _build_gf_footprint_grid(gf_tall_walls, gf_slabs)
+        gf_doors_boxes = [
+            db for d in doors
+            for db in [door_boxes_map.get(d["guid"])]
+            if db is not None and abs(db.zMin - gf_door_z) <= 1.2
+        ]
+        gf_footprint_grid = _build_gf_footprint_grid(gf_tall_walls, gf_slabs, gf_doors=gf_doors_boxes)
 
         gf_exits = 0
         exit_tags: list[str] = []
@@ -1001,7 +1214,9 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                 continue
 
             is_exit = False
-            if pos_str == "exterior":
+            if pos_str == "interior":
+                is_exit = False
+            elif pos_str == "exterior":
                 is_exit = True
             elif gf_footprint_grid is not None and _door_opens_outside_footprint(db, gf_footprint_grid):
                 is_exit = True
@@ -1051,9 +1266,12 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         lname = zname.lower()
         zb = zone_boxes_map.get(z["guid"])
         if any(cw in lname for cw in _CORRIDOR_ZONE_WORDS) and zb is not None:
-            dx = abs(zb.xMax - zb.xMin)
-            dy = abs(zb.yMax - zb.yMin)
-            short_side = round(min(dx, dy), 3)
+            z_mid = (zb.zMin + zb.zMax) / 2.0
+            story_walls_for_z = [
+                wb for wb in clustered_wall_boxes
+                if wb.zMin - 0.5 <= z_mid <= wb.zMax + 0.5
+            ]
+            short_side = _corridor_rect_min_width(zb, story_walls_for_z)
             if 0.6 <= short_side <= 6.0:
                 corridor_widths.append((short_side, zname, z, zb))
         if zarea >= 5.0 and not any(nw in lname for nw in _NON_HABITABLE_ZONE_WORDS):
@@ -1737,7 +1955,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             })
     daylight_items.sort(key=lambda x: x["val"], reverse=True)
 
-    # 4. Travel distance estimate (max Manhattan 2D distance from zone corners to nearest exit/stair on same story)
+    # 4. Wall-aware A* shortest walking path (farthest corner of farthest room to nearest stair/exit)
     travel_items: list[dict[str, Any]] = []
     bsmt_parking_dist_items: list[dict[str, Any]] = []
     gf_targets = [
@@ -1751,6 +1969,7 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
         for sb in [stair_boxes_map.get(s["guid"])]
         if sb is not None
     ]
+    astar_cache: dict[str, dict[str, Any] | None] = {}
     for area_val, zname, z, zb in habitable_zones:
         if zb is None:
             continue
@@ -1764,25 +1983,50 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
                 story_targets.append(((sb.xMin + sb.xMax) / 2.0, (sb.yMin + sb.yMax) / 2.0))
         if not story_targets:
             continue
+        if z_story not in astar_cache:
+            st_walls = [wb for wb in clustered_wall_boxes if wb.zMin - 0.5 <= z_mid <= wb.zMax + 0.5]
+            st_doors = [
+                db for d in doors
+                for db in [door_boxes_map.get(d["guid"])]
+                if db is not None and db.zMin - 0.5 <= z_mid <= db.zMax + 0.5
+            ]
+            st_zones = [
+                ozb for _, _, _, ozb in habitable_zones
+                if ozb is not None and ozb.zMin - 0.5 <= z_mid <= ozb.zMax + 0.5
+            ]
+            astar_cache[z_story] = _story_astar_distance_grid(st_walls, st_doors, st_zones, story_targets)
+        grid = astar_cache[z_story]
         corners = [(zb.xMin, zb.yMin), (zb.xMin, zb.yMax), (zb.xMax, zb.yMin), (zb.xMax, zb.yMax)]
-        max_corner_dist = max(
-            min(abs(cx - tx) + abs(cy - ty) for tx, ty in story_targets)
-            for cx, cy in corners
-        )
-        dist_m = round(max_corner_dist, 2)
+        corner_dists = []
+        used_astar = False
+        for cx, cy in corners:
+            ad = _query_astar_dist(grid, cx, cy)
+            if ad is not None:
+                corner_dists.append(ad)
+                used_astar = True
+            else:
+                corner_dists.append(round(min(math.hypot(cx - tx, cy - ty) for tx, ty in story_targets), 2))
+        dist_m = round(max(corner_dists), 2)
         item = {
             "guid": str(z.get("guid") or ""),
             "eid": zname,
             "story": z_story,
             "val": dist_m,
             "unit": "m",
-            "detail": "Manhattan distance from farthest room corner to nearest exit/stair",
+            "detail": (
+                "Wall-aware A* walking distance from farthest room corner to nearest exit/stair"
+                if used_astar
+                else "Straight-line distance from farthest room corner to nearest exit/stair (no door path)"
+            ),
         }
         travel_items.append(item)
         if zb.zMin < ground_z - 0.5:
             bsmt_parking_dist_items.append(item)
     travel_items.sort(key=lambda x: x["val"], reverse=True)
     bsmt_parking_dist_items.sort(key=lambda x: x["val"], reverse=True)
+
+    stair_cores = _group_overlapping_stairs(stairs, stair_boxes_map)
+    stair_core_count = len(stair_cores) if stairs else None
 
     # 5. Basement natural smoke ventilation area (%) from basement windows / basement floor area
     bsmt_vent_pct_val: float | None = None
@@ -1827,9 +2071,9 @@ def extract_from_live_archicad(project_name_override: str | None = None) -> dict
             (_compact_box(corridor_widths[0][3], corridor_widths[0][1], {"story": _elem_story_name(corridor_widths[0][2]), "guid": str(corridor_widths[0][2].get("guid") or ""), "candidates": corridor_items}) if (corridor_widths and corridor_widths[0][3]) else _box_from_items(corridor_items)),
         ),
         "stair_count": (
-            len(stairs) if stairs else None,
-            f"{len(stairs)} Stair element(s)",
-            f"Count of non-template Archicad Stair elements",
+            stair_core_count,
+            f"{stair_core_count} Staircase core(s) ({len(stairs)} segment(s))" if stair_core_count else "",
+            f"Merged overlapping/stacked Archicad Stair elements by 2D footprint ({len(stairs)} segment(s) -> {stair_core_count} core(s))" if stair_core_count else "No Stair element in BIM",
             stair_box,
         ),
         "exit_count": (
@@ -2402,11 +2646,19 @@ def highlight_archicad_element(
         try:
             current_sel = acc.GetSelectedElements() or []
             remove_list = [{"elementId": {"guid": str(s.elementId.guid)}} for s in current_sel if getattr(s, "elementId", None)]
+            if remove_list:
+                acc.ExecuteAddOnCommand(
+                    act.AddOnCommandId("TapirCommand", "ChangeSelectionOfElements"),
+                    {
+                        "addElementsToSelection": [],
+                        "removeElementsFromSelection": remove_list,
+                    },
+                )
             acc.ExecuteAddOnCommand(
                 act.AddOnCommandId("TapirCommand", "ChangeSelectionOfElements"),
                 {
                     "addElementsToSelection": [{"elementId": {"guid": g}} for g in target_guids],
-                    "removeElementsFromSelection": remove_list,
+                    "removeElementsFromSelection": [],
                 },
             )
             actions_done.append("selected")

@@ -30,7 +30,8 @@ def test_frontend_shell_served():
         assert ".hl-clause { fill: none;" in css_resp.text
         assert ".hl-table { fill: none;" in css_resp.text
         assert ".hl-figure { fill: none;" in css_resp.text
-        assert "background-color: #f0f0f0;" in css_resp.text
+        assert ".prose-placeholder" in css_resp.text
+        assert "background-color: var(--c-sunken);" in css_resp.text
         assert "hl-tag-bg" not in css_resp.text
 
         sv_resp = client.get("/static/js/source_viewer.js")
@@ -40,15 +41,15 @@ def test_frontend_shell_served():
 
         js_resp = client.get("/static/js/app.js")
         assert js_resp.status_code == 200
-        for label in ["Source Viewer", "Checklist", "New Check", "Results", "Rule Library", "Reports", "Settings", "Help"]:
+        for label in ["Source viewer", "New check", "Results", "Rule library", "Formulas", "Notepad", "Reports", "Settings", "Help"]:
             assert label in js_resp.text
 
         assert client.get("/static/js/labels.js").status_code == 200
         assert client.get("/static/js/settings.js").status_code == 200
         help_resp = client.get("/static/js/help.js")
         assert help_resp.status_code == 200
-        assert "Insufficient Data" in help_resp.text
-        assert "Not Applicable" in help_resp.text
+        assert "Missing data" in help_resp.text
+        assert "Not applicable" in help_resp.text
         assert "white-backed tags" not in help_resp.text
 
         chk = client.get("/api/checklist")

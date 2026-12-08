@@ -236,7 +236,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
       `;
     }
     return `
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;">
+      <div class="form-grid">
         ${packs
           .map((p) => {
             const checked = selectedPacks.includes(p.id) ? "checked" : "";
@@ -244,11 +244,11 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
             return `
               <label class="pack-option">
                 <input type="checkbox" class="nc-pack-chk" value="${escapeHtml(p.id)}" ${checked} />
-                <div>
-                  <div style="font-weight:600;font-size:13px;">${escapeHtml(p.name || p.id)}</div>
+                <div class="grow">
+                  <div class="b t-sm">${escapeHtml(p.name || p.id)}</div>
                   ${
                     approvedCount !== ""
-                      ? `<div class="muted" style="font-size:12px;">${escapeHtml(approvedCount)} active rules</div>`
+                      ? `<div class="muted t-xs">${escapeHtml(approvedCount)} active rules</div>`
                       : ""
                   }
                 </div>
@@ -262,17 +262,17 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
 
   function renderStep1() {
     return `
-      <div class="card card-highlight" style="max-width:820px;margin:0 auto;">
-        <div style="margin-bottom:18px;">
-          <h2 class="card-title" style="font-size:18px;">New Compliance Check (Live Archicad BIM)</h2>
+      <div class="card">
+        <div class="mb-2">
+          <h2 class="section-title">New compliance check (live Archicad BIM)</h2>
           <p class="card-desc">
-            Extract geometry, stories, openings, exits, and plumbing fixtures directly from your open Archicad model and evaluate against active rule books.
+            Extract geometry, stories, openings, exits, and plumbing fixtures directly from your open Archicad model.
           </p>
         </div>
 
-        <div style="display:flex;flex-direction:column;gap:18px;">
-          <div>
-            <label for="nc-project-name" class="field-label" style="display:block;margin-bottom:6px;">
+        <div class="col gap-3">
+          <div class="field">
+            <label for="nc-project-name" class="field-label">
               Project Name (optional)
             </label>
             <input
@@ -320,7 +320,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
       { label: "Smallest Habitable Room", value: s.habitable_room_name || "N/A" },
     ];
     return `
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;">
+      <div class="kpi-strip">
         ${items
           .map(
             (item) => `
@@ -347,10 +347,10 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
           : "";
         const subTable =
           isOpen && items.length
-            ? `<tr class="nc-items-row" style="background:#f8fafc;">
-                <td colspan="5" style="padding:10px 14px;">
-                  <div class="nc-items-scroll" data-scroll-param="${escapeHtml(param.name)}" style="max-height:240px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;background:#fff;">
-                    <table class="data-table" style="margin:0;font-size:12px;">
+            ? `<tr class="nc-items-row">
+                <td colspan="5">
+                  <div class="nc-items-scroll list-card" data-scroll-param="${escapeHtml(param.name)}">
+                    <table class="data-table">
                       <thead>
                         <tr>
                           <th>Element ID</th>
@@ -388,18 +388,25 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
               </tr>`
             : "";
         const canRemove = addedManualKeys.has(param.name);
-        const nameColor =
+        const nameClass =
           !hasVal || param.source === "Not in BIM"
-            ? "#991b1b"
+            ? "p-missing"
             : param.extraction_mode === "text"
-            ? "#b48200"
-            : "#166534";
+            ? "p-text"
+            : "p-bim";
+        const dotClass =
+          !hasVal || param.source === "Not in BIM"
+            ? "dot-fail"
+            : param.extraction_mode === "text"
+            ? "dot-warn"
+            : "dot-ok";
         return `
           <tr class="nc-param-row" data-param="${escapeHtml(param.name)}">
             <td>
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span style="font-weight:700;color:${nameColor};">${escapeHtml(param.label)}</span>
-                ${canRemove ? `<button type="button" class="chip-btn nc-remove-manual" data-param="${escapeHtml(param.name)}" style="font-size:10.5px;padding:1px 6px;">Remove</button>` : ""}
+              <div class="row wrap gap-1">
+                <span class="status-dot ${dotClass}"></span>
+                <span class="${nameClass}">${escapeHtml(param.label)}</span>
+                ${canRemove ? `<button type="button" class="chip-btn nc-remove-manual" data-param="${escapeHtml(param.name)}">Remove</button>` : ""}
               </div>
               <div class="path-code">${escapeHtml(param.name)}</div>
               ${toggleBtn}
@@ -407,10 +414,9 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
             <td>
               <input
                 type="text"
-                class="input nc-param-val"
+                class="input nc-param-val w-full"
                 value="${escapeHtml(param.value)}"
                 placeholder="not set"
-                style="width:110px;"
               />
             </td>
             <td class="muted">${escapeHtml(param.unit)}</td>
@@ -509,7 +515,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
                 <tr class="nc-param-row" data-param="${escapeHtml(pm.name)}">
                   <td>
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                      <span style="font-weight:700;color:${pm.value !== "" ? "#166534" : "#991b1b"};">${escapeHtml(pm.label || f.label)}</span>
+                      <span class="${pm.value !== "" ? "p-bim" : "p-missing"}">${escapeHtml(pm.label || f.label)}</span>
                       ${canRemove ? `<button type="button" class="chip-btn nc-remove-manual" data-param="${escapeHtml(pm.name)}" style="font-size:10.5px;padding:1px 6px;">Remove</button>` : ""}
                     </div>
                     <div class="path-code">${escapeHtml(pm.name)}</div>
@@ -525,7 +531,7 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
             .join("");
           return `
             <div style="margin-bottom:14px;">
-              <div style="font-weight:700;font-size:13px;padding:6px 10px;background:#f1f5f9;border-radius:6px 6px 0 0;border:1px solid var(--border);border-bottom:0;">
+              <div class="section-title mt-2">
                 ${escapeHtml(sec.group)}
               </div>
               <div class="table-scroll-full">
@@ -548,45 +554,43 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
     };
 
     return `
-      <div style="max-width:1160px;margin:0 auto;display:flex;flex-direction:column;gap:16px;">
+      <div class="col gap-2">
         <div class="card compact-banner">
-          <div class="pane-header" style="margin:0;border:0;padding:0;">
-            <div>
-              <h2 class="card-title" style="font-size:18px;">Review Extracted BIM Parameters &amp; Architect Inputs</h2>
+          <div class="row between wrap gap-2">
+            <div class="grow">
+              <h2 class="section-title m-0">Review extracted BIM parameters &amp; inputs</h2>
               <p class="card-desc">
-                Verify auto-extracted BIM measurements (with exact extraction logic &amp; element locations), enter Male/Female population and site data, then run compliance at the bottom.
+                Verify extracted measurements, enter any unmodeled inputs, then run compliance below.
               </p>
             </div>
-            <div style="display:flex;gap:8px;">
-              <button type="button" id="nc-back-step1" class="btn" ${running ? "disabled" : ""}>
-                Back
-              </button>
-            </div>
+            <button type="button" id="nc-back-step1" class="btn btn-sm" ${running ? "disabled" : ""}>
+              Back
+            </button>
           </div>
         </div>
 
         <div class="card">
-          <h3 class="card-title" style="margin-bottom:10px;">BIM Element Summary</h3>
+          <h3 class="section-title">BIM element summary</h3>
           ${renderBimSummary(p.bim_summary)}
         </div>
 
         <div class="card">
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px;">
-            <div>
-              <label for="nc-meta-project" class="field-label" style="display:block;margin-bottom:4px;">Project Name</label>
-              <input id="nc-meta-project" type="text" class="input" value="${escapeHtml(p.project_name || "Archicad BIM Project")}" style="width:100%;" />
+          <div class="form-grid mb-2">
+            <div class="field">
+              <label for="nc-meta-project" class="field-label">Project name</label>
+              <input id="nc-meta-project" type="text" class="input w-full" value="${escapeHtml(p.project_name || "Archicad BIM Project")}" />
             </div>
-            <div>
-              <label for="nc-meta-drawing" class="field-label" style="display:block;margin-bottom:4px;">Model / Drawing No.</label>
-              <input id="nc-meta-drawing" type="text" class="input" value="${escapeHtml(p.drawing_no || "BIM-MODEL")}" style="width:100%;" />
+            <div class="field">
+              <label for="nc-meta-drawing" class="field-label">Model / drawing no.</label>
+              <input id="nc-meta-drawing" type="text" class="input w-full" value="${escapeHtml(p.drawing_no || "BIM-MODEL")}" />
             </div>
-            <div>
-              <label for="nc-meta-title" class="field-label" style="display:block;margin-bottom:4px;">Sheet / Model Title</label>
-              <input id="nc-meta-title" type="text" class="input" value="${escapeHtml(p.sheet_title || "Archicad Live BIM")}" style="width:100%;" />
+            <div class="field">
+              <label for="nc-meta-title" class="field-label">Sheet / model title</label>
+              <input id="nc-meta-title" type="text" class="input w-full" value="${escapeHtml(p.sheet_title || "Archicad Live BIM")}" />
             </div>
-            <div>
-              <label for="nc-meta-sheet-type" class="field-label" style="display:block;margin-bottom:4px;">Model Type</label>
-              <select id="nc-meta-sheet-type" class="input" style="width:100%;">
+            <div class="field">
+              <label for="nc-meta-sheet-type" class="field-label">Model type</label>
+              <select id="nc-meta-sheet-type" class="input w-full">
                 ${SHEET_TYPES.map(
                   (t) => `<option value="${escapeHtml(t.value)}" ${t.value === (p.suggested_sheet_type || "architectural_bim") ? "selected" : ""}>${escapeHtml(t.label)}</option>`
                 ).join("")}
@@ -648,16 +652,16 @@ export function createNewCheckView(onRunComplete, onOpenRules) {
           </div>
           ${
             showManualPicker && hiddenManualPool.length
-              ? `<div style="margin-bottom:12px;border:1px solid var(--border);border-radius:8px;background:#f8fafc;padding:10px;">
+              ? `<div class="list-card mb-2">
                   <input
                     type="text"
                     id="nc-manual-search"
-                    class="input"
+                    class="input w-full mb-2"
                     value="${escapeHtml(manualSearchQuery)}"
-                    placeholder="Search checklist items (e.g. road, turning radius, fire door, duct, lift, FAR, landscape, tank, parking)..."
-                    style="width:100%;margin-bottom:8px;background:#fff;"
+                    placeholder="Search parameters..."
+                    title="Search unmodeled parameters (road, turning radius, fire door, duct, lift, FAR, tank, parking)"
                   />
-                  <div id="nc-manual-picker-list" style="max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;background:#fff;">
+                  <div id="nc-manual-picker-list" class="col gap-1">
                     ${renderManualPickerItems(hiddenManualPool)}
                   </div>
                 </div>`

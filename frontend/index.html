@@ -4,52 +4,42 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Shilp Sahi — NBC 2026 Compliance Checker</title>
-    <link rel="stylesheet" href="/static/css/styles.css?v=8" />
+    <link rel="icon" type="image/png" href="/static/logo-sahi.png?v=2" />
+    <link rel="stylesheet" href="/static/css/styles.css?v=12" />
   </head>
   <body>
     <div class="app-shell">
-      <aside class="sidebar" aria-label="Primary sidebar">
+      <aside class="sidebar" aria-label="Primary navigation">
         <div class="brand">
-          <div class="brand-mark" id="brand-icon"></div>
-          <div>
+          <div class="brand-mark" id="brand-icon"><img src="/static/logo-sahi.png?v=2" alt="Shilp Sahi" class="brand-logo" /></div>
+          <div class="brand-text">
             <div class="brand-title">Shilp Sahi</div>
-            <div class="brand-subtitle">Sangath BIM Compliance</div>
+            <div class="brand-subtitle">NBC 2026 BIM</div>
           </div>
         </div>
 
         <nav class="nav-list" id="nav-list" aria-label="Workspace modules"></nav>
-
-        <div class="sidebar-footer" id="sidebar-status">
-          <div class="status-row">
-            <span>NBC Index</span>
-            <span class="status-val" id="health-ingest">—</span>
-          </div>
-          <div class="status-row">
-            <span>Active Rules</span>
-            <span class="status-val" id="health-rules">—</span>
-          </div>
-        </div>
       </aside>
 
-      <main class="main-area">
-        <div class="main-container">
-          <header class="page-header">
-            <div>
-              <h1 class="page-title" id="page-title">Source Viewer</h1>
-              <p class="page-subtitle" id="page-subtitle">
-                Search SP 7 clauses, inspect Table and Figure regions, and verify PDF pages.
-              </p>
-            </div>
-            <div class="header-actions" id="header-actions"></div>
-          </header>
+      <div class="main-wrap">
+        <header class="page-header">
+          <h1 class="page-title" id="page-title">New Check</h1>
+        </header>
 
+        <main class="main-area">
           <section id="view-root" class="view-root"></section>
-        </div>
-      </main>
+        </main>
+
+        <footer class="status-bar" id="sidebar-status">
+          <span>NBC index: <strong id="health-ingest">—</strong></span>
+          <span class="status-sep">|</span>
+          <span>Rules: <strong id="health-rules">—</strong></span>
+        </footer>
+      </div>
     </div>
 
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-    <script type="module" src="/static/js/app.js?v=38"></script>
+    <script type="module" src="/static/js/app.js?v=47"></script>
   </body>
 </html>

@@ -19,6 +19,7 @@ from ..rules.models import (
     RuleSource,
     RuleTarget,
 )
+from ..rules.formulas_catalog import build_formulas_payload
 from ..rules.national_registry import (
     TABLES_DIR,
     get_national_coverage_summary,
@@ -145,6 +146,11 @@ def get_national_rules_endpoint():
         "coverage_summary": get_national_coverage_summary(),
         "tables": tables,
     }
+
+
+@router.get("/formulas")
+def get_formulas_endpoint():
+    return build_formulas_payload()
 
 
 @router.get("")
