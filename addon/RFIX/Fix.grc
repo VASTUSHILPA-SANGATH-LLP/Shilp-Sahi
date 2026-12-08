@@ -1,0 +1,19 @@
+/* Placeholder MDID for local/dev builds; replace with registered Graphisoft MDID before firm distribution */
+'MDID' 32500 "Add-On Identifier" {
+    1234567890
+    987654321
+}
+
+'STR#' 32000 "Add-on Name and Description" {
+/* [  1] */		"Shilp Sahi"
+/* [  2] */		"NBC 2026 (SP 7) BIM Compliance Checker"
+}
+
+'STR#' 32500 "Menu Strings" {
+/* [   ] */		"Shilp Sahi"
+/* [  1] */			"Compliance Checker^ES^EE^EI^ED^EW^E3^EL"
+}
+
+'GDLG' 32500 Palette | topCaption | close | grow  0  0  440  760  "Shilp Sahi" {
+/* [  1] */ Browser  0  0  440  760
+}
