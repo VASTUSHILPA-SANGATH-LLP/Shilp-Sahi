@@ -1,0 +1,9 @@
+[package]
+name = "shilp_sahi_installer"
+version = "0.1.0"
+edition = "2021"
+description = "One-click Windows installer for Shilp Sahi Archicad Add-On"
+
+[[bin]]
+name = "ShilpSahi_Installer"
+path = "src/main.rs"
