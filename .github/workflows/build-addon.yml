@@ -1,0 +1,122 @@
+name: Build Archicad Add-On (AC27-AC30 Win+Mac)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            ac_version: 27
+            devkit_tag: "27.6003"
+            devkit_asset: "API.Development.Kit.WIN.27.6003.zip"
+          - os: windows-latest
+            ac_version: 28
+            devkit_tag: "28.4001"
+            devkit_asset: "API.Development.Kit.WIN.28.4001.zip"
+          - os: windows-latest
+            ac_version: 29
+            devkit_tag: "29.3100"
+            devkit_asset: "API.Development.Kit.WIN.29.3100.zip"
+          - os: windows-latest
+            ac_version: 30
+            devkit_tag: "30.3000"
+            devkit_asset: "API.Development.Kit.WIN.30.3000.zip"
+          - os: macos-latest
+            ac_version: 27
+            devkit_tag: "27.6003"
+            devkit_asset: "API.Development.Kit.MAC.27.6003.zip"
+          - os: macos-latest
+            ac_version: 28
+            devkit_tag: "28.4001"
+            devkit_asset: "API.Development.Kit.MAC.28.4001.zip"
+          - os: macos-latest
+            ac_version: 29
+            devkit_tag: "29.3100"
+            devkit_asset: "API.Development.Kit.MAC.29.3100.zip"
+          - os: macos-latest
+            ac_version: 30
+            devkit_tag: "30.3000"
+            devkit_asset: "API.Development.Kit.MAC.30.3000.zip"
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test & Build Rust Core
+        working-directory: core
+        run: |
+          cargo test --release
+          cargo build --release
+
+      - name: Download Archicad ${{ matrix.ac_version }} DevKit
+        shell: pwsh
+        run: |
+          $url = "https://github.com/GRAPHISOFT/archicad-api-devkit/releases/download/${{ matrix.devkit_tag }}/${{ matrix.devkit_asset }}"
+          Invoke-WebRequest -Uri $url -OutFile devkit.zip
+          Expand-Archive -Path devkit.zip -DestinationPath "${{ github.workspace }}/devkit" -Force
+
+      - name: Configure & Build Add-On (AC${{ matrix.ac_version }})
+        shell: pwsh
+        run: |
+          cmake -S addon -B build -DAC_API_DEVKIT_DIR="${{ github.workspace }}/devkit"
+          cmake --build build --config Release
+
+      - name: Build Windows Installer (AC29)
+        if: runner.os == 'Windows' && matrix.ac_version == 29
+        working-directory: installer
+        run: cargo build --release
+
+      - name: Package macOS Bundle
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir -p dist
+          if [ -d "build/Release/ShilpSahi_AC${{ matrix.ac_version }}.bundle" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "build/Release/ShilpSahi_AC${{ matrix.ac_version }}.bundle" "dist/ShilpSahi-AC${{ matrix.ac_version }}-macOS.zip"
+          elif [ -d "build/ShilpSahi_AC${{ matrix.ac_version }}.bundle" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "build/ShilpSahi_AC${{ matrix.ac_version }}.bundle" "dist/ShilpSahi-AC${{ matrix.ac_version }}-macOS.zip"
+          fi
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShilpSahi-AC${{ matrix.ac_version }}-${{ runner.os }}
+          path: |
+            build/Release/ShilpSahi_AC${{ matrix.ac_version }}.apx
+            build/Release/ShilpSahi_AC${{ matrix.ac_version }}.bundle
+            installer/target/release/ShilpSahi_Installer.exe
+            dist/ShilpSahi-AC${{ matrix.ac_version }}-macOS.zip
+            build/Release/frontend/**
+            build/Release/data/**
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/**/ShilpSahi_Installer.exe
+            artifacts/**/ShilpSahi-AC*-macOS.zip
+            artifacts/**/ShilpSahi_AC*.apx
