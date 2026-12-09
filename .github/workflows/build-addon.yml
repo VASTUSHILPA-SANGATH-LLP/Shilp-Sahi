@@ -105,18 +105,69 @@ jobs:
           cargo build --release
           Copy-Item "target/release/ShilpSahi_Installer.exe" "target/release/ShilpSahi_AC${{ matrix.ac_version }}_Installer.exe" -Force
 
-      - name: Package macOS Bundle
+      - name: Package macOS Bundle & .pkg Installer
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          mkdir -p dist/pkg
-          if [ -d "build/Release/ShilpSahi_AC${{ matrix.ac_version }}.bundle" ]; then
-            cp -R "build/Release/ShilpSahi_AC${{ matrix.ac_version }}.bundle" dist/pkg/
-          elif [ -d "build/ShilpSahi_AC${{ matrix.ac_version }}.bundle" ]; then
-            cp -R "build/ShilpSahi_AC${{ matrix.ac_version }}.bundle" dist/pkg/
+          AC_VER="${{ matrix.ac_version }}"
+          BUNDLE_NAME="ShilpSahi_AC${AC_VER}.bundle"
+          mkdir -p dist/pkg dist/pkg_root/Library/Application\ Support/ShilpSahi/staging dist/scripts
+          if [ -d "build/Release/${BUNDLE_NAME}" ]; then
+            BUNDLE_SRC="build/Release/${BUNDLE_NAME}"
+          else
+            BUNDLE_SRC="build/${BUNDLE_NAME}"
           fi
+          cp -R "${BUNDLE_SRC}" dist/pkg/
           cp data/nbc_checker.db dist/pkg/
-          ditto -c -k --sequesterRsrc dist/pkg "dist/ShilpSahi-AC${{ matrix.ac_version }}-macOS.zip"
+          ditto -c -k --sequesterRsrc dist/pkg "dist/ShilpSahi-AC${AC_VER}-macOS.zip"
+
+          cp -R "${BUNDLE_SRC}" "dist/pkg_root/Library/Application Support/ShilpSahi/staging/"
+          cp data/nbc_checker.db "dist/pkg_root/Library/Application Support/ShilpSahi/staging/"
+
+          cat > dist/scripts/postinstall <<EOF
+          #!/bin/bash
+          set -e
+          STAGING="/Library/Application Support/ShilpSahi/staging"
+          BUNDLE_NAME="${BUNDLE_NAME}"
+          AC_VER="${AC_VER}"
+
+          for BASE in "/Applications/Graphisoft" "/Applications/GRAPHISOFT" "/Applications"; do
+            [ -d "\$BASE" ] || continue
+            for DIR in "\$BASE"/Archicad\ ${AC_VER}*; do
+              ADDONS="\$DIR/Add-Ons"
+              if [ -d "\$ADDONS" ]; then
+                TARGET="\$ADDONS/Shilp Sahi"
+                mkdir -p "\$TARGET"
+                rm -rf "\$TARGET/\$BUNDLE_NAME"
+                cp -R "\$STAGING/\$BUNDLE_NAME" "\$TARGET/"
+                xattr -dr com.apple.quarantine "\$TARGET/\$BUNDLE_NAME" 2>/dev/null || true
+              fi
+            done
+          done
+
+          CONSOLE_USER=\$(stat -f%Su /dev/console 2>/dev/null || true)
+          if [ -n "\$CONSOLE_USER" ] && [ "\$CONSOLE_USER" != "root" ]; then
+            USER_HOME=\$(dscl . -read /Users/"\$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | awk '{print \$2}')
+            if [ -n "\$USER_HOME" ] && [ -d "\$USER_HOME" ]; then
+              USER_DB_DIR="\$USER_HOME/Library/Application Support/ShilpSahi"
+              mkdir -p "\$USER_DB_DIR"
+              if [ ! -f "\$USER_DB_DIR/nbc_checker.db" ] || [ \$(wc -c < "\$USER_DB_DIR/nbc_checker.db") -lt 1000000 ]; then
+                cp "\$STAGING/nbc_checker.db" "\$USER_DB_DIR/nbc_checker.db"
+                chown -R "\$CONSOLE_USER" "\$USER_DB_DIR"
+              fi
+            fi
+          fi
+          exit 0
+          EOF
+          chmod +x dist/scripts/postinstall
+
+          pkgbuild \
+            --root dist/pkg_root \
+            --scripts dist/scripts \
+            --identifier "com.sangath.shilpsahi.ac${AC_VER}" \
+            --version "2.0.0" \
+            --install-location / \
+            "dist/ShilpSahi-AC${AC_VER}-macOS.pkg"
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
@@ -127,6 +178,7 @@ jobs:
             build/Release/ShilpSahi_AC${{ matrix.ac_version }}.bundle
             installer/target/release/ShilpSahi_AC${{ matrix.ac_version }}_Installer.exe
             dist/ShilpSahi-AC${{ matrix.ac_version }}-macOS.zip
+            dist/ShilpSahi-AC${{ matrix.ac_version }}-macOS.pkg
             build/Release/frontend/**
             build/Release/data/**
 
@@ -147,4 +199,5 @@ jobs:
           files: |
             artifacts/**/ShilpSahi_AC*_Installer.exe
             artifacts/**/ShilpSahi-AC*-macOS.zip
+            artifacts/**/ShilpSahi-AC*-macOS.pkg
             artifacts/**/ShilpSahi_AC*.apx
