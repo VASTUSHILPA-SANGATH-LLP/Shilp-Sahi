@@ -78,8 +78,34 @@ pub fn eval_numeric(op: &str, measured: f64, threshold: &Value) -> bool {
     }
 }
 
+fn param_aliases(key: &str) -> &'static [&'static str] {
+    match key {
+        "parapet_min_thickness_m" => &["parapet_wall_thickness_m"],
+        "parapet_max_height_m" => &["parapet_height_m"],
+        "building_max_length_m" => &["building_length_without_expansion_joint_m"],
+        "bath_shower_count" => &["bathing_place_count"],
+        "corridor_width_m" => &["corridor_min_width_m"],
+        "staircase_width_m" => &["stair_width_m", "stair_min_width_m"],
+        "max_compartment_area_sqm" => &["max_floor_compartment_area_sqm"],
+        "unilateral_daylight_depth_ratio" => &["daylighting_depth_to_window_head_ratio"],
+        _ => &[],
+    }
+}
+
+fn resolve_param_entry<'a>(params_obj: &'a Value, key: &str) -> Option<&'a Value> {
+    if let Some(v) = params_obj.get(key) {
+        return Some(v);
+    }
+    for alias in param_aliases(key) {
+        if let Some(v) = params_obj.get(*alias) {
+            return Some(v);
+        }
+    }
+    None
+}
+
 fn param_val(params_obj: &Value, key: &str) -> Option<f64> {
-    let entry = params_obj.get(key)?;
+    let entry = resolve_param_entry(params_obj, key)?;
     entry
         .get("value")
         .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
@@ -91,7 +117,7 @@ fn build_profile(occ: &str, params_obj: &Value) -> Value {
     let storeys = param_val(params_obj, "floor_count").map(|v| v.round() as i64);
     let basements = param_val(params_obj, "basement_count").map(|v| v.round() as i64).unwrap_or(0);
     let stair_count = param_val(params_obj, "stair_count").map(|v| v.round() as i64).unwrap_or(1).max(1);
-    let max_floor_area = param_val(params_obj, "max_floor_compartment_area_sqm");
+    let max_floor_area = param_val(params_obj, "max_compartment_area_sqm");
     let pop_m = param_val(params_obj, "male_population");
     let pop_f = param_val(params_obj, "female_population");
     let total_pop = match (pop_m, pop_f) {
@@ -102,8 +128,8 @@ fn build_profile(occ: &str, params_obj: &Value) -> Value {
     };
     let is_sprinklered = param_val(params_obj, "is_sprinklered").map(|v| v > 0.5).unwrap_or(false);
     let is_high_rise = h.map(|x| x > 15.0).unwrap_or(false);
-    let has_parapet_walls = param_val(params_obj, "parapet_wall_thickness_m").is_some()
-        || param_val(params_obj, "parapet_height_m").is_some();
+    let has_parapet_walls = param_val(params_obj, "parapet_min_thickness_m").is_some()
+        || param_val(params_obj, "parapet_max_height_m").is_some();
     let has_escalator = param_val(params_obj, "escalator_clear_height_m").is_some()
         || param_val(params_obj, "escalator_step_width_m").is_some();
     let has_external_stair = param_val(params_obj, "external_stair_width_m").is_some();
@@ -264,12 +290,20 @@ fn resolve_table_threshold(
                     Some("Enter male_population / female_population for Table 3 stair capacity.".into()),
                 );
             }
+            if stair_count <= 0.0 {
+                return (
+                    None,
+                    "Table 3 stair capacity".into(),
+                    unverified,
+                    Some("No staircases modeled to compute per-stair capacity width.".into()),
+                );
+            }
             let mm_pp = rows
                 .iter()
                 .find(|r| r["occupancy_group"].as_str() == Some(occ_code))
                 .and_then(|r| r["stairways_mm_per_person"].as_f64())
                 .unwrap_or(10.0);
-            let floor_pop = (total_pop / storeys).ceil();
+            let floor_pop = (total_pop / storeys.max(1.0)).ceil();
             let per_stair = (((floor_pop * mm_pp / 1000.0) / stair_count) * 100.0).round() / 100.0;
             (Some(json!(per_stair)), format!(">= {per_stair} m/stair (Table 3)"), unverified, None)
         }
@@ -299,9 +333,14 @@ fn resolve_table_threshold(
         }
         "refuge_area_sqm" => {
             if !has_pop {
-                return (Some(json!(15.0)), ">= 15 sqm (D-4.2 min)".into(), unverified, None);
+                return (
+                    None,
+                    ">= 15 sqm or 0.3 sqm/p (D-4.2)".into(),
+                    unverified,
+                    Some("Enter male_population / female_population to compute D-4.2 refuge area.".into()),
+                );
             }
-            let two_floor_pop = ((total_pop / storeys) * 2.0).ceil();
+            let two_floor_pop = ((total_pop / storeys.max(1.0)) * 2.0).ceil();
             let wc_spaces = (two_floor_pop / 200.0).ceil();
             let req = (15.0_f64.max(two_floor_pop * 0.3 + wc_spaces * 0.9) * 100.0).round() / 100.0;
             (Some(json!(req)), format!(">= {req} sqm (D-4.2)"), unverified, None)
@@ -674,7 +713,7 @@ pub fn handle_run_check(cfg: &CoreConfig, body: &Value) -> InvokeResponse {
         let severity = r["severity"].as_str().unwrap_or("Major").to_string();
         let page_num = r["page"].as_i64().unwrap_or(1);
 
-        let param_entry = extracted_params.get(&param_key);
+        let param_entry = resolve_param_entry(&extracted_params, &param_key);
         let measured = param_val(&extracted_params, &param_key);
         let raw_extra = param_entry.cloned().unwrap_or_else(|| json!({}));
 

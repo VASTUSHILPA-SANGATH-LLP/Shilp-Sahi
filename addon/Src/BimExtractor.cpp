@@ -128,12 +128,13 @@ struct DoorGeo {
     double cy = 0.0;
 };
 
-int CountExteriorExitsFloodFill(
+std::vector<bool> FindExteriorExitsFloodFill(
     const std::vector<DoorGeo>& gfDoors,
     const std::vector<API_Box3D>& gfWallBoxes)
 {
+    std::vector<bool> isExit(gfDoors.size(), false);
     if (gfDoors.empty() || gfWallBoxes.empty()) {
-        return 0;
+        return isExit;
     }
     double minX = std::numeric_limits<double>::infinity(), maxX = -std::numeric_limits<double>::infinity();
     double minY = std::numeric_limits<double>::infinity(), maxY = -std::numeric_limits<double>::infinity();
@@ -149,7 +150,7 @@ int CountExteriorExitsFloodFill(
     const int nx = static_cast<int>(std::ceil((maxX - minX) / cell)) + 1;
     const int ny = static_cast<int>(std::ceil((maxY - minY) / cell)) + 1;
     if (nx <= 4 || ny <= 4 || nx > 1200 || ny > 1200) {
-        return 0;
+        return isExit;
     }
     std::vector<uint8_t> grid(static_cast<size_t>(nx) * ny, 0); // 0=empty, 1=wall/door, 2=outside air
     auto markBox = [&](double x0, double x1, double y0, double y1) {
@@ -166,12 +167,13 @@ int CountExteriorExitsFloodFill(
     for (const auto& b : gfWallBoxes) {
         markBox(b.xMin, b.xMax, b.yMin, b.yMax);
     }
-    // Seal doors cleanly with a thin 0.30m line across their span so flood-fill cannot leak through doorways
+    // Seal doors across their actual opening width so wide (e.g. 2.0m) doors cannot leak
     for (const auto& d : gfDoors) {
         int ix = std::clamp(static_cast<int>(std::round((d.cx - minX) / cell)), 0, nx - 1);
         int iy = std::clamp(static_cast<int>(std::round((d.cy - minY) / cell)), 0, ny - 1);
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dx = -1; dx <= 1; ++dx) {
+        int halfSpan = std::max(1, static_cast<int>(std::ceil((d.width * 0.5) / cell)));
+        for (int dy = -halfSpan; dy <= halfSpan; ++dy) {
+            for (int dx = -halfSpan; dx <= halfSpan; ++dx) {
                 int xx = std::clamp(ix + dx, 0, nx - 1);
                 int yy = std::clamp(iy + dy, 0, ny - 1);
                 if (grid[static_cast<size_t>(yy) * nx + xx] == 0) {
@@ -199,23 +201,26 @@ int CountExteriorExitsFloodFill(
             }
         }
     }
-    int extCount = 0;
-    for (const auto& d : gfDoors) {
+    for (size_t di = 0; di < gfDoors.size(); ++di) {
+        const auto& d = gfDoors[di];
         if (d.width < 0.75) continue;
         int cx = std::clamp(static_cast<int>(std::round((d.cx - minX) / cell)), 4, nx - 5);
         int cy = std::clamp(static_cast<int>(std::round((d.cy - minY) / cell)), 4, ny - 5);
+        int reach = std::max(4, static_cast<int>(std::ceil((d.width * 0.5) / cell)) + 2);
         bool touchesOut = false;
         bool touchesIn = false;
-        for (int oy = -4; oy <= 4; ++oy) {
-            for (int ox = -4; ox <= 4; ++ox) {
-                uint8_t v = grid[static_cast<size_t>(cy + oy) * nx + (cx + ox)];
+        for (int oy = -reach; oy <= reach; ++oy) {
+            for (int ox = -reach; ox <= reach; ++ox) {
+                int xx = std::clamp(cx + ox, 0, nx - 1);
+                int yy = std::clamp(cy + oy, 0, ny - 1);
+                uint8_t v = grid[static_cast<size_t>(yy) * nx + xx];
                 if (v == 2) touchesOut = true;
                 else if (v == 0) touchesIn = true;
             }
         }
-        if (touchesOut && touchesIn) ++extCount;
+        if (touchesOut && touchesIn) isExit[di] = true;
     }
-    return extCount;
+    return isExit;
 }
 
 double ReadProjectDatumGlAndNormalize(
@@ -241,8 +246,12 @@ double ReadProjectDatumGlAndNormalize(
         info.name = GS::UniString(st.uName).ToCStr().Get();
 
         std::string low = ToLower(info.name);
-        if (!foundGl && (low.find("ground") != std::string::npos || low == "gf" ||
-                         low.find("plinth") != std::string::npos || st.index == 0)) {
+        const bool isUnderground = low.find("underground") != std::string::npos ||
+                                 low.find("basement") != std::string::npos ||
+                                 low.find("level -") != std::string::npos;
+        if (!foundGl && !isUnderground &&
+            (low.find("ground") != std::string::npos || low == "gf" ||
+             low.find("plinth") != std::string::npos || st.index == 0)) {
             gl = st.level;
             foundGl = true;
         }
@@ -250,6 +259,10 @@ double ReadProjectDatumGlAndNormalize(
         storyRawLevels[st.index] = st.level;
         out.push_back(info);
     }
+
+    std::sort(out.begin(), out.end(), [](const StoryInfo& a, const StoryInfo& b) {
+        return a.raw_level_m < b.raw_level_m;
+    });
 
     if (!foundGl && !out.empty()) {
         gl = out.front().level_m;
@@ -326,7 +339,7 @@ std::string BimExtractor::ExtractCurrentModelJson()
             API_Box3D box{};
             if (ACAPI_Element_CalcBounds(&elem.header, &box) == NoError) {
                 const double area = (box.xMax - box.xMin) * (box.yMax - box.yMin);
-                if (area > 4.0 && area < 50000.0 && area > maxFloorArea) {
+                if (area > 4.0 && area > maxFloorArea) {
                     maxFloorArea = area;
                 }
             }
@@ -481,7 +494,7 @@ std::string BimExtractor::ExtractCurrentModelJson()
                 if (shortSide > 0.5 && shortSide < minRoomWidth) {
                     minRoomWidth = shortSide;
                 }
-                if (longSide < 20.0 && longSide > maxRoomDepth) {
+                if (longSide > maxRoomDepth) {
                     maxRoomDepth = longSide;
                 }
                 if (elem.zone.roomHeight > 1.5 && elem.zone.roomHeight < minHabCeilH) {
@@ -533,7 +546,7 @@ std::string BimExtractor::ExtractCurrentModelJson()
     // --- 6. Objects: sanitary fixtures + lifts via Classification/LibPart name ---
     GS::Array<API_Guid> objGuids;
     ACAPI_Element_GetElemList(API_ObjectID, &objGuids);
-    int wcCount = 0, urinalCount = 0, basinCount = 0, bathingCount = 0, drinkingCount = 0, liftCount = 0;
+    int wcCount = 0, urinalCount = 0, basinCount = 0, kitchenSinkCount = 0, cleanersSinkCount = 0, bathingCount = 0, drinkingCount = 0, liftCount = 0;
     for (const auto& g : objGuids) {
         API_Element elem{};
         elem.header.guid = g;
@@ -553,11 +566,19 @@ std::string BimExtractor::ExtractCurrentModelJson()
                 ++wcCount;
             } else if (low.find("urinal") != std::string::npos) {
                 ++urinalCount;
-            } else if (low.find("basin") != std::string::npos || low.find("lavatory") != std::string::npos || low.find("sink") != std::string::npos || low.find("vanity") != std::string::npos) {
+            } else if ((low.find("cleaner") != std::string::npos || low.find("janitor") != std::string::npos) && low.find("sink") != std::string::npos) {
+                ++cleanersSinkCount;
+            } else if (low.find("kitchen") != std::string::npos && low.find("sink") != std::string::npos) {
+                ++kitchenSinkCount;
+            } else if (low.find("basin") != std::string::npos || low.find("lavatory") != std::string::npos || low.find("vanity") != std::string::npos || low.find("handwash") != std::string::npos || low.find("sink") != std::string::npos) {
                 ++basinCount;
-            } else if (low.find("shower") != std::string::npos || low.find("bathtub") != std::string::npos || low.find("bath") != std::string::npos) {
+            } else if (low.find("shower") != std::string::npos || low.find("bathtub") != std::string::npos ||
+                       (low.find("bath") != std::string::npos && low.find("cabinet") == std::string::npos &&
+                        low.find("accessory") == std::string::npos && low.find("mirror") == std::string::npos &&
+                        low.find("mat") == std::string::npos)) {
                 ++bathingCount;
-            } else if (low.find("drinking") != std::string::npos || low.find("water cooler") != std::string::npos || low.find("fountain") != std::string::npos) {
+            } else if ((low.find("drinking") != std::string::npos || low.find("water cooler") != std::string::npos || low.find("fountain") != std::string::npos) &&
+                       low.find("tank") == std::string::npos && low.find("decorative") == std::string::npos) {
                 ++drinkingCount;
             } else if (low.find("lift") != std::string::npos || low.find("elevator") != std::string::npos) {
                 ++liftCount;
@@ -571,6 +592,7 @@ std::string BimExtractor::ExtractCurrentModelJson()
     double maxZRel = maxHabitableTop;
     double minParapetThick = std::numeric_limits<double>::infinity();
     double maxParapetH = 0.0;
+    double maxParapetSlenderness = 0.0;
     double minX = std::numeric_limits<double>::infinity(), maxX = -std::numeric_limits<double>::infinity();
     double minY = std::numeric_limits<double>::infinity(), maxY = -std::numeric_limits<double>::infinity();
     std::vector<API_Box3D> gfWallBoxes;
@@ -585,7 +607,7 @@ std::string BimExtractor::ExtractCurrentModelJson()
             const double wh = box.zMax - box.zMin;
             const double relTop = box.zMax - glOffset;
             if (relTop > 0.5 && relTop < 400.0 && relTop > maxZRel) maxZRel = Round3(relTop);
-            if (wh > 1.5 && (box.xMax - box.xMin) < 300.0) {
+            if (wh > 1.5) {
                 minX = std::min(minX, box.xMin);
                 maxX = std::max(maxX, box.xMax);
                 minY = std::min(minY, box.yMin);
@@ -596,10 +618,39 @@ std::string BimExtractor::ExtractCurrentModelJson()
             } else if (gotWall && wh >= 0.45 && wh <= 1.5 && wallElem.wall.thickness >= 0.07 && wallElem.wall.thickness <= 0.60) {
                 minParapetThick = std::min(minParapetThick, wallElem.wall.thickness);
                 maxParapetH = std::max(maxParapetH, wh);
+                maxParapetSlenderness = std::max(maxParapetSlenderness, wh / wallElem.wall.thickness);
             }
         }
     }
-    const int exteriorExitCount = CountExteriorExitsFloodFill(gfDoors, gfWallBoxes);
+    const std::vector<bool> gfIsExit = FindExteriorExitsFloodFill(gfDoors, gfWallBoxes);
+    int exteriorExitCount = 0;
+    std::vector<ElemSample> extDoorWidthSamples, extDoorHeightSamples;
+    double minExtDoorW = std::numeric_limits<double>::infinity();
+    double minExtDoorH = std::numeric_limits<double>::infinity();
+    std::string minExtDoorWLoc, minExtDoorHLoc;
+    for (size_t di = 0; di < gfDoors.size(); ++di) {
+        const auto& d = gfDoors[di];
+        std::string eidLow = ToLower(d.eid);
+        const bool taggedExit = eidLow.find("exit") != std::string::npos || eidLow.find("fire") != std::string::npos;
+        if (gfIsExit[di]) ++exteriorExitCount;
+        if (gfIsExit[di] || taggedExit) {
+            const std::string loc = d.eid + (d.story.empty() ? "" : " · " + d.story);
+            extDoorWidthSamples.push_back({ d.guid, d.eid, d.story, d.width, "m" });
+            extDoorHeightSamples.push_back({ d.guid, d.eid, d.story, d.height, "m" });
+            if (d.width < minExtDoorW) { minExtDoorW = d.width; minExtDoorWLoc = loc; }
+            if (d.height < minExtDoorH) { minExtDoorH = d.height; minExtDoorHLoc = loc; }
+        }
+    }
+    if (!extDoorWidthSamples.empty()) {
+        doorWidthSamples = std::move(extDoorWidthSamples);
+        minDoorW = minExtDoorW;
+        minDoorWLoc = minExtDoorWLoc;
+    }
+    if (!extDoorHeightSamples.empty()) {
+        doorHeightSamples = std::move(extDoorHeightSamples);
+        minDoorH = minExtDoorH;
+        minDoorHLoc = minExtDoorHLoc;
+    }
     GS::Array<API_Guid> roofGuids;
     ACAPI_Element_GetElemList(API_RoofID, &roofGuids);
     for (const auto& g : roofGuids) {
@@ -612,7 +663,6 @@ std::string BimExtractor::ExtractCurrentModelJson()
         }
     }
     double blockLength = (std::isfinite(minX) && std::isfinite(minY)) ? std::max(maxX - minX, maxY - minY) : 0.0;
-    if (blockLength > 500.0) blockLength = 0.0;
 
     std::string projName = "Archicad Live BIM";
     API_ProjectInfo projInfo{};
@@ -636,16 +686,16 @@ std::string BimExtractor::ExtractCurrentModelJson()
         AppendParam(pOs, first, "basement_clear_height_m", std::max(0.0, minBasementF2F - typicalSlab), "m", "Basement Clear Ceiling Height", "Basement story spacing minus structural slab thickness", "Basement Stories");
     }
     if (maxFloorArea > 0.0) {
-        AppendParam(pOs, first, "max_floor_compartment_area_sqm", maxFloorArea, "sqm", "Max Floor Plate Area", "Largest structural slab bounding footprint", "Slabs");
+        AppendParam(pOs, first, "max_compartment_area_sqm", maxFloorArea, "sqm", "Max Floor Plate Area", "Largest structural slab bounding footprint", "Slabs");
     }
     if (blockLength > 0.0) {
-        AppendParam(pOs, first, "building_length_without_expansion_joint_m", blockLength, "m", "Continuous Building Length", "Max planar span across structural walls", "Building Footprint");
+        AppendParam(pOs, first, "building_max_length_m", blockLength, "m", "Continuous Building Length", "Max planar span across structural walls", "Building Footprint");
     }
     if (std::isfinite(minDoorW)) {
-        AppendParam(pOs, first, "exit_door_min_width_m", minDoorW, "m", "Minimum Exit Doorway Width", "Smallest Door opening width across BIM doors", minDoorWLoc, doorWidthSamples);
+        AppendParam(pOs, first, "exit_door_min_width_m", minDoorW, "m", "Minimum Exit Doorway Width", "Smallest Door opening width across exterior/exit doors", minDoorWLoc, doorWidthSamples);
     }
     if (std::isfinite(minDoorH)) {
-        AppendParam(pOs, first, "exit_door_min_height_m", minDoorH, "m", "Minimum Exit Doorway Height", "Smallest Door opening height across BIM doors", minDoorHLoc, doorHeightSamples);
+        AppendParam(pOs, first, "exit_door_min_height_m", minDoorH, "m", "Minimum Exit Doorway Height", "Smallest Door opening height across exterior/exit doors", minDoorHLoc, doorHeightSamples);
     }
     if (exteriorExitCount > 0 || !gfDoors.empty()) {
         AppendParam(pOs, first, "exit_count", exteriorExitCount, "count", "Exterior Ground-Floor Exits", "2D planar flood-fill across ground floor walls & doors (>=0.75m)", "Ground Floor Exits");
@@ -653,20 +703,25 @@ std::string BimExtractor::ExtractCurrentModelJson()
     if (std::isfinite(minWinHead)) {
         AppendParam(pOs, first, "window_head_height_m", minWinHead, "m", "Window Head Height", "Minimum window head height above story floor", minWinLoc, winSamples);
         if (maxRoomDepth > 0.5) {
-            AppendParam(pOs, first, "daylighting_depth_to_window_head_ratio", maxRoomDepth / minWinHead, "ratio", "Unilateral Daylighting Depth Ratio", "Max habitable Zone depth divided by min window head height", smallestRoomName);
+            AppendParam(pOs, first, "unilateral_daylight_depth_ratio", maxRoomDepth / minWinHead, "ratio", "Unilateral Daylighting Depth Ratio", "Max habitable Zone depth divided by min window head height", smallestRoomName);
         }
     }
     if (std::isfinite(minParapetThick)) {
-        AppendParam(pOs, first, "parapet_wall_thickness_m", minParapetThick, "m", "Parapet Wall Thickness", "Minimum thickness of low walls (0.45m–1.5m tall)", "Roof / Terrace Parapets");
+        AppendParam(pOs, first, "parapet_min_thickness_m", minParapetThick, "m", "Parapet Wall Thickness", "Minimum thickness of low walls (0.45m–1.5m tall)", "Roof / Terrace Parapets");
     }
     if (maxParapetH > 0.0) {
-        AppendParam(pOs, first, "parapet_height_m", maxParapetH, "m", "Parapet Wall Height", "Maximum height of low parapet walls", "Roof / Terrace Parapets");
+        AppendParam(pOs, first, "parapet_max_height_m", maxParapetH, "m", "Parapet Wall Height", "Maximum height of low parapet walls", "Roof / Terrace Parapets");
+    }
+    if (maxParapetSlenderness > 0.0) {
+        AppendParam(pOs, first, "parapet_max_slenderness", maxParapetSlenderness, "ratio", "Parapet Height-to-Thickness Ratio", "Max (height / thickness) across parapet walls", "Roof / Terrace Parapets");
     }
     AppendParam(pOs, first, "stair_count", static_cast<double>(stairGuids.GetSize()), "count", "Staircases", "Count of Stair elements in BIM", "Stairs");
-    AppendParam(pOs, first, "bathing_place_count", bathingCount, "count", "Bathing Places / Showers", "Classified/named shower or bathtub objects in BIM", "BIM Objects");
+    AppendParam(pOs, first, "bath_shower_count", bathingCount, "count", "Bathing Places / Showers", "Classified/named shower or bathtub objects in BIM", "BIM Objects");
+    AppendParam(pOs, first, "kitchen_sink_count", kitchenSinkCount, "count", "Kitchen Sinks", "Classified/named kitchen sink objects in BIM", "BIM Objects");
+    AppendParam(pOs, first, "cleaners_sink_count", cleanersSinkCount, "count", "Cleaner's Sinks", "Classified/named cleaner's/janitor sink objects in BIM", "BIM Objects");
     AppendParam(pOs, first, "drinking_water_count", drinkingCount, "count", "Drinking Water Fountains", "Classified/named drinking water objects in BIM", "BIM Objects");
     if (std::isfinite(minStairW)) {
-        AppendParam(pOs, first, "stair_width_m", minStairW, "m", "Minimum Staircase Flight Width", "Minimum flightWidth from Archicad Stairs", stairWLoc, stairWSamples);
+        AppendParam(pOs, first, "staircase_width_m", minStairW, "m", "Minimum Staircase Flight Width", "Minimum flightWidth from Archicad Stairs", stairWLoc, stairWSamples);
     }
     if (maxRiserH > 0.0) {
         AppendParam(pOs, first, "stair_riser_m", maxRiserH, "m", "Maximum Stair Riser Height", "Maximum riserHeight from Archicad Stairs", stairRLoc);
@@ -681,7 +736,7 @@ std::string BimExtractor::ExtractCurrentModelJson()
         AppendParam(pOs, first, "habitable_room_min_width_m", minRoomWidth, "m", "Smallest Habitable Room Width", "Minimum short side across habitable Zones", smallestRoomName);
     }
     if (std::isfinite(minCorridorW)) {
-        AppendParam(pOs, first, "corridor_min_width_m", minCorridorW, "m", "Minimum Corridor Width", "Minimum width across corridor/passage Zones", corrLoc);
+        AppendParam(pOs, first, "corridor_width_m", minCorridorW, "m", "Minimum Corridor Width", "Minimum width across corridor/passage Zones", corrLoc);
     }
     if (std::isfinite(minHabCeilH)) {
         AppendParam(pOs, first, "habitable_room_ceiling_height_m", minHabCeilH, "m", "Habitable Ceiling Height", "Minimum roomHeight across habitable Zones", ceilLoc);

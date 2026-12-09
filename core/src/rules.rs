@@ -240,7 +240,7 @@ pub fn handle_get_formulas(cfg: &CoreConfig) -> InvokeResponse {
             "architect_explanation": "Smallest clear doorway height read directly from native Archicad API_DoorType elements."
         },
         {
-            "key": "stair_min_width_m",
+            "key": "staircase_width_m",
             "label": "Minimum Staircase Flight Width",
             "unit": "m",
             "category": "Egress",

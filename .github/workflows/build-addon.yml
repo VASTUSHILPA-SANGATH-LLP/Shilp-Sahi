@@ -193,9 +193,58 @@ jobs:
         with:
           path: artifacts
 
+      - name: Generate Release Notes
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          cat > release_notes.md <<EOF
+          # Shilp Sahi — NBC 2026 BIM Compliance Add-On (${TAG})
+
+          Pick your **Archicad version** below, then download the **Installer** for your OS.
+          Close Archicad before running the installer.
+
+          ---
+
+          ## Archicad 29
+
+          ### Windows
+          - **Recommended (One-Click Installer):** [\`ShilpSahi_AC29_Installer.exe\`](${BASE}/ShilpSahi_AC29_Installer.exe) — installs \`ShilpSahi_AC29.apx\` and seeds the pre-indexed NBC 2026 database (\`nbc_checker.db\`).
+          - **Manual Add-On Only:** [\`ShilpSahi_AC29.apx\`](${BASE}/ShilpSahi_AC29.apx)
+
+          ### macOS
+          - **Recommended (Installer):** [\`ShilpSahi-AC29-macOS.pkg\`](${BASE}/ShilpSahi-AC29-macOS.pkg) — installs \`ShilpSahi_AC29.bundle\` and seeds \`nbc_checker.db\`. *(First run: right-click -> Open.)*
+          - **Manual Zip:** [\`ShilpSahi-AC29-macOS.zip\`](${BASE}/ShilpSahi-AC29-macOS.zip)
+
+          ---
+
+          ## Archicad 28
+
+          ### Windows
+          - **Recommended (One-Click Installer):** [\`ShilpSahi_AC28_Installer.exe\`](${BASE}/ShilpSahi_AC28_Installer.exe)
+          - **Manual Add-On Only:** [\`ShilpSahi_AC28.apx\`](${BASE}/ShilpSahi_AC28.apx)
+
+          ### macOS
+          - **Recommended (Installer):** [\`ShilpSahi-AC28-macOS.pkg\`](${BASE}/ShilpSahi-AC28-macOS.pkg) *(First run: right-click -> Open.)*
+          - **Manual Zip:** [\`ShilpSahi-AC28-macOS.zip\`](${BASE}/ShilpSahi-AC28-macOS.zip)
+
+          ---
+
+          ## Archicad 27
+
+          ### Windows
+          - **Recommended (One-Click Installer):** [\`ShilpSahi_AC27_Installer.exe\`](${BASE}/ShilpSahi_AC27_Installer.exe)
+          - **Manual Add-On Only:** [\`ShilpSahi_AC27.apx\`](${BASE}/ShilpSahi_AC27.apx)
+
+          ### macOS
+          - **Recommended (Installer):** [\`ShilpSahi-AC27-macOS.pkg\`](${BASE}/ShilpSahi-AC27-macOS.pkg) *(First run: right-click -> Open.)*
+          - **Manual Zip:** [\`ShilpSahi-AC27-macOS.zip\`](${BASE}/ShilpSahi-AC27-macOS.zip)
+          EOF
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body_path: release_notes.md
           files: |
             artifacts/**/ShilpSahi_AC*_Installer.exe
             artifacts/**/ShilpSahi-AC*-macOS.zip
