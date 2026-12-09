@@ -7,7 +7,9 @@ fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let root_dir = manifest_dir.parent().unwrap();
 
-    let ac_ver = env::var("SHILP_SAHI_AC_VER").unwrap_or_else(|_| "29".to_string());
+    let ac_ver = env::var("SHILP_SAHI_AC_VERSION")
+        .or_else(|_| env::var("SHILP_SAHI_AC_VER"))
+        .unwrap_or_else(|_| "29".to_string());
     let apx_name = env::var("SHILP_SAHI_APX_NAME").unwrap_or_else(|_| format!("ShilpSahi_AC{ac_ver}.apx"));
     let apx_path = env::var("SHILP_SAHI_APX_PATH").unwrap_or_else(|_| {
         root_dir

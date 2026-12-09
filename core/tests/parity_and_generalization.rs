@@ -1,6 +1,25 @@
 use serde_json::json;
 use shilp_sahi_core::evaluator::{eval_numeric, normalize_story_datum, to_meters, RawStory};
 use shilp_sahi_core::{dispatch, init_core};
+use std::sync::OnceLock;
+
+fn ensure_test_core() {
+    static INIT: OnceLock<()> = OnceLock::new();
+    INIT.get_or_init(|| {
+        let tmp = std::env::temp_dir().join("shilp_sahi_shared_test_db");
+        let _ = std::fs::create_dir_all(&tmp);
+        let res_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("data");
+        init_core(
+            tmp.to_str().unwrap(),
+            res_dir.to_str().unwrap(),
+            "AC29-Test",
+        )
+        .expect("init_core");
+    });
+}
 
 #[test]
 fn normalizes_arbitrary_site_datum_to_ground_level_zero() {
@@ -44,17 +63,7 @@ fn converts_working_units_to_meters() {
 
 #[test]
 fn evaluates_rules_and_persists_run_in_sqlite() {
-    let tmp = std::env::temp_dir().join(format!("shilp_sahi_test_{}", uuid::Uuid::new_v4()));
-    let res_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("data");
-    init_core(
-        tmp.to_str().unwrap(),
-        res_dir.to_str().unwrap(),
-        "AC29-Test",
-    )
-    .expect("init_core");
+    ensure_test_core();
 
     let health = dispatch("GET", "/api/health", "");
     assert_eq!(health.status, 200);
@@ -89,17 +98,11 @@ fn evaluates_rules_and_persists_run_in_sqlite() {
     );
     assert!(eval_numeric(">=", 1.0, &json!(1.0)));
 
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
 fn overlapping_rules_and_aliases_evaluate_exclusively() {
-    let tmp = std::env::temp_dir().join(format!("shilp_sahi_test_{}", uuid::Uuid::new_v4()));
-    let res_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("data");
-    init_core(tmp.to_str().unwrap(), res_dir.to_str().unwrap(), "AC29-Test").expect("init_core");
+    ensure_test_core();
 
     let status_of = |findings: &[serde_json::Value], id: &str| -> String {
         findings
@@ -158,17 +161,11 @@ fn overlapping_rules_and_aliases_evaluate_exclusively() {
     assert_eq!(status_of(af, "NBC_F_4_4_2_4_2_CORRIDOR_WIDTH"), "NOT_APPLICABLE");
     assert_eq!(status_of(af, "NBC_F_6_4_2_2_CORRIDOR_WIDTH_MALL_ASM"), "FAIL");
 
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
 fn guards_missing_population_and_zero_stairs() {
-    let tmp = std::env::temp_dir().join(format!("shilp_sahi_test_{}", uuid::Uuid::new_v4()));
-    let res_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("data");
-    init_core(tmp.to_str().unwrap(), res_dir.to_str().unwrap(), "AC29-Test").expect("init_core");
+    ensure_test_core();
 
     let status_of = |findings: &[serde_json::Value], id: &str| -> String {
         findings
@@ -224,17 +221,11 @@ fn guards_missing_population_and_zero_stairs() {
         "NOT_APPLICABLE"
     );
 
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
 fn unextracted_model_keys_report_insufficient_data_and_l_corridor_fails_table3() {
-    let tmp = std::env::temp_dir().join(format!("shilp_sahi_test_{}", uuid::Uuid::new_v4()));
-    let res_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("data");
-    init_core(tmp.to_str().unwrap(), res_dir.to_str().unwrap(), "AC29-Test").expect("init_core");
+    ensure_test_core();
 
     let find_rule = |findings: &[serde_json::Value], id: &str| -> serde_json::Value {
         findings.iter().find(|f| f["rule_id"] == id).cloned().expect("rule present")
@@ -330,7 +321,6 @@ fn unextracted_model_keys_report_insufficient_data_and_l_corridor_fails_table3()
         "INSUFFICIENT_DATA"
     );
 
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -360,9 +350,7 @@ fn all_model_sourced_rules_have_bim_extractor_producers() {
 
 #[test]
 fn phase3_master_spec_rules_evaluate_correctly() {
-    let tmp = std::env::temp_dir().join(format!("shilp_sahi_test_{}", uuid::Uuid::new_v4()));
-    let res_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("data");
-    init_core(tmp.to_str().unwrap(), res_dir.to_str().unwrap(), "AC29-Test").expect("init_core");
+    ensure_test_core();
 
     let find = |arr: &[serde_json::Value], id: &str| -> serde_json::Value {
         arr.iter().find(|f| f["rule_id"].as_str() == Some(id)).cloned().unwrap()
@@ -446,5 +434,4 @@ fn phase3_master_spec_rules_evaluate_correctly() {
     assert_eq!(find(f2, "NBC_F_D2_HIGHRISE_FIREFIGHTING_SHAFTS")["status"], "FAIL");
     assert_eq!(find(f2, "NBC_F_D_4_2_REFUGE_AREA")["status"], "REVIEW_REQUIRED");
 
-    let _ = std::fs::remove_dir_all(&tmp);
 }
