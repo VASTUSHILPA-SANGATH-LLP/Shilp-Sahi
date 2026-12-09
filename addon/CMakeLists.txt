@@ -134,8 +134,8 @@ else()
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_LIST_DIR}/RFIX.mac/Info.plist.in"
     )
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E echo_append "BNDL????" > "$<TARGET_BUNDLE_CONTENT_DIR:${PROJECT_NAME}>/PkgInfo"
-        COMMENT "Writing macOS PkgInfo (BNDL????)"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${AC_API_DEVKIT_DIR}/Support/Inc/PkgInfo" "$<TARGET_BUNDLE_CONTENT_DIR:${PROJECT_NAME}>/PkgInfo"
+        COMMENT "Copying Archicad DevKit PkgInfo"
     )
     target_compile_options(${PROJECT_NAME} PUBLIC -Wall -fvisibility=hidden -Wno-multichar -Wno-unknown-pragmas)
 endif()
