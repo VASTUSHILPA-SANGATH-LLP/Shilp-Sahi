@@ -11,6 +11,7 @@ use std::time::Duration;
 
 static APX_BYTES: &[u8] = include_bytes!(env!("SHILP_SAHI_APX_PATH"));
 static SEED_DB_BYTES: &[u8] = include_bytes!("../../data/nbc_checker.db");
+static APP_ICO_BYTES: &[u8] = include_bytes!("../../frontend/static/app.ico");
 static AC_VER: &str = env!("SHILP_SAHI_AC_VER");
 static APX_NAME: &str = env!("SHILP_SAHI_APX_NAME");
 
@@ -21,12 +22,16 @@ const WS_VISIBLE: u32 = 0x10000000;
 const WS_CHILD: u32 = 0x40000000;
 const WS_DISABLED: u32 = 0x08000000;
 const BS_DEFPUSHBUTTON: u32 = 0x00000001;
+const SS_ICON: u32 = 0x00000003;
+const SS_REALSIZECONTROL: u32 = 0x00000040;
 const PBS_SMOOTH: u32 = 0x00000001;
 
 const WM_CREATE: u32 = 0x0001;
 const WM_DESTROY: u32 = 0x0002;
+const WM_SETICON: u32 = 0x0080;
 const WM_COMMAND: u32 = 0x0111;
 const WM_CTLCOLORSTATIC: u32 = 0x0138;
+const STM_SETICON: u32 = 0x0170;
 const WM_APP: u32 = 0x8000;
 const WM_UPDATE_PROGRESS: u32 = WM_APP + 1;
 const WM_INSTALL_DONE: u32 = WM_APP + 2;
@@ -101,6 +106,15 @@ extern "system" {
     fn DestroyWindow(hwnd: isize) -> i32;
     fn GetSystemMetrics(n_index: i32) -> i32;
     fn LoadCursorW(h_instance: isize, lp_cursor_name: *const u16) -> isize;
+    fn CreateIconFromResourceEx(
+        presbits: *const u8,
+        dw_res_size: u32,
+        f_icon: i32,
+        dw_ver: u32,
+        cx_desired: i32,
+        cy_desired: i32,
+        flags: u32,
+    ) -> isize;
 }
 
 #[link(name = "gdi32")]
@@ -138,6 +152,58 @@ extern "system" {
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn load_ico_handle(desired_px: i32) -> isize {
+    if APP_ICO_BYTES.len() < 6 {
+        return 0;
+    }
+    let count = u16::from_le_bytes([APP_ICO_BYTES[4], APP_ICO_BYTES[5]]) as usize;
+    let mut best_offset = 0usize;
+    let mut best_size = 0usize;
+    let mut best_score = i32::MAX;
+    for i in 0..count {
+        let base = 6 + i * 16;
+        if base + 16 > APP_ICO_BYTES.len() {
+            break;
+        }
+        let w = if APP_ICO_BYTES[base] == 0 { 256 } else { APP_ICO_BYTES[base] as i32 };
+        let res_size = u32::from_le_bytes([
+            APP_ICO_BYTES[base + 8],
+            APP_ICO_BYTES[base + 9],
+            APP_ICO_BYTES[base + 10],
+            APP_ICO_BYTES[base + 11],
+        ]) as usize;
+        let offset = u32::from_le_bytes([
+            APP_ICO_BYTES[base + 12],
+            APP_ICO_BYTES[base + 13],
+            APP_ICO_BYTES[base + 14],
+            APP_ICO_BYTES[base + 15],
+        ]) as usize;
+        if offset + res_size > APP_ICO_BYTES.len() {
+            continue;
+        }
+        let score = (w - desired_px).abs();
+        if score < best_score {
+            best_score = score;
+            best_offset = offset;
+            best_size = res_size;
+        }
+    }
+    if best_size == 0 {
+        return 0;
+    }
+    unsafe {
+        CreateIconFromResourceEx(
+            APP_ICO_BYTES[best_offset..].as_ptr(),
+            best_size as u32,
+            1,
+            0x00030000,
+            desired_px,
+            desired_px,
+            0,
+        )
+    }
 }
 
 struct UiHandles {
@@ -315,15 +381,42 @@ unsafe extern "system" fn wnd_proc(hwnd: isize, msg: u32, wparam: usize, lparam:
             let small_font = CreateFontW(13, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, font_face.as_ptr());
             let fallback_font = GetStockObject(DEFAULT_GUI_FONT);
 
+            let hicon_big = load_ico_handle(36);
+            let hicon_small = load_ico_handle(16);
+            if hicon_big != 0 {
+                SendMessageW(hwnd, WM_SETICON, 1, hicon_big);
+            }
+            if hicon_small != 0 {
+                SendMessageW(hwnd, WM_SETICON, 0, hicon_small);
+            }
+
+            let logo_hwnd = CreateWindowExW(
+                0,
+                static_cls.as_ptr(),
+                null(),
+                WS_CHILD | WS_VISIBLE | SS_ICON | SS_REALSIZECONTROL,
+                20,
+                14,
+                36,
+                36,
+                hwnd,
+                0,
+                hinst,
+                null(),
+            );
+            if hicon_big != 0 && logo_hwnd != 0 {
+                SendMessageW(logo_hwnd, STM_SETICON, hicon_big as usize, 0);
+            }
+
             let title_t = wide(&format!("Shilp Sahi — NBC 2026 (AC{})", AC_VER));
             let title_hwnd = CreateWindowExW(
                 0,
                 static_cls.as_ptr(),
                 title_t.as_ptr(),
                 WS_CHILD | WS_VISIBLE,
+                64,
                 20,
-                16,
-                420,
+                376,
                 26,
                 hwnd,
                 0,
@@ -344,7 +437,7 @@ unsafe extern "system" fn wnd_proc(hwnd: isize, msg: u32, wparam: usize, lparam:
                 init_status.as_ptr(),
                 WS_CHILD | WS_VISIBLE,
                 20,
-                50,
+                58,
                 420,
                 20,
                 hwnd,
@@ -365,7 +458,7 @@ unsafe extern "system" fn wnd_proc(hwnd: isize, msg: u32, wparam: usize, lparam:
                 null(),
                 WS_CHILD | WS_VISIBLE | PBS_SMOOTH,
                 20,
-                78,
+                84,
                 420,
                 20,
                 hwnd,
@@ -383,7 +476,7 @@ unsafe extern "system" fn wnd_proc(hwnd: isize, msg: u32, wparam: usize, lparam:
                 init_detail.as_ptr(),
                 WS_CHILD | WS_VISIBLE,
                 20,
-                108,
+                112,
                 420,
                 34,
                 hwnd,
