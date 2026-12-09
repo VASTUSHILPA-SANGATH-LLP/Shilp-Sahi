@@ -51,6 +51,7 @@ if(WIN32)
     add_definitions(-DUNICODE -D_UNICODE -D_ITERATOR_DEBUG_LEVEL=0 -DGS_WIN)
 else()
     add_definitions(-Dmacintosh=1 -DGS_MAC)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-include> $<$<COMPILE_LANGUAGE:CXX>:unordered_set>)
 endif()
 add_definitions(-DACExtension -DAC_MAJOR_VERSION=${ARCHICAD_VERSION})
 

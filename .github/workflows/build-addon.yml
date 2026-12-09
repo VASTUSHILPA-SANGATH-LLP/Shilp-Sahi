@@ -29,11 +29,11 @@ jobs:
             devkit_tag: "29.3100"
             devkit_asset: "API.Development.Kit.WIN.29.3100.zip"
             toolset: "v143"
-          - os: macos-14
+          - os: macos-latest
             ac_version: 27
             devkit_tag: "27.6003"
             devkit_asset: "API.Development.Kit.MAC.27.6003.zip"
-          - os: macos-14
+          - os: macos-latest
             ac_version: 28
             devkit_tag: "28.4001"
             devkit_asset: "API.Development.Kit.MAC.28.4001.zip"
