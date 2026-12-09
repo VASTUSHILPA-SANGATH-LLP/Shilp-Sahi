@@ -1,4 +1,4 @@
-name: Build Archicad Add-On (AC29 Win+Mac)
+name: Build Archicad Add-On (AC27-AC29 Win+Mac)
 
 on:
   push:
@@ -14,10 +14,29 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
+          - os: windows-2022
+            ac_version: 27
+            devkit_tag: "27.6003"
+            devkit_asset: "API.Development.Kit.WIN.27.6003.zip"
+            toolset: "v142"
+          - os: windows-2022
+            ac_version: 28
+            devkit_tag: "28.4001"
+            devkit_asset: "API.Development.Kit.WIN.28.4001.zip"
+            toolset: "v142"
+          - os: windows-2022
             ac_version: 29
             devkit_tag: "29.3100"
             devkit_asset: "API.Development.Kit.WIN.29.3100.zip"
+            toolset: "v143"
+          - os: macos-14
+            ac_version: 27
+            devkit_tag: "27.6003"
+            devkit_asset: "API.Development.Kit.MAC.27.6003.zip"
+          - os: macos-14
+            ac_version: 28
+            devkit_tag: "28.4001"
+            devkit_asset: "API.Development.Kit.MAC.28.4001.zip"
           - os: macos-latest
             ac_version: 29
             devkit_tag: "29.3100"
@@ -57,7 +76,11 @@ jobs:
       - name: Configure & Build Add-On (AC${{ matrix.ac_version }})
         shell: pwsh
         run: |
-          cmake -S addon -B build -DAC_API_DEVKIT_DIR="${{ github.workspace }}/devkit"
+          if ("${{ matrix.toolset }}" -ne "") {
+            cmake -S addon -B build -T "${{ matrix.toolset }}" -DAC_API_DEVKIT_DIR="${{ github.workspace }}/devkit"
+          } else {
+            cmake -S addon -B build -DAC_API_DEVKIT_DIR="${{ github.workspace }}/devkit"
+          }
           cmake --build build --config Release
 
       - name: Build Windows Installer (AC29)
