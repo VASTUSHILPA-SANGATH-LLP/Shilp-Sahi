@@ -95,10 +95,15 @@ jobs:
           }
           cmake --build build --config Release
 
-      - name: Build Windows Installer (AC29)
-        if: runner.os == 'Windows' && matrix.ac_version == 29
+      - name: Build Windows Installer (AC${{ matrix.ac_version }})
+        if: runner.os == 'Windows'
         working-directory: installer
-        run: cargo build --release
+        shell: pwsh
+        env:
+          SHILP_SAHI_AC_VERSION: ${{ matrix.ac_version }}
+        run: |
+          cargo build --release
+          Copy-Item "target/release/ShilpSahi_Installer.exe" "target/release/ShilpSahi_AC${{ matrix.ac_version }}_Installer.exe" -Force
 
       - name: Package macOS Bundle
         if: runner.os == 'macOS'
@@ -120,7 +125,7 @@ jobs:
           path: |
             build/Release/ShilpSahi_AC${{ matrix.ac_version }}.apx
             build/Release/ShilpSahi_AC${{ matrix.ac_version }}.bundle
-            installer/target/release/ShilpSahi_Installer.exe
+            installer/target/release/ShilpSahi_AC${{ matrix.ac_version }}_Installer.exe
             dist/ShilpSahi-AC${{ matrix.ac_version }}-macOS.zip
             build/Release/frontend/**
             build/Release/data/**
@@ -140,6 +145,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            artifacts/**/ShilpSahi_Installer.exe
+            artifacts/**/ShilpSahi_AC*_Installer.exe
             artifacts/**/ShilpSahi-AC*-macOS.zip
             artifacts/**/ShilpSahi_AC*.apx

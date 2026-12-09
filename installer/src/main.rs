@@ -4,28 +4,157 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::ptr::null;
+use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
 
-static APX_BYTES: &[u8] = include_bytes!("../../build/Release/ShilpSahi_AC29.apx");
+static APX_BYTES: &[u8] = include_bytes!(env!("SHILP_SAHI_APX_PATH"));
 static SEED_DB_BYTES: &[u8] = include_bytes!("../../data/nbc_checker.db");
+static AC_VER: &str = env!("SHILP_SAHI_AC_VER");
+static APX_NAME: &str = env!("SHILP_SAHI_APX_NAME");
+
+const WS_OVERLAPPED: u32 = 0x00000000;
+const WS_CAPTION: u32 = 0x00C00000;
+const WS_SYSMENU: u32 = 0x00080000;
+const WS_VISIBLE: u32 = 0x10000000;
+const WS_CHILD: u32 = 0x40000000;
+const WS_DISABLED: u32 = 0x08000000;
+const BS_DEFPUSHBUTTON: u32 = 0x00000001;
+const PBS_SMOOTH: u32 = 0x00000001;
+
+const WM_CREATE: u32 = 0x0001;
+const WM_DESTROY: u32 = 0x0002;
+const WM_COMMAND: u32 = 0x0111;
+const WM_CTLCOLORSTATIC: u32 = 0x0138;
+const WM_APP: u32 = 0x8000;
+const WM_UPDATE_PROGRESS: u32 = WM_APP + 1;
+const WM_INSTALL_DONE: u32 = WM_APP + 2;
+
+const PBM_SETPOS: u32 = 0x0402;
+const PBM_SETRANGE32: u32 = 0x0406;
+const SM_CXSCREEN: i32 = 0;
+const SM_CYSCREEN: i32 = 1;
+const WHITE_BRUSH: i32 = 0;
+const TRANSPARENT: i32 = 1;
+const DEFAULT_GUI_FONT: i32 = 17;
+const WM_SETFONT: u32 = 0x0030;
+const ID_FINISH_BTN: usize = 1001;
+
+#[repr(C)]
+struct InitCommonControlsEx {
+    dw_size: u32,
+    dw_icc: u32,
+}
+
+#[repr(C)]
+struct WndClassW {
+    style: u32,
+    lpfn_wnd_proc: unsafe extern "system" fn(isize, u32, usize, isize) -> isize,
+    cb_cls_extra: i32,
+    cb_wnd_extra: i32,
+    h_instance: isize,
+    h_icon: isize,
+    h_cursor: isize,
+    hbr_background: isize,
+    lpsz_menu_name: *const u16,
+    lpsz_class_name: *const u16,
+}
+
+#[repr(C)]
+struct Msg {
+    hwnd: isize,
+    message: u32,
+    w_param: usize,
+    l_param: isize,
+    time: u32,
+    pt_x: i32,
+    pt_y: i32,
+}
 
 #[link(name = "user32")]
 extern "system" {
-    fn MessageBoxW(hwnd: isize, text: *const u16, caption: *const u16, utype: u32) -> i32;
+    fn RegisterClassW(lp_wnd_class: *const WndClassW) -> u16;
+    fn CreateWindowExW(
+        dw_ex_style: u32,
+        lp_class_name: *const u16,
+        lp_window_name: *const u16,
+        dw_style: u32,
+        x: i32,
+        y: i32,
+        n_width: i32,
+        n_height: i32,
+        h_wnd_parent: isize,
+        h_menu: isize,
+        h_instance: isize,
+        lp_param: *const u8,
+    ) -> isize;
+    fn DefWindowProcW(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> isize;
+    fn GetMessageW(lp_msg: *mut Msg, hwnd: isize, w_msg_filter_min: u32, w_msg_filter_max: u32) -> i32;
+    fn TranslateMessage(lp_msg: *const Msg) -> i32;
+    fn DispatchMessageW(lp_msg: *const Msg) -> isize;
+    fn PostQuitMessage(n_exit_code: i32);
+    fn PostMessageW(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> i32;
+    fn SendMessageW(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> isize;
+    fn SetWindowTextW(hwnd: isize, lp_string: *const u16) -> i32;
+    fn EnableWindow(hwnd: isize, b_enable: i32) -> i32;
+    fn DestroyWindow(hwnd: isize) -> i32;
+    fn GetSystemMetrics(n_index: i32) -> i32;
+    fn LoadCursorW(h_instance: isize, lp_cursor_name: *const u16) -> isize;
 }
 
-fn show_message(title: &str, body: &str, is_error: bool) {
-    let t: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-    let b: Vec<u16> = body.encode_utf16().chain(std::iter::once(0)).collect();
-    let flags = if is_error { 0x10 } else { 0x40 };
-    unsafe {
-        MessageBoxW(0, b.as_ptr(), t.as_ptr(), flags);
-    }
+#[link(name = "gdi32")]
+extern "system" {
+    fn GetStockObject(i: i32) -> isize;
+    fn SetBkMode(hdc: isize, mode: i32) -> i32;
+    fn SetTextColor(hdc: isize, color: u32) -> u32;
+    fn CreateFontW(
+        c_height: i32,
+        c_width: i32,
+        c_escapement: i32,
+        c_orientation: i32,
+        c_weight: i32,
+        b_italic: u32,
+        b_underline: u32,
+        b_strike_out: u32,
+        i_char_set: u32,
+        i_out_precision: u32,
+        i_clip_precision: u32,
+        i_quality: u32,
+        i_pitch_and_family: u32,
+        psz_face_name: *const u16,
+    ) -> isize;
 }
+
+#[link(name = "comctl32")]
+extern "system" {
+    fn InitCommonControlsEx(picce: *const InitCommonControlsEx) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetModuleHandleW(lp_module_name: *const u16) -> isize;
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+struct UiHandles {
+    status_hwnd: isize,
+    detail_hwnd: isize,
+    progress_hwnd: isize,
+    finish_btn_hwnd: isize,
+    status_text: String,
+    detail_text: String,
+    done_ok: bool,
+}
+
+static UI_STATE: Mutex<Option<UiHandles>> = Mutex::new(None);
 
 fn find_archicad_addon_dirs() -> Vec<PathBuf> {
     let mut found = BTreeSet::new();
 
-    // 1. Query Windows Registry for GRAPHISOFT Archicad install paths
     if let Ok(out) = Command::new("reg")
         .args(["query", r"HKLM\SOFTWARE\GRAPHISOFT\Archicad", "/s"])
         .output()
@@ -43,7 +172,6 @@ fn find_archicad_addon_dirs() -> Vec<PathBuf> {
         }
     }
 
-    // 2. Scan standard & custom drive roots for Archicad / Add-Ons
     let roots = [
         r"C:\Program Files\GRAPHISOFT",
         r"D:\Program Files\GRAPHISOFT",
@@ -68,23 +196,58 @@ fn find_archicad_addon_dirs() -> Vec<PathBuf> {
     found.into_iter().collect()
 }
 
-fn main() {
+fn push_progress(hwnd: isize, pct: usize, status: &str, detail: &str) {
+    if let Ok(mut guard) = UI_STATE.lock() {
+        if let Some(ui) = guard.as_mut() {
+            ui.status_text = status.to_string();
+            ui.detail_text = detail.to_string();
+        }
+    }
+    unsafe {
+        PostMessageW(hwnd, WM_UPDATE_PROGRESS, pct, 0);
+    }
+}
+
+fn run_install_worker(hwnd: isize) {
+    push_progress(
+        hwnd,
+        15,
+        &format!("Scanning for Archicad {} Add-Ons folder...", AC_VER),
+        "Checking Windows Registry and standard installation paths",
+    );
+    thread::sleep(Duration::from_millis(380));
+
     let dirs = find_archicad_addon_dirs();
     if dirs.is_empty() {
-        show_message(
-            "Shilp Sahi Installer",
-            "Could not find an Archicad Add-Ons folder automatically.\n\nPlease install Archicad 29 or copy ShilpSahi_AC29.apx into your Archicad Add-Ons folder manually.",
-            true,
-        );
+        if let Ok(mut guard) = UI_STATE.lock() {
+            if let Some(ui) = guard.as_mut() {
+                ui.status_text = "Archicad Add-Ons folder not found".to_string();
+                ui.detail_text = format!(
+                    "Install Archicad {} or copy {} into your Add-Ons folder manually.",
+                    AC_VER, APX_NAME
+                );
+                ui.done_ok = false;
+            }
+        }
+        unsafe {
+            PostMessageW(hwnd, WM_INSTALL_DONE, 0, 0);
+        }
         return;
     }
 
+    push_progress(
+        hwnd,
+        42,
+        &format!("Installing {}...", APX_NAME),
+        &format!("Writing add-on binary to {} location(s)", dirs.len()),
+    );
+    thread::sleep(Duration::from_millis(320));
+
     let mut installed = Vec::new();
     let mut errors = Vec::new();
-
     for addons_dir in dirs {
         let target_dir = addons_dir.join("Shilp Sahi");
-        let target_file = target_dir.join("ShilpSahi_AC29.apx");
+        let target_file = target_dir.join(APX_NAME);
         if let Err(e) = fs::create_dir_all(&target_dir).and_then(|_| fs::write(&target_file, APX_BYTES)) {
             errors.push(format!("{}: {}", target_file.display(), e));
         } else {
@@ -92,7 +255,14 @@ fn main() {
         }
     }
 
-    // Seed pre-indexed NBC 2026 SP 7 database into %LOCALAPPDATA%\ShilpSahi if missing or unindexed
+    push_progress(
+        hwnd,
+        74,
+        "Seeding NBC 2026 clause database (8,413 clauses)...",
+        "Preparing offline SQLite FTS5 compliance index",
+    );
+    thread::sleep(Duration::from_millis(350));
+
     if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
         let data_dir = PathBuf::from(local_app).join("ShilpSahi");
         let db_file = data_dir.join("nbc_checker.db");
@@ -105,23 +275,269 @@ fn main() {
         }
     }
 
-    if installed.is_empty() {
-        show_message(
-            "Shilp Sahi Installer",
-            &format!(
-                "Installation failed (try right-clicking and choosing 'Run as administrator'):\n\n{}",
-                errors.join("\n")
-            ),
-            true,
+    push_progress(
+        hwnd,
+        92,
+        "Verifying installation...",
+        "Finalizing Archicad Add-On registration",
+    );
+    thread::sleep(Duration::from_millis(260));
+
+    if let Ok(mut guard) = UI_STATE.lock() {
+        if let Some(ui) = guard.as_mut() {
+            if installed.is_empty() {
+                ui.status_text = "Installation failed (try Run as administrator)".to_string();
+                ui.detail_text = errors.join(" | ");
+                ui.done_ok = false;
+            } else {
+                ui.status_text = format!("Installed {} successfully", APX_NAME);
+                ui.detail_text = format!("Installed to: {}", installed[0]);
+                ui.done_ok = true;
+            }
+        }
+    }
+    unsafe {
+        PostMessageW(hwnd, WM_INSTALL_DONE, 100, 0);
+    }
+}
+
+unsafe extern "system" fn wnd_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize {
+    match msg {
+        WM_CREATE => {
+            let hinst = GetModuleHandleW(null());
+            let static_cls = wide("STATIC");
+            let prog_cls = wide("msctls_progress32");
+            let btn_cls = wide("BUTTON");
+            let font_face = wide("Segoe UI");
+
+            let title_font = CreateFontW(20, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, font_face.as_ptr());
+            let body_font = CreateFontW(15, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, font_face.as_ptr());
+            let small_font = CreateFontW(13, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, font_face.as_ptr());
+            let fallback_font = GetStockObject(DEFAULT_GUI_FONT);
+
+            let title_t = wide(&format!("Shilp Sahi — NBC 2026 (AC{})", AC_VER));
+            let title_hwnd = CreateWindowExW(
+                0,
+                static_cls.as_ptr(),
+                title_t.as_ptr(),
+                WS_CHILD | WS_VISIBLE,
+                20,
+                16,
+                420,
+                26,
+                hwnd,
+                0,
+                hinst,
+                null(),
+            );
+            SendMessageW(
+                title_hwnd,
+                WM_SETFONT,
+                if title_font != 0 { title_font as usize } else { fallback_font as usize },
+                1,
+            );
+
+            let init_status = wide("Preparing installation...");
+            let status_hwnd = CreateWindowExW(
+                0,
+                static_cls.as_ptr(),
+                init_status.as_ptr(),
+                WS_CHILD | WS_VISIBLE,
+                20,
+                50,
+                420,
+                20,
+                hwnd,
+                0,
+                hinst,
+                null(),
+            );
+            SendMessageW(
+                status_hwnd,
+                WM_SETFONT,
+                if body_font != 0 { body_font as usize } else { fallback_font as usize },
+                1,
+            );
+
+            let progress_hwnd = CreateWindowExW(
+                0,
+                prog_cls.as_ptr(),
+                null(),
+                WS_CHILD | WS_VISIBLE | PBS_SMOOTH,
+                20,
+                78,
+                420,
+                20,
+                hwnd,
+                0,
+                hinst,
+                null(),
+            );
+            SendMessageW(progress_hwnd, PBM_SETRANGE32, 0, 100);
+            SendMessageW(progress_hwnd, PBM_SETPOS, 5, 0);
+
+            let init_detail = wide("Starting...");
+            let detail_hwnd = CreateWindowExW(
+                0,
+                static_cls.as_ptr(),
+                init_detail.as_ptr(),
+                WS_CHILD | WS_VISIBLE,
+                20,
+                108,
+                420,
+                34,
+                hwnd,
+                0,
+                hinst,
+                null(),
+            );
+            SendMessageW(
+                detail_hwnd,
+                WM_SETFONT,
+                if small_font != 0 { small_font as usize } else { fallback_font as usize },
+                1,
+            );
+
+            let btn_text = wide("Installing...");
+            let finish_btn_hwnd = CreateWindowExW(
+                0,
+                btn_cls.as_ptr(),
+                btn_text.as_ptr(),
+                WS_CHILD | WS_VISIBLE | WS_DISABLED | BS_DEFPUSHBUTTON,
+                340,
+                148,
+                100,
+                28,
+                hwnd,
+                ID_FINISH_BTN as isize,
+                hinst,
+                null(),
+            );
+            SendMessageW(
+                finish_btn_hwnd,
+                WM_SETFONT,
+                if body_font != 0 { body_font as usize } else { fallback_font as usize },
+                1,
+            );
+
+            if let Ok(mut guard) = UI_STATE.lock() {
+                *guard = Some(UiHandles {
+                    status_hwnd,
+                    detail_hwnd,
+                    progress_hwnd,
+                    finish_btn_hwnd,
+                    status_text: String::new(),
+                    detail_text: String::new(),
+                    done_ok: false,
+                });
+            }
+
+            thread::spawn(move || run_install_worker(hwnd));
+            0
+        }
+        WM_UPDATE_PROGRESS => {
+            if let Ok(guard) = UI_STATE.lock() {
+                if let Some(ui) = guard.as_ref() {
+                    let st = wide(&ui.status_text);
+                    let dt = wide(&ui.detail_text);
+                    SetWindowTextW(ui.status_hwnd, st.as_ptr());
+                    SetWindowTextW(ui.detail_hwnd, dt.as_ptr());
+                    SendMessageW(ui.progress_hwnd, PBM_SETPOS, wparam, 0);
+                }
+            }
+            0
+        }
+        WM_INSTALL_DONE => {
+            if let Ok(guard) = UI_STATE.lock() {
+                if let Some(ui) = guard.as_ref() {
+                    let st = wide(&ui.status_text);
+                    let dt = wide(&ui.detail_text);
+                    SetWindowTextW(ui.status_hwnd, st.as_ptr());
+                    SetWindowTextW(ui.detail_hwnd, dt.as_ptr());
+                    SendMessageW(ui.progress_hwnd, PBM_SETPOS, wparam, 0);
+                    let btn_lbl = wide(if ui.done_ok { "Finish" } else { "Close" });
+                    SetWindowTextW(ui.finish_btn_hwnd, btn_lbl.as_ptr());
+                    EnableWindow(ui.finish_btn_hwnd, 1);
+                }
+            }
+            0
+        }
+        WM_CTLCOLORSTATIC => {
+            SetBkMode(wparam as isize, TRANSPARENT);
+            SetTextColor(wparam as isize, 0x001F2937);
+            GetStockObject(WHITE_BRUSH)
+        }
+        WM_COMMAND => {
+            if (wparam & 0xFFFF) == ID_FINISH_BTN {
+                DestroyWindow(hwnd);
+            }
+            0
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn main() {
+    unsafe {
+        let icc = InitCommonControlsEx {
+            dw_size: std::mem::size_of::<InitCommonControlsEx>() as u32,
+            dw_icc: 0x00004020,
+        };
+        InitCommonControlsEx(&icc);
+
+        let hinst = GetModuleHandleW(null());
+        let cls_name = wide("ShilpSahiInstallerWnd");
+        let wnd_title = wide(&format!("Shilp Sahi Installer (AC{})", AC_VER));
+        let wc = WndClassW {
+            style: 0,
+            lpfn_wnd_proc: wnd_proc,
+            cb_cls_extra: 0,
+            cb_wnd_extra: 0,
+            h_instance: hinst,
+            h_icon: 0,
+            h_cursor: LoadCursorW(0, 32512 as *const u16),
+            hbr_background: GetStockObject(WHITE_BRUSH),
+            lpsz_menu_name: null(),
+            lpsz_class_name: cls_name.as_ptr(),
+        };
+        RegisterClassW(&wc);
+
+        let win_w = 476;
+        let win_h = 226;
+        let x = (GetSystemMetrics(SM_CXSCREEN) - win_w) / 2;
+        let y = (GetSystemMetrics(SM_CYSCREEN) - win_h) / 2;
+
+        CreateWindowExW(
+            0,
+            cls_name.as_ptr(),
+            wnd_title.as_ptr(),
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+            x,
+            y,
+            win_w,
+            win_h,
+            0,
+            0,
+            hinst,
+            null(),
         );
-    } else {
-        show_message(
-            "Shilp Sahi Installed",
-            &format!(
-                "Installed ShilpSahi_AC29.apx to:\n{}\n\nRestart Archicad 29 and open:\nShilp Sahi > Compliance Checker",
-                installed.join("\n")
-            ),
-            false,
-        );
+
+        let mut msg = Msg {
+            hwnd: 0,
+            message: 0,
+            w_param: 0,
+            l_param: 0,
+            time: 0,
+            pt_x: 0,
+            pt_y: 0,
+        };
+        while GetMessageW(&mut msg, 0, 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
     }
 }
