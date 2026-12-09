@@ -130,6 +130,36 @@ pub fn handle_put_settings(cfg: &CoreConfig, body: &Value) -> InvokeResponse {
     handle_get_settings(cfg)
 }
 
+pub fn handle_get_notepad(cfg: &CoreConfig) -> InvokeResponse {
+    let Ok(conn) = open_conn(&cfg.data_dir) else {
+        return InvokeResponse::err(500, "DB open error");
+    };
+    let content: String = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = 'notepad_content'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or_default();
+    InvokeResponse::ok(json!({ "content": content }))
+}
+
+pub fn handle_put_notepad(cfg: &CoreConfig, body: &Value) -> InvokeResponse {
+    let Ok(conn) = open_conn(&cfg.data_dir) else {
+        return InvokeResponse::err(500, "DB open error");
+    };
+    let content = body
+        .get("content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let _ = conn.execute(
+        "INSERT INTO app_settings (key, value) VALUES ('notepad_content', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![content],
+    );
+    InvokeResponse::ok(json!({ "content": content, "saved": true }))
+}
+
 pub fn handle_list_rules(cfg: &CoreConfig) -> InvokeResponse {
     let Ok(conn) = open_conn(&cfg.data_dir) else {
         return InvokeResponse::err(500, "DB open error");

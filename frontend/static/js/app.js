@@ -9,6 +9,7 @@ import { createSettingsView } from "./settings.js?v=8";
 import { createHelpView } from "./help.js?v=8";
 import { createFormulasView } from "./formulas.js?v=3";
 import { createNotepadView } from "./notepad.js?v=3";
+import { initCustomSelects } from "./dropdown.js?v=1";
 
 const NAV_ITEMS = [
   { key: "new-check", label: "New check", tip: "Extract live Archicad BIM geometry and run compliance check", icon: ICONS.newCheck },
@@ -171,6 +172,7 @@ document.addEventListener("DOMContentLoaded", () => {
   formulasView = createFormulasView();
   notepadView = createNotepadView();
 
+  initCustomSelects();
   render();
   refreshHealth();
 });

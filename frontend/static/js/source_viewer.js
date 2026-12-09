@@ -254,7 +254,7 @@ export function createSourceViewer(onRulesChanged) {
 
   function render(root) {
     const prevWinY = window.scrollY;
-    const mainEl = document.querySelector(".app-main");
+    const mainEl = document.querySelector(".main-area");
     const prevMainScroll = mainEl?.scrollTop || 0;
     const prevClauseScroll = root.querySelector(".clause-list")?.scrollTop || 0;
     const prevRightScroll = root.querySelector(".pane-right")?.scrollTop || 0;

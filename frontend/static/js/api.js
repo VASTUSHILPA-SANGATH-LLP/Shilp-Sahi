@@ -46,9 +46,18 @@ export function showToast(message, isError = false) {
   if (!container) return;
   const el = document.createElement("div");
   el.className = `toast ${isError ? "toast-error" : ""}`;
-  el.textContent = message;
+  const msgSpan = document.createElement("span");
+  msgSpan.textContent = message;
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "toast-close";
+  closeBtn.setAttribute("aria-label", "Dismiss");
+  closeBtn.textContent = "×";
+  closeBtn.addEventListener("click", () => el.remove());
+  el.appendChild(msgSpan);
+  el.appendChild(closeBtn);
   container.appendChild(el);
   setTimeout(() => {
     el.remove();
-  }, 4000);
+  }, 5000);
 }

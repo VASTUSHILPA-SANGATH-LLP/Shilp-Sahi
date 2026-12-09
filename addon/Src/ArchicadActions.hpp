@@ -15,6 +15,12 @@ namespace ArchicadActions {
      * Clear active Archicad selection and any persistent red element highlight.
      */
     std::string ClearSelectionAndHighlightJson();
+
+    /**
+     * Persist confirmed element tags (ShilpSahi_IsFireExit, ShilpSahi_StaircaseID,
+     * ShilpSahi_IsParapet) into Archicad custom properties so future runs skip re-prompting.
+     */
+    std::string SaveElementTagsJson(const std::string& requestJson);
 }
 
 #endif

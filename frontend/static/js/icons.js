@@ -17,4 +17,5 @@ export const ICONS = {
   chevronUp: `<svg ${SVG_ATTRS}><path d="m18 15-6-6-6 6"/></svg>`,
   plus: `<svg ${SVG_ATTRS}><path d="M12 5v14"/><path d="M5 12h14"/></svg>`,
   minus: `<svg ${SVG_ATTRS}><path d="M5 12h14"/></svg>`,
+  locate: `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="M8 1v2.5"/><path d="M8 12.5V15"/><path d="M1 8h2.5"/><path d="M12.5 8H15"/></svg>`,
 };

@@ -218,11 +218,14 @@
       },
       "parameter": "lift_lobby_depth_ratio",
       "comparator": ">=",
-      "threshold": 1.5,
+      "threshold": null,
       "unit": "ratio",
       "fix_message": "Ensure lift lobby depth is >= 1.5x car depth (1.5x to 2.5x for opposite-line banks; half for single-line).",
       "missing_data_message": "Enter lift lobby depth to car-depth ratio (lift_lobby_depth_ratio).",
-      "source_text_snippet": "In a dual line arrangement (lifts opposite to each other) the lobby should be between 1.5 times and 2.5 times the depth of one car."
+      "source_text_snippet": "In a dual line arrangement (lifts opposite to each other) the lobby should be between 1.5 times and 2.5 times the depth of one car.",
+      "table_lookup": {
+        "mode": "lift_lobby_depth_ratio"
+      }
     },
     {
       "id": "NBC_D5A_5_6_1_MAX_LIFTS_STRAIGHT_LINE",
@@ -232,12 +235,13 @@
       "page": 2238,
       "title": "Maximum passenger lifts in a single straight line without destination control (<= 4)",
       "severity": "Minor",
-      "data_source": "model",
+      "data_source": "input",
       "input_group": "High-Rise & Lifts",
       "applies_when": {
-        "min_height_gt_m": 15.0
+        "min_height_gt_m": 15.0,
+        "has_destination_control": false
       },
-      "parameter": "lift_count",
+      "parameter": "lifts_in_single_line_count",
       "comparator": "<=",
       "threshold": 4,
       "unit": "count",

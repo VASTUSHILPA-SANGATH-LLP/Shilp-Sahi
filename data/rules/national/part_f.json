@@ -102,7 +102,7 @@
       "page": 2767,
       "title": "Fire exits and exit passageways minimum clear ceiling height (>= 2.4 m)",
       "severity": "Major",
-      "data_source": "input",
+      "data_source": "model_estimate",
       "input_group": "Egress & Exits",
       "applies_when": {},
       "parameter": "exit_passage_clear_height_m",
@@ -370,7 +370,7 @@
       "page": 2768,
       "title": "Minimum staircase landing clear width (>= required stair width)",
       "severity": "Major",
-      "data_source": "model",
+      "data_source": "input",
       "input_group": "Staircases & Ramps",
       "applies_when": {
         "has_stairs": true
@@ -436,10 +436,10 @@
       "page": 2779,
       "title": "Stair and ramp handrail height range (1.00 m to 1.20 m)",
       "severity": "Major",
-      "data_source": "model",
+      "data_source": "input",
       "input_group": "Staircases & Ramps",
       "applies_when": {
-        "has_stairs": true
+        "has_stairs_or_ramp": true
       },
       "parameter": "handrail_height_m",
       "comparator": "between",
@@ -593,7 +593,10 @@
       "input_group": "Fire Protection",
       "applies_when": {
         "occupancies": [
-          "Institutional"
+          "Institutional",
+          "Residential_Hotel",
+          "Residential_Hostel",
+          "Residential_Lodging"
         ]
       },
       "parameter": "corridor_fire_door_rating_min",
@@ -701,7 +704,8 @@
       "data_source": "input",
       "input_group": "Basement",
       "applies_when": {
-        "min_basements": 1
+        "min_basements": 1,
+        "has_basement_parking_direct_approach": true
       },
       "parameter": "basement_fire_door_rating_min",
       "comparator": ">=",
@@ -762,7 +766,7 @@
       "section": "5 Fire Protection",
       "clause": "5.1.2.1 & 5.1.1(a)",
       "page": 2823,
-      "title": "Static firefighting water storage tank capacity (Tables 7A, 7K & 7M)",
+      "title": "Minimum static firefighting water tank capacity (Tables 7A-7J, 7K & 7M)",
       "severity": "Critical",
       "data_source": "input",
       "input_group": "Fire Protection",
@@ -794,7 +798,8 @@
         "occupancies": [
           "Assembly",
           "Mercantile"
-        ]
+        ],
+        "is_mixed_use_mall": true
       },
       "parameter": "building_height_m",
       "comparator": "<=",
@@ -815,7 +820,13 @@
       "data_source": "input",
       "input_group": "Fire Protection",
       "applies_when": {
-        "table_6_applies": true
+        "table_6_applies": true,
+        "construction_types": [
+          "Type 1",
+          "Type 2",
+          "Type 3"
+        ],
+        "has_fire_wall_openings": true
       },
       "parameter": "fire_wall_door_max_area_sqm",
       "comparator": "<=",
@@ -856,7 +867,9 @@
       "severity": "Major",
       "data_source": "input",
       "input_group": "Egress & Exits",
-      "applies_when": {},
+      "applies_when": {
+        "exempt_lowrise_residential_a2_a4": true
+      },
       "parameter": "exit_sign_max_spacing_m",
       "comparator": "<=",
       "threshold": 30.0,
@@ -1086,7 +1099,8 @@
       "applies_when": {
         "occupancies": [
           "Educational"
-        ]
+        ],
+        "has_edu_room_over_45_persons": true
       },
       "parameter": "large_classroom_min_doors",
       "comparator": ">=",
@@ -1172,7 +1186,7 @@
       "data_source": "input",
       "input_group": "Basement",
       "applies_when": {
-        "min_basements": 1
+        "has_basement_parking": true
       },
       "parameter": "parking_max_stair_dist_m",
       "comparator": "<=",

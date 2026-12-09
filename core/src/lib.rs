@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 pub mod db;
 pub mod evaluator;
 pub mod exporter;
@@ -254,6 +256,8 @@ pub fn dispatch(method: &str, raw_path: &str, body_json: &str) -> InvokeResponse
         ("GET", "/api/health") => db::handle_health(cfg),
         ("GET", "/api/settings") => db::handle_get_settings(cfg),
         ("PUT", "/api/settings") => db::handle_put_settings(cfg, &body),
+        ("GET", "/api/notepad") => db::handle_get_notepad(cfg),
+        ("POST", "/api/notepad") | ("PUT", "/api/notepad") => db::handle_put_notepad(cfg, &body),
         ("GET", "/api/rules/packs") => rules::handle_get_packs(cfg),
         ("GET", "/api/rules/national") => rules::handle_get_national(cfg),
         ("GET", "/api/rules/formulas") => rules::handle_get_formulas(cfg),

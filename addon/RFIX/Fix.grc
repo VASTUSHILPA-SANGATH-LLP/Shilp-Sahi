@@ -1,7 +1,7 @@
-/* Placeholder MDID for local/dev builds; replace with registered Graphisoft MDID before firm distribution */
+/* Registered Graphisoft MDID for Shilp Sahi */
 'MDID' 32500 "Add-On Identifier" {
-    1234567890
-    987654321
+    1148283748
+    2983352988
 }
 
 'STR#' 32000 "Add-on Name and Description" {

@@ -108,6 +108,8 @@ set(AddOnSources
     Src/Palette.hpp
     Src/Palette.cpp
     Src/BimExtractor.hpp
+    Src/BimGeometry.hpp
+    Src/BimGeometry.cpp
     Src/BimExtractor.cpp
     Src/ArchicadActions.hpp
     Src/ArchicadActions.cpp

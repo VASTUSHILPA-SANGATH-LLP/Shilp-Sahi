@@ -212,7 +212,7 @@ export function createResultsView(onOpenSource = null) {
     const prevRightEl = root.querySelector(".pane-right");
     const prevRightScroll = prevRightEl?.scrollTop || 0;
     const prevRightScrollLeft = prevRightEl?.scrollLeft || 0;
-    const mainEl = document.querySelector(".app-main");
+    const mainEl = document.querySelector(".main-area");
     const prevMainScroll = mainEl?.scrollTop || 0;
     const prevMainScrollLeft = mainEl?.scrollLeft || 0;
     const prevWinX = window.scrollX;
@@ -287,9 +287,9 @@ export function createResultsView(onOpenSource = null) {
       <div class="kpi-strip">
         <div class="kpi-item kpi-pass"><div class="stat-label">Pass</div><div class="stat-value c-ok">${c.PASS ?? c.pass ?? 0}</div></div>
         <div class="kpi-item kpi-fail"><div class="stat-label">Fail</div><div class="stat-value c-fail">${c.FAIL ?? c.fail ?? 0}</div></div>
-        <div class="kpi-item kpi-warn"><div class="stat-label">Check</div><div class="stat-value c-warn">${c.REVIEW_REQUIRED ?? c.review_required ?? 0}</div></div>
-        <div class="kpi-item kpi-info"><div class="stat-label">Missing</div><div class="stat-value c-info">${c.INSUFFICIENT_DATA ?? c.insufficient_data ?? 0}</div></div>
-        <div class="kpi-item kpi-neutral"><div class="stat-label">N/A</div><div class="stat-value c-neutral">${c.NOT_APPLICABLE ?? c.not_applicable ?? 0}</div></div>
+        <div class="kpi-item kpi-warn"><div class="stat-label">Needs Review</div><div class="stat-value c-warn">${c.REVIEW_REQUIRED ?? c.review_required ?? 0}</div></div>
+        <div class="kpi-item kpi-info"><div class="stat-label">Needs Input</div><div class="stat-value c-info">${c.INSUFFICIENT_DATA ?? c.insufficient_data ?? 0}</div></div>
+        <div class="kpi-item kpi-neutral"><div class="stat-label">Not Applicable</div><div class="stat-value c-neutral">${c.NOT_APPLICABLE ?? c.not_applicable ?? 0}</div></div>
       </div>
 
       ${
@@ -359,12 +359,14 @@ export function createResultsView(onOpenSource = null) {
                         const hasUnverified = reqRaw.includes("[table value, unverified]");
                         const reqClean = reqRaw.replace("[table value, unverified]", "").trim();
                         const stLabel =
-                          f.status === "PASS" ? "Pass" :
-                          f.status === "FAIL" ? "Fail" :
-                          f.status === "NOT_APPLICABLE" ? "Not applicable" : "Missing input";
+                          f.status === "PASS" ? "PASS" :
+                          f.status === "FAIL" ? "FAIL" :
+                          f.status === "REVIEW_REQUIRED" ? "Needs Review" :
+                          f.status === "NOT_APPLICABLE" ? "NOT APPLICABLE" : "NEEDS INPUT";
                         const stCls =
                           f.status === "PASS" ? "badge-pass" :
                           f.status === "FAIL" ? "badge-fail" :
+                          f.status === "REVIEW_REQUIRED" ? "badge-warn" :
                           f.status === "NOT_APPLICABLE" ? "badge-neutral" : "badge-info";
                         return `
                           <tr>
@@ -476,7 +478,7 @@ export function createResultsView(onOpenSource = null) {
                               ? `Select (${tgt.guids.length})`
                               : "Select";
                             return `<div style="margin-top:8px;">
-                              <button type="button" class="btn btn-sm ${isAllSelected ? "btn-primary" : ""}" id="res-highlight-ac" data-selected="${isAllSelected ? "1" : "0"}" data-guids="${escapeHtml(JSON.stringify(tgt.guids))}" data-guid="${escapeHtml(tgt.guid)}" data-eid="${escapeHtml(tgt.elementId)}">${escapeHtml(btnLabel)}</button>
+                              <button type="button" class="btn-locate ${isAllSelected ? "is-selected" : ""}" id="res-highlight-ac" data-selected="${isAllSelected ? "1" : "0"}" data-guids="${escapeHtml(JSON.stringify(tgt.guids))}" data-guid="${escapeHtml(tgt.guid)}" data-eid="${escapeHtml(tgt.elementId)}">${ICONS.locate}<span>${escapeHtml(btnLabel)}</span></button>
                             </div>`;
                           })()}
                         </div>
@@ -569,7 +571,7 @@ export function createResultsView(onOpenSource = null) {
                                           it.guid
                                             ? (() => {
                                                 const rowSel = rState.selectedAcGuids.has(it.guid);
-                                                return `<button type="button" class="btn btn-sm ${rowSel ? "btn-primary" : ""} res-select-one" data-selected="${rowSel ? "1" : "0"}" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}">${rowSel ? "Deselect" : "Select"}</button>`;
+                                                return `<button type="button" class="btn-locate ${rowSel ? "is-selected" : ""} res-select-one" data-selected="${rowSel ? "1" : "0"}" data-guid="${escapeHtml(it.guid)}" data-eid="${escapeHtml(it.eid || "")}">${ICONS.locate}<span>${rowSel ? "Deselect" : "Select"}</span></button>`;
                                               })()
                                             : `<span class="muted" style="font-size:11px;">—</span>`
                                         }</td>
@@ -766,7 +768,9 @@ export function createResultsView(onOpenSource = null) {
       const elementId = btn.dataset.eid || "";
       btn.disabled = true;
       const origText = btn.textContent;
-      btn.textContent = isSelected ? "Deselecting..." : "Selecting...";
+      const lblSpan = btn.querySelector("span");
+      if (lblSpan) lblSpan.textContent = isSelected ? "Deselecting..." : "Selecting...";
+      else btn.textContent = isSelected ? "Deselecting..." : "Selecting...";
       try {
         if (isSelected) {
           const res = await apiFetch("/api/checks/archicad/deselect", {

@@ -163,6 +163,8 @@ void ShilpSahiPalette::RegisterBridge()
             resultJson = ArchicadActions::HighlightFromRequestJson(raw);
         } else if (raw.find("\"/api/checks/archicad/deselect\"") != std::string::npos) {
             resultJson = ArchicadActions::ClearSelectionAndHighlightJson();
+        } else if (raw.find("\"/api/checks/archicad/save-tags\"") != std::string::npos) {
+            resultJson = ArchicadActions::SaveElementTagsJson(raw);
         } else {
             char* resp = shilp_sahi_invoke_envelope(raw.c_str());
             if (resp != nullptr) {

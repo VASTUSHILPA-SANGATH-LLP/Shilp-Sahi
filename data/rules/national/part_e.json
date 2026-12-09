@@ -23,11 +23,15 @@
       "applies_when": {},
       "parameter": "drinking_water_count",
       "comparator": ">=",
-      "threshold": 1,
+      "threshold": null,
       "unit": "count",
       "fix_message": "Provide at least 1 potable drinking water outlet/dispenser (not inside toilet rooms per Part E Sec 2 cl. 4.2.5.1(c)).",
       "missing_data_message": "Model a drinking water point in Archicad or enter drinking_water_count.",
-      "source_text_snippet": "All premises intended for human habitation, occupancy, or use shall be provided with supply of potable water."
+      "source_text_snippet": "All premises intended for human habitation, occupancy, or use shall be provided with supply of potable water.",
+      "table_lookup": {
+        "mode": "potable_water_min",
+        "table_file": "part_e_sec2_sanitary_fixtures.json"
+      }
     },
     {
       "id": "NBC_E1_4_4_10_DOMESTIC_WATER_STORAGE",
@@ -72,11 +76,14 @@
       },
       "parameter": "wc_count",
       "comparator": ">=",
-      "threshold": 1,
+      "threshold": null,
       "unit": "count",
       "fix_message": "Provide at least 1 water closet (WC) in the residential dwelling.",
       "missing_data_message": "Place WC object(s) in Archicad or enter wc_count.",
-      "source_text_snippet": "Each dwelling unit on premises... shall have at least one water closet, one kitchen wash place or a sink, and one bathing place or shower."
+      "source_text_snippet": "Each dwelling unit on premises... shall have at least one water closet, one kitchen wash place or a sink, and one bathing place or shower.",
+      "table_lookup": {
+        "mode": "residential_per_dwelling_unit"
+      }
     },
     {
       "id": "NBC_E2_4_2_2_RES_KITCHEN_SINK_MIN",
@@ -95,11 +102,14 @@
       },
       "parameter": "kitchen_sink_count",
       "comparator": ">=",
-      "threshold": 1,
+      "threshold": null,
       "unit": "count",
       "fix_message": "Provide at least 1 kitchen sink or wash place with tap and floor trap.",
       "missing_data_message": "Place a Kitchen Sink object in Archicad or enter kitchen_sink_count.",
-      "source_text_snippet": "Each dwelling unit on premises... shall have at least one water closet, one kitchen wash place or a sink, and one bathing place or shower."
+      "source_text_snippet": "Each dwelling unit on premises... shall have at least one water closet, one kitchen wash place or a sink, and one bathing place or shower.",
+      "table_lookup": {
+        "mode": "residential_per_dwelling_unit"
+      }
     },
     {
       "id": "NBC_E2_4_2_2_RES_BATH_SHOWER_MIN",
@@ -118,11 +128,14 @@
       },
       "parameter": "bath_shower_count",
       "comparator": ">=",
-      "threshold": 1,
+      "threshold": null,
       "unit": "count",
       "fix_message": "Provide at least 1 bathroom shower or bathtub in the dwelling.",
       "missing_data_message": "Place a Shower/Bathtub object in Archicad or enter bath_shower_count.",
-      "source_text_snippet": "Each dwelling unit on premises... shall have at least one water closet, one kitchen wash place or a sink, and one bathing place or shower."
+      "source_text_snippet": "Each dwelling unit on premises... shall have at least one water closet, one kitchen wash place or a sink, and one bathing place or shower.",
+      "table_lookup": {
+        "mode": "residential_per_dwelling_unit"
+      }
     },
     {
       "id": "NBC_E2_4_2_3_RES_WASH_BASIN_MIN",
@@ -134,7 +147,15 @@
       "severity": "Major",
       "data_source": "model",
       "input_group": "Sanitary & Services",
-      "applies_when": {},
+      "applies_when": {
+        "occupancies_not": [
+          "Educational",
+          "Institutional",
+          "Assembly",
+          "Business",
+          "Mercantile"
+        ]
+      },
       "parameter": "wash_basin_count",
       "comparator": ">=",
       "threshold": 1,

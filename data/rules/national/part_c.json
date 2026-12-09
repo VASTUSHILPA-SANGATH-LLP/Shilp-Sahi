@@ -83,16 +83,17 @@
       "severity": "Minor",
       "data_source": "model",
       "input_group": "Structural Geometry",
-      "applies_when": {
-        "max_storeys": 3
-      },
+      "applies_when": {},
       "parameter": "building_max_length_m",
       "comparator": "<=",
-      "threshold": 180.0,
+      "threshold": null,
       "unit": "m",
       "fix_message": "Provide structural expansion joints so continuous covered block length does not exceed 180 m.",
       "missing_data_message": "Provide maximum continuous building block length (m).",
-      "source_text_snippet": "If one bay of longitudinal bracing is provided at the centre of the building or building section, the length of the building section may be restricted to 180 m in case of covered buildings."
+      "source_text_snippet": "If one bay of longitudinal bracing is provided at the centre of the building or building section, the length of the building section may be restricted to 180 m in case of covered buildings.",
+      "table_lookup": {
+        "mode": "block_max_length_m"
+      }
     },
     {
       "id": "NBC_C8_7_1_3_LOW_GLAZING_SAFETY_GLASS",
