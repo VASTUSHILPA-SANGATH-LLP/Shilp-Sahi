@@ -127,6 +127,7 @@ jobs:
           cat > dist/scripts/postinstall <<EOF
           #!/bin/bash
           set -e
+          shopt -s nocaseglob nullglob
           STAGING="/Library/Application Support/ShilpSahi/staging"
           BUNDLE_NAME="${BUNDLE_NAME}"
           AC_VER="${AC_VER}"
