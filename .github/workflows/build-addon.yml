@@ -77,7 +77,19 @@ jobs:
         shell: pwsh
         run: |
           if ("${{ matrix.toolset }}" -ne "") {
-            cmake -S addon -B build -T "${{ matrix.toolset }}" -DAC_API_DEVKIT_DIR="${{ github.workspace }}/devkit"
+            $cmakeArgs = @("-S", "addon", "-B", "build", "-T", "${{ matrix.toolset }}", "-DAC_API_DEVKIT_DIR=${{ github.workspace }}/devkit")
+            if ("${{ matrix.toolset }}" -eq "v142") {
+              $sdkRoot = "C:\Program Files (x86)\Windows Kits\10\Include"
+              $olderSdk = Get-ChildItem -Path $sdkRoot -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match '^10\.0\.(19041|20348|22621)\.0$' } |
+                Sort-Object Name -Descending |
+                Select-Object -First 1 -ExpandProperty Name
+              if ($olderSdk) {
+                Write-Host "Using older Windows SDK for v142: $olderSdk"
+                $cmakeArgs += "-DCMAKE_SYSTEM_VERSION=$olderSdk"
+              }
+            }
+            & cmake @cmakeArgs
           } else {
             cmake -S addon -B build -DAC_API_DEVKIT_DIR="${{ github.workspace }}/devkit"
           }

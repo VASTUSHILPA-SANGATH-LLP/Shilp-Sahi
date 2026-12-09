@@ -499,8 +499,18 @@ std::string BimExtractor::ExtractCurrentModelJson()
             for (const auto& g : tGuids) {
                 API_ElementMemo memo{};
                 if (ACAPI_Element_GetMemo(g, &memo, APIMemoMask_TextContent) == NoError) {
+                    std::string rawText;
+#if defined(AC_MAJOR_VERSION) && AC_MAJOR_VERSION <= 27
+                    if (memo.textContent != nullptr && *memo.textContent != nullptr) {
+                        rawText = *memo.textContent;
+                    }
+#else
                     if (memo.textContent != nullptr && !memo.textContent->IsEmpty()) {
-                        std::string txt = ToLower(memo.textContent->ToCStr().Get());
+                        rawText = memo.textContent->ToCStr().Get();
+                    }
+#endif
+                    if (!rawText.empty()) {
+                        std::string txt = ToLower(rawText);
                         // Parse "<num> WIDE PASSAGE/CORRIDOR"
                         if (txt.find("passage") != std::string::npos || txt.find("corridor") != std::string::npos) {
                             double num = 0.0;
@@ -509,7 +519,7 @@ std::string BimExtractor::ExtractCurrentModelJson()
                                 double wM = num > 100.0 ? num / 1000.0 : num;
                                 if (wM >= 0.6 && wM <= 6.0 && wM < minCorridorW) {
                                     minCorridorW = wM;
-                                    corrLoc = memo.textContent->ToCStr().Get();
+                                    corrLoc = rawText;
                                 }
                             }
                         }

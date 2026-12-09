@@ -52,7 +52,7 @@ if(WIN32)
 else()
     add_definitions(-Dmacintosh=1 -DGS_MAC)
 endif()
-add_definitions(-DACExtension)
+add_definitions(-DACExtension -DAC_MAJOR_VERSION=${ARCHICAD_VERSION})
 
 project("${AC_ADDON_NAME}_AC${ARCHICAD_VERSION}")
 
